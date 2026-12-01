@@ -1,10 +1,11 @@
 # Ward: the accessibility package
 
-**Status:** design, approved in brainstorm 01.12.2026, not stress-tested yet · **Date:** 01.12.2026
+**Status:** design, approved in brainstorm 01.12.2026, stress-tested 01.12.2026 · **Date:** 01.12.2026
 
-This replaces the "Accessibility module" section of `2026-09-25-ci-standard-design.md`. That section
-described a package that never shipped, and research and six spikes since then changed how most of
-it should work.
+This replaces the "Accessibility module" section of `2026-09-25-ci-standard-design.md`, along with
+that spec's rollout step 4 and its Guidepup risk. That section described a package that never
+shipped, and research and six spikes since then changed how most of it should work. The older spec
+now points here. Its version table is a dated record and keeps its Guidepup row.
 
 ## Why
 
@@ -41,7 +42,11 @@ test, and a manual pass with NVDA stays on every release checklist.
    repo) and a crawler (it cannot reach a dialog or a form error).
 2. **Three labels on every finding.** `WCAG` fails the build and names the criterion. `house rule`
    fails the build and says it is my rule. `warning` never fails and is used where a check has to
-   guess. A report never presents a house rule as a WCAG failure.
+   guess. A report never presents a house rule as a WCAG failure. A rule carries the `WCAG` label
+   only when a page that conforms to the criterion cannot trip it. Where my check is stricter, or
+   cannot tell whether an exception in the criterion applies, it is a house rule and its help text
+   names the criterion. I checked every label against its Understanding page on w3.org on
+   01.12.2026. Five rules moved to house rule and seven got a narrower condition as a result.
 3. **A baseline file, and `strict` from day one.** Known findings live in `a11y-baseline.json` with a
    reason, an issue and an expiry date. Anything unlisted fails. Rejected: a long `warn` phase, where
    new defects hide among old ones.
@@ -75,16 +80,39 @@ test, and a manual pass with NVDA stays on every release checklist.
 `packages/a11y/` in Ward, with its own `package.json` and lockfile. It is not an npm workspace:
 Ward's root keeps its single dev dependency, and the root `npm test` stays offline and browser-free.
 
-- TypeScript source, built to ESM with type declarations at publish. ESM only.
+- TypeScript source, built to ESM with type declarations at publish. ESM only. The build is `tsc`
+  alone, with no bundler, so no dependency's code is ever copied into the package.
+- `package.json` sets `"license": "MIT"` and `"files": ["dist"]`, and the folder holds its own copy
+  of Ward's `LICENSE`. npm packs from the package folder, so without these the tarball has no
+  license and takes every file in the folder that nothing ignores.
 - `@playwright/test` is a peer dependency and the only one. Two copies of Playwright fail every test
-  file ("two different versions"; spike), so the package must never bring its own.
+  file ("two different versions"; spike), so the package must never bring its own. The range is
+  `>=1.65.0 <2`, so a new Playwright never waits for a package release. The package records the
+  Playwright minor its fixture suite last passed on and prints a warning annotation when a repo
+  runs a newer one. Ward's Dependabot block for the package bumps its own Playwright within a
+  week, so the fixture suite meets each new Chromium and goes red if a check breaks on it.
+  It is also an exact dev dependency of the package itself: Ward's node contract installs the
+  browser only when it finds `@playwright/test` among a folder's dependencies or dev dependencies.
 - `@axe-core/playwright` and `axe-core` are dependencies pinned to an exact version, so every repo
   on one package version runs one axe version. An axe upgrade is a package release.
-  `pixelmatch` and `pngjs` are direct dependencies for the focus compare.
-- The package is checked by Ward's own gate: a second caller job in `ward.yml` runs `ci.yml` with
-  `node: packages/a11y`. Its scripts follow the node contract: `lint`, `typecheck`, `test` (unit
-  tests on Node's test runner), `build`, and `test:e2e` (the fixture suite in Playwright, which
-  always fails hard).
+  `@axe-core/playwright` asks for `axe-core ~4.14.1` itself and a repo that still has its own axe
+  can hoist a newer patch, so the package hands its pinned source to the scan as `axeSource` and
+  fails the run when `testEngine.version` in the result is not the pin.
+- `pixelmatch` and `pngjs` are direct dependencies for the focus compare, pinned to an exact version
+  too, because they decide the pixel counts.
+- Licenses, read from the npm registry for the versions below: `axe-core` and
+  `@axe-core/playwright` are MPL-2.0, `pixelmatch` is ISC, `pngjs` is MIT and `@playwright/test`
+  is Apache-2.0. MPL-2.0 is file-level copyleft. It allows an MIT package to depend on it as long as
+  axe's files are not copied in, which the `tsc`-only build guarantees. The README names axe and its
+  license.
+- The package is checked by Ward's own gate: a fourth caller job in `ward.yml`, `ward-a11y`, runs
+  `ci.yml` with `node: packages/a11y` and `a11y: strict`. Its scripts follow the node contract:
+  `lint`, `typecheck`, `test` (unit tests on Node's test runner), `build`, `test:e2e` (the fixture
+  suite in Playwright, which always fails hard) and `test:a11y` (the consumer fixture, see "Testing
+  the package").
+- Ward's root lint is `biome ci .` over everything, so the root `biome.json` excludes `packages/`
+  and the package lints itself through its own `lint` script. Ward's `.gitignore` gets
+  `dist/`, `a11y-results/` and `a11y-report/`.
 
 Units inside the package, each with one job:
 
@@ -104,7 +132,9 @@ A finding is one shape everywhere: `label` (`wcag`, `house`, `warning`), `rule` 
 
 ## What a repo adds
 
-A dev dependency on `@malinfossum/ward-a11y`, and four things:
+Two dev dependencies, `@malinfossum/ward-a11y` and `@playwright/test` (the peer, which the repo
+must list itself for the gate to install the browser), four files, one script and three ignore
+lines. The four files:
 
 **`playwright.a11y.config.ts`**
 
@@ -121,22 +151,32 @@ export default defineA11yConfig({
 });
 ```
 
-- `languages` maps a language code to its routes. The code is what `<html lang>` must say. A repo
-  that keeps the language in `localStorage` instead of the URL adds `storage`:
+- `languages` maps a language code to its routes. The code is the primary language of
+  `<html lang>`: a route listed under `nb` accepts `nb` and `nb-NO`. A repo that keeps the language
+  in `localStorage` instead of the URL adds `storage`:
   `en: { routes: ["/"], storage: { lang: "en" } }`.
 - `themes` lists the themes. The package writes each to `localStorage` before load and stops the
   test with a clear error if `<html data-theme>` does not follow.
 - `build` is the folder of the production build. Every `.html` page in it must be listed as a route
-  in some language, or the run fails: a new page cannot ship unchecked. Routes that exist only in
-  the client router have no file, so listing those is on me.
+  in some language, or the run fails: a new page cannot ship unchecked. `about/index.html` and
+  `about.html` both map to `/about`, a trailing slash is ignored, and `404.html` is a page like any
+  other and is listed. Routes that exist only in the client router have no file, so listing those
+  is on me.
+- A route must answer 200 and stay on its own URL. A preview server that falls back to
+  `index.html` answers 200 for a mistyped route too, so `notFound` (optional) names a selector that
+  only the not-found view renders, and a listed route that renders it fails as `suite/not-found`.
 - `ready` (optional, per route or for all) names a selector that marks the page as loaded. Without
   it the package waits until `main` has content and the number of tab stops is the same in two
-  reads. One Varde route showed 23 tab stops when it hydrated and 118 once its data arrived (spike),
-  so no check runs before the page is ready.
-- The package fills in the rest: Chromium only, `npm run preview` on the production build with
+  reads 500 ms apart, for at most 15 s. One Varde route showed 23 tab stops when it hydrated and 118
+  once its data arrived (spike), and two reads during that fetch would both have said 23. So the
+  tab stops are counted once more when the route test ends, and a different number fails as
+  `suite/not-ready` with the instruction to add `ready` for that route.
+- The package fills in the rest: Chromium only, as the headless shell that Ward's gate installs
+  (so the config never sets `channel`), `npm run preview` on the production build with
   `reuseExistingServer: false`, reduced motion set explicitly (my own PC reports it by default,
   which would hide the difference), `--disable-lcd-text`, and its own output folders `a11y-results/`
-  and `a11y-report/`.
+  and `a11y-report/`. When `CI` is set it also sets `forbidOnly` and no retries, so a `test.only`
+  fails the run and a flaky check cannot pass on a second try.
 
 **`e2e/a11y/suite.spec.ts`**
 
@@ -154,9 +194,14 @@ into `node_modules` (spike). Calling `test` in the repo's own file fixes both.
 
 **`a11y-baseline.json`** in the repo root, see "The baseline file".
 
-The script is `"test:a11y": "playwright test -c playwright.a11y.config.ts"`. The repo's functional
-Playwright config must ignore `e2e/a11y/`, or `test:e2e` runs the scenarios a second time. The `a11y`
+The script is `"test:a11y": "playwright test -c playwright.a11y.config.ts"`.
+
+The ignore lines: `a11y-results/` and `a11y-report/` go in `.gitignore`, and the repo's functional
+Playwright config ignores `e2e/a11y/`, or `test:e2e` runs the scenarios a second time. The `a11y`
 fixture throws with that instruction when it runs under a config `defineA11yConfig()` did not make.
+
+A repo that already has its own `axe-core` or `@axe-core/playwright` removes them when it moves its
+scans to `test:a11y`.
 
 ## Page-level checks
 
@@ -167,8 +212,16 @@ with the full list. It never stops at the first finding.
 **Preconditions.** A route that renders no `main` with content fails as `structure/main` and its
 other checks are skipped, because a blank page would pass them all.
 
-**Order inside a route test:** motion, structure, axe, keyboard, layout. Motion goes first because a
-screenshot with animations disabled changes what `getAnimations()` returns (spike).
+**Failures of the run itself.** `suite/not-found`, `suite/not-ready` and `suite/walk-limit` mean the
+run could not check the page properly. They are errors, not findings, and cannot be listed in the
+baseline.
+
+**Order inside a route test:** motion, structure, axe, keyboard, layout, forms. Motion goes first
+because a screenshot with animations disabled changes what `getAnimations()` returns (spike).
+
+**Limits.** The config sets a test timeout of 120 s per route, and a walk stops after 500 Tab
+presses and fails as `suite/walk-limit`. Both numbers hold until the full run is measured on Linux
+(see "Not proven yet"): Ward's node job has 30 minutes for the whole contract.
 
 **No full cross product.** The first theme in the list is the primary one.
 
@@ -178,7 +231,9 @@ screenshot with animations disabled changes what `getAnimations()` returns (spik
 | keyboard walk and focus compare at 1280 px | every route | every route |
 | focus compare in forced colors | every route | no |
 | keyboard walk at 320 px, no compare | every route | no |
-| layout, structure, motion, forms | every route | no |
+| layout at 320 px and 1280 px | every route | no |
+| structure, motion, forms | every route | no |
+| scenarios | every scenario, in every language | no |
 
 ### axe
 
@@ -194,26 +249,51 @@ screenshot with animations disabled changes what `getAnimations()` returns (spik
 
 A real Tab walk from the top of the page to the end. The initial focus is recorded as stop 0, since
 an open modal starts focused. One macrotask settles after each press, so a handler that moves focus
-on a timer is seen.
+in a `setTimeout(0)` is seen. A handler that waits longer is not, and that is in the "does not
+test" list.
 
 How the walk ends (spike): `<body>` focused with `document.hasFocus()` false means the walk left the
 page and is complete. `<body>` with `hasFocus()` true means focus was dropped. The same element twice
-with the Tab press `defaultPrevented` means stuck. A stop revisited before the end means a trap.
+with the Tab press `defaultPrevented` means stuck. A stop revisited before the end means a cycle.
+
+**Stuck or cycling is not yet a trap.** WCAG 2.1.2 allows a component that holds focus as long as a
+standard key gets the user out, and its own example is a modal that cycles Tab and closes on
+Escape. So the walk then tries Shift+Tab, Escape and the arrow keys. If one of them moves focus out
+of the cycle, the walk goes on from there and nothing is reported. A page that opens with a modal
+passes this way. Only when all of them fail is it `keyboard/trap`.
+
+**Iframes.** While focus is inside an iframe, the page's active element stays the `<iframe>` on
+every press. The walk counts that as one stop and keeps pressing until focus leaves the frame. What
+is inside is not checked (see "does not test"), and a frame that never lets go ends in
+`suite/walk-limit`.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `keyboard/trap` | WCAG 2.1.2 | the walk is stuck or revisits a stop before the end |
+| `keyboard/trap` | WCAG 2.1.2 | the walk is stuck or cycles, and Shift+Tab, Escape and the arrow keys all fail to move focus out |
 | `keyboard/focus-dropped` | house rule | focus lands on `<body>` in the middle of the walk |
 | `keyboard/positive-tabindex` | house rule | a stop has `tabindex` above 0 |
-| `keyboard/invisible-stop` | WCAG 2.4.7 | the focused element renders no box |
+| `keyboard/invisible-stop` | house rule | the focused element renders no box |
 | `keyboard/hidden-attribute` | house rule | the focused element or an ancestor has `hidden`, overridden by an author `display` rule |
-| `keyboard/skip-link` | WCAG 2.4.1 | the first stop links to an in-page target that is missing, or the Tab after Enter does not land inside the target |
-| `focus/not-visible` | WCAG 2.4.7 | the focus compare finds no visible change (not a text field) |
+| `keyboard/skip-link` | house rule | the first stop links to an in-page target that is missing, or the Tab after Enter lands on a stop before the target |
+| `focus/not-visible` | WCAG 2.4.7 | no pixel of the viewport differs between the focused and the blurred capture (not a text field) |
+| `focus/faint` | house rule | something changes, but under the pixel threshold or only farther than 32 px from the element |
 | `focus/caret-only` | house rule | a text field shows no change besides the caret |
 | `focus/forced-colors` | house rule | no visible change in forced colors, the element's own border left out |
-| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content covers every sample point of the focused element |
-| `focus/partly-obscured` | house rule | it covers some sample points (my bar is 2.4.12) |
+| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content with an opaque background covers every sample point of the focused element |
+| `focus/partly-obscured` | house rule | it covers some sample points, or covers all of them with a see-through layer (my bar is 2.4.12) |
 | `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen |
+
+Why three of these are house rules and not WCAG:
+
+- **`keyboard/invisible-stop`.** WCAG 2.4.7 is met when anything on screen shows the focus, such as
+  a border on the parent. A stop with no box of its own can pass it. I still want every stop to
+  have a box.
+- **`keyboard/skip-link`.** WCAG 2.4.1 asks for one way past repeated blocks, and landmarks or
+  headings count. Every page that gets this far has a `main`, so a broken skip link fails my rule
+  and not the criterion. The condition is "before the target" because a `main` with nothing
+  focusable in it sends the next Tab to the first stop after it, which is correct.
+- **`focus/faint`.** WCAG 2.4.7 sets no size, distance or contrast for the indicator. A faint ring
+  is a 1.4.11 question, which a pixel count cannot settle.
 
 **The focus compare** (spike: 732 tab stops on Varde, three runs, the same 4 flags each time, all one
 real defect):
@@ -229,7 +309,12 @@ real defect):
   offset.
 - Nothing is compared against a stored image. Both captures come from the same run on the same
   machine, so font rendering on the CI runner cannot break it.
-- A ring under roughly 1.3:1 contrast reads as no change and fails. Underline-only passes.
+- A ring under roughly 1.3:1 contrast reads as no change at the compare threshold and fails as
+  `focus/faint`. Underline-only passes.
+- A flagged stop gets one more pair of captures, of the whole viewport, compared exactly with no
+  threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
+  difference makes it `focus/faint`. The build fails either way. The second compare only decides
+  which label is true.
 
 **Forced colors.** The compare runs once more with `forcedColors: "active"`. A ring made only of
 `box-shadow` vanishes there (1432 changed pixels became 0 in the spike). Three rules keep the pass
@@ -242,15 +327,20 @@ fix is an outline.
 
 **Focus obscured.** Nine sample points per focused element (center, corners, edge midpoints) read
 with `elementFromPoint`. Testing the center alone fails elements that are partly covered, which AA
-allows.
+allows. `elementFromPoint` returns a transparent layer the same as a solid one, and WCAG 2.4.11 is
+about content that hides the element, so the WCAG label needs an opaque background on the covering
+element or one of its ancestors up to the fixed or sticky box. The walk runs on the page as it
+loads, so everything it meets is content the user did not open: a cookie banner over a focused
+element fails.
 
 ### Layout
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `layout/reflow` | WCAG 1.4.10 | at 320 px the page scrolls sideways, an element's right edge passes the viewport, or content is clipped |
-| `layout/text-spacing` | WCAG 1.4.12 | content is clipped with the WCAG text-spacing override applied |
-| `layout/target-44` | house rule | a standalone target is under 44 × 44 px, measured on the element the pointer hits; links in running text are exempt |
+| `layout/reflow` | WCAG 1.4.10 | at 320 px, content outside the excepted kinds makes the page scroll sideways, passes the viewport's right edge, or is clipped |
+| `layout/reflow-excepted` | warning | the same, caused only by excepted content |
+| `layout/text-spacing` | WCAG 1.4.12 | content that was not clipped before is clipped with the WCAG text-spacing override applied |
+| `layout/target-44` | house rule | a standalone target is under 44 × 44 px at 320 px or at 1280 px, measured on the element the pointer hits; links in running text are exempt |
 | `layout/zoom-200` | warning | content is clipped at a 640 × 360 viewport with `deviceScaleFactor: 2` (there is no real zoom API) |
 | `layout/text-overlap` | warning | two text boxes overlap |
 
@@ -258,13 +348,28 @@ allows.
 text spacing share a clipping detector. It has an allowlist for content that is clipped on purpose:
 visually hidden text, `text-overflow: ellipsis`, line clamp.
 
+**Excepted kinds.** WCAG 1.4.10 excepts content that needs two dimensions. The package treats
+these as excepted: a data `table` (not the text around it), `img`, `svg`, `video`, `canvas`, `pre`,
+an element with `role="toolbar"`, and the panels of a horizontal scroller when each panel fits
+320 px. A finding inside one is the warning, because the package cannot judge whether that table
+or image really needs its width.
+
+**Text spacing compares before and after.** The criterion is about content lost by setting the
+spacing. The detector runs once without the override and once with it, and only what is newly
+clipped fails. That includes text that starts to end in an ellipsis under the override, which the
+allowlist would otherwise let through.
+
+**Targets at two widths.** My CSS is mobile-first, so a control can be 44 px at 1280 px and 32 px at
+320 px, where a finger uses it. `audit()` in a scenario measures at the viewport the scenario is
+in.
+
 ### Structure and language
 
 | Rule | Label | Fails when |
 |---|---|---|
 | `structure/main` | house rule | the page has no `main` with content |
-| `structure/lang` | WCAG 3.1.1 | `<html lang>` is not the language the route is listed under |
-| `structure/title-empty` | WCAG 2.4.2 | the title is empty |
+| `structure/lang` | WCAG 3.1.1 | `<html lang>` is missing, or its primary language is not the one the route is listed under |
+| `structure/title-empty` | WCAG 2.4.2 | the title is missing, empty or only whitespace |
 | `structure/title-duplicate` | house rule | two routes in the run share a title, across languages too |
 | `structure/one-h1` | house rule | the page has no `h1` or more than one |
 | `structure/heading-order` | house rule | a heading level is skipped |
@@ -290,8 +395,15 @@ Automatic on any page with a form.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `forms/autocomplete` | WCAG 1.3.5 | an `email`, `tel` or `password` input has no `autocomplete` token |
-| `forms/paste-blocked` | WCAG 3.3.8 | a password field cancels a paste |
+| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute |
+| `forms/paste-blocked` | house rule | a password field cancels a paste |
+
+Both sit close to a criterion without matching it, so the help text names it. WCAG 1.3.5 covers
+only fields about the user, and the package cannot know whose email a field asks for. A field for
+someone else's data sets `autocomplete="off"`, which passes: that is how I tell the check the field
+is not about the user. WCAG 3.3.8 fails a paste block only on a sign-in step with no other method,
+and my standard is passkeys first, so a second method normally exists. I want paste to work on
+every password field anyway.
 
 ## Scenarios
 
@@ -302,20 +414,30 @@ package knows exactly when to start watching.
 ```ts
 import { test } from "@malinfossum/ward-a11y";
 
+const save = { nb: "Lagre filter", en: "Save filter" };
+
 test("saving a filter announces the result", async ({ page, a11y }) => {
-  await page.goto("/search");
-  await a11y.expectAnnouncement("Filter saved", async () => {
-    await page.getByRole("button", { name: "Save filter" }).click();
+  await page.goto(a11y.route({ nb: "/sok", en: "/en/search" }));
+  await a11y.expectAnnouncement({ nb: "Filter lagret", en: "Filter saved" }, async () => {
+    await page.getByRole("button", { name: save[a11y.lang] }).click();
   });
 });
 ```
+
+**Scenarios run in every language.** Each theme and language pair is a project, and Playwright runs
+a spec file in every project. Scenarios run in the primary theme only, once per language, because
+my rule is that every message exists in every language the app ships. `a11y.lang` is the project's
+language. `a11y.route()` and `expectAnnouncement` take one value per language, and a configured
+language with no value fails the scenario with an error that names the language. A repo with one
+language may pass a plain string. For a repo that keeps the language in storage, the fixture sets
+it before the scenario's first load, as the route tests do.
 
 | Helper | Checks |
 |---|---|
 | `audit(scope?)` | the axe pass and the 44 px target check on the page as it is now, without a reload |
 | `auditDialog(open)` | focus moves into the dialog; Tab stays inside for a full cycle; the axe pass scoped to the dialog element; Escape closes it; focus returns to the element that opened it |
 | `expectAnnouncement(text, action, options?)` | the action announces `text`, see the rules below |
-| `expectNoAnnouncement(action)` | nothing is announced; a change the user caused and can see needs no announcement |
+| `expectNoAnnouncement(action)` | nothing is announced; a change that is not a status message (content the user expanded, a toggled state) needs no announcement |
 | `expectRouteChange(action)` | the URL changes and focus lands on the new page's heading, never on a container |
 | `expectFormErrors(submit)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
 
@@ -323,15 +445,21 @@ Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>`
 
 The dialog scan is scoped to the dialog because axe's page-level rules fire on the inert background.
 The dialog rules (`dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`)
-and `route/focus` are house rules, after the ARIA Authoring Practices patterns. In
-`expectFormErrors`, an error with no text tied to its field is `forms/error-unlinked` (WCAG 3.3.1);
-a missing `aria-invalid` and a missing error summary are house rules.
+and `route/focus` are house rules, after the ARIA Authoring Practices patterns. `dialog/focus-return`
+is stricter than the pattern, which lets focus go elsewhere when the opener is gone or the workflow
+continues somewhere else. Such a dialog gets a baseline entry or a scenario of its own.
+
+Every rule in `expectFormErrors` is a house rule: an error with no text tied to its field
+(`forms/error-unlinked`), a missing `aria-invalid` and a missing error summary. WCAG 3.3.1 asks
+only that the error is identified and described in text. The tie between field and error is my
+rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 
 ### What `expectAnnouncement` decides
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `announce/missing` | WCAG 4.1.3 | the text is never announced |
+| `announce/missing` | WCAG 4.1.3 | the text shows on the page after the action, focus does not move to it, and it is never announced |
+| `announce/silent` | house rule | the text neither shows on the page nor is announced |
 | `announce/repeated` | house rule | it is announced more than once (a clear followed by a write counts as one) |
 | `announce/region-late` | house rule | the region did not exist before the action started |
 | `announce/region-prefilled` | house rule | the region was not empty before its first change |
@@ -345,6 +473,12 @@ a missing `aria-invalid` and a missing error summary are house rules.
 | `announce/partial` | warning | the region is not atomic and the changed part differs from its full text |
 
 `expectNoAnnouncement` fails with `announce/unexpected` (house rule).
+
+WCAG 4.1.3 does not ask a page to create status messages. It asks that a status message the page
+shows is also exposed to assistive technology, and it leaves out a message that takes the focus. So
+`announce/missing` carries the WCAG label only when the text is visible and unannounced. An action
+with no visible and no announced result breaks my own rule that every action has an audible
+result, and that is `announce/silent`.
 
 The one-region caps and the 150 characters are my rules, with no WCAG source. `role="alertdialog"` is
 not a live region here, so its buttons do not trip `announce/rich-content`.
@@ -385,9 +519,13 @@ that leaves the region empty is a clear and is not an announcement.
 
 **Reading it.** The test side polls the page every 50 ms and keeps the log in the test process.
 Reading once right after a click missed a 150 ms async handler 10 times out of 10; polling caught it
-10 of 10 (spike). After the first match the window stays open another 500 ms to catch a repeat.
-`expectNoAnnouncement` watches for the same 500 ms. A full page load starts a fresh log; what the new
-page holds at load is judged by `structure/live-regions`.
+10 of 10 (spike). `expectAnnouncement` waits up to 5 s for the first match, the same as
+Playwright's own `expect`, and `options.timeout` changes it. After the first match the window stays
+open another 500 ms to catch a repeat. `expectNoAnnouncement` watches until the action's function
+has returned and then for 500 ms more. A save that answers later than that has to be awaited
+inside the action (for example with `page.waitForResponse`), and the docs say so, because a watch
+that ends before the result arrives passes for the wrong reason. A full page load starts a fresh
+log; what the new page holds at load is judged by `structure/live-regions`.
 
 It checks that the page does what a screen reader needs. It does not check what a screen reader
 says: ordering, interruption and wording still need NVDA and a person.
@@ -412,15 +550,28 @@ says: ordering, interruption and wording still need NVDA and a person.
 ```
 
 `where` is a route, or the scenario's test title for a scenario finding. An entry covers its finding
-in every theme.
+in every theme and, for a scenario, in every language.
 
 The run fails on:
 
 - a `WCAG` or `house rule` finding with no entry;
 - an entry that matches no finding (the defect is fixed, so the entry goes);
+- an entry that matches more than one finding in the same project;
 - an entry past its `expires` date;
-- an entry missing `reason`, `issue` or `expires`;
-- an `expires` more than 90 days ahead.
+- an entry with an empty `reason`, an `issue` that is not an issue URL, or no `expires`;
+- an `expires` more than 90 days ahead;
+- a file that is not valid JSON, or two entries with the same `where`, `rule` and `target`.
+
+One entry covers one element. The package writes a `target` that matches exactly one element on
+its page, so a new defect cannot hide under an entry written for another element.
+
+An entry is valid through its `expires` date in UTC, which is the clock CI runs on. From 14 days
+before that date the run prints a warning annotation for the entry. Without it the first sign is
+every pull request in the repo going red on the same morning, a Dependabot bump or an unrelated
+fix included. The `baseline` functions take today's date as an argument, so the tests can set it.
+
+Rule ids are part of the contract: every entry in every repo names one. A renamed rule id is a
+major version.
 
 Warnings cannot be listed. Nothing writes the file for me and CI never writes it. A failed run prints
 each new finding as an entry ready to paste, with `reason`, `issue` and `expires` empty, so a finding
@@ -429,8 +580,17 @@ cannot be waved through without the three answers.
 `target` is matched as an exact string. When an element moves, its old entry goes stale and the
 finding shows up as new. That is the cost of not guessing which element is "the same".
 
-Checks that need the whole run (stale entries, duplicate titles) run once after the last test, and
-only when the run was complete: every project, no filter on the command line.
+Checks that need the whole run (stale entries, duplicate titles, coverage) run once after the last
+test, and only when the run was complete: every project, no filter on the command line.
+
+**Coverage.** The whole-run check compares the route tests that ran with every route in every
+project from the config, and fails on one that is missing or skipped. The page-level checks all
+hang on the three lines of `e2e/a11y/suite.spec.ts`. Without this check, an emptied or deleted
+suite file leaves a green run that tested no route.
+
+**In CI an incomplete run fails.** When `CI` is set, a filtered run (`--grep`, `--project`, a
+single file) is an error. On my own machine a filtered run is how I work on one route, and there
+the whole-run checks are skipped with a line that says so.
 
 ## Reporting
 
@@ -441,46 +601,107 @@ only when the run was complete: every project, no filter on the command line.
 The reporter ships in the package and is set by `defineA11yConfig()`. Passing `--reporter` on the
 command line replaces it, so nothing that decides pass or fail lives in the reporter.
 
+A finding's `target`, `message` and announcement text come from the page under test, which a pull
+request controls. In an annotation, a line break followed by `::` would start a new workflow
+command, so the reporter escapes `%`, carriage return and line feed in annotation text (and `:` and
+`,` in annotation properties), the way `tools/node-contract.mjs` already does. In the summary table
+it escapes `|`, backticks and `<`.
+
 Artifacts on a public repo can be downloaded by anyone signed in to GitHub. Scenarios use test data
 only, and the docs say so.
 
 ## Changes to Ward's core
 
 - `ci.yml`, node job: one `actions/upload-artifact` step after the contract, when `a11y` is not
-  `off` and the job was not cancelled. It uploads `a11y-report/` and `a11y-results/`, ignores missing
-  files and keeps them 14 days.
-- `tools/drift.mjs`: `a11y-baseline.json` and `playwright.a11y.config.*` join the guarded list, so a
-  pull request that edits what the package checks gets the warning.
+  `off` and the job was not cancelled. The job's steps run at the repo root, so it uploads
+  `<node>/a11y-report/` and `<node>/a11y-results/`, where `<node>` is the caller's `node` input. It
+  ignores missing files and keeps them 14 days.
+- `tools/drift.mjs`: `a11y-baseline.json`, `playwright.a11y.config.*` and
+  `e2e/a11y/suite.spec.ts` join the guarded list, so a pull request that edits what the package
+  checks gets the warning.
 - `templates/dependabot.yml`: an `a11y` group ahead of `npm-minor-patch`, holding the package and
   `@playwright/test`, with majors included so the two move together. The existing policy merges a
-  green dev-dependency major after the 21-day cooldown and holds a red one.
-- `ward.yml`: the second caller job for `packages/a11y`. Ward's own `dependabot.yml` gets an npm
-  block for that folder.
-- The `a11y` input keeps `off`, `warn` and `strict`. New repos go straight to `strict`.
-- Nothing else in the gate changes: `ci.yml` already builds before the browser steps and installs
-  Chromium once.
+  green dev-dependency major after the 21-day cooldown and holds a red one. The template's opening
+  comment calls Ward's own pins "the one exception" to "majors are never grouped". This group is a
+  second exception, and the comment is updated to say so.
+- `ward.yml` and Ward's ruleset, in this order: the `ward-a11y` caller job is merged; then
+  `ward-a11y / gate` is added to the required checks on Ward's `main`; only then does Ward's own
+  `dependabot.yml` get an npm block for `packages/a11y`. Auto-merge looks at whether `ward / gate`
+  is required, so before the second step a Playwright or axe bump that breaks the fixture suite
+  would merge with the package's own gate red.
+- Ward's root `biome.json` and `.gitignore`, as described under "Where the code lives".
+- The `a11y` input keeps `off`, `warn` and `strict`. A repo that installs the package runs `strict`:
+  the baseline file is what softens a known finding. In `warn` any failure of `test:a11y` is only a
+  warning, a crashed suite or a config error included, so `warn` stays only for repos that still
+  run their own axe script, until the rollout plan moves them.
+- Nothing else in the gate changes: `tools/node-contract.mjs` already builds before the browser
+  steps and installs the Chromium headless shell once.
 
 ## Release
 
 - **Version numbers** are the package's own. `0.x` until the v1 bar above is met. From `1.0.0`: a
-  check that can fail a clean repo is a major, a new warning is a minor, a fix is a patch.
+  check that can fail a clean repo is a major, a renamed rule id is a major, a new warning is a
+  minor, a fix is a patch. An axe upgrade that adds a rule under the five tags is therefore a
+  major. Dependabot would propose it as a minor, so a unit test holds the list of axe rule ids
+  under those tags and goes red when a bump changes it. That bump then waits for me.
+- **The scope and the name.** I already publish `@malinfossum/munin` under the scope, and
+  `@malinfossum/ward-a11y` was free on npm on 01.12.2026. Before the first publish I check that 2FA
+  is on for the account.
 - **First version:** `npm publish` from my machine, approved by my 2FA prompt. It carries no
-  provenance, which a local publish cannot have.
+  provenance, which a local publish cannot have. A publish cannot be taken back in practice, so it
+  runs from a clean checkout of the release commit (`git status --porcelain` prints nothing), and I
+  read the file list from `npm pack --dry-run` before I answer the 2FA prompt.
 - **Right after:** I create the trusted publisher on npmjs.com (owner, repository, workflow file
-  name) with direct publish unticked, so the workflow can only stage. A configuration that is never
-  used expires after 48 hours, so the first workflow run follows inside that window.
-- **Later versions:** `.github/workflows/publish-a11y.yml`, started by hand, on `main` only, with
-  `id-token: write`, no cache, no stored token and no `pull_request_target`. It installs, builds,
-  runs the tests and calls `npm stage publish`. The version is public only after I approve it with
-  2FA on npmjs.com. Provenance is automatic for a public repo and package.
-- **Fallback:** the local publish from the first step. A pending staged version is rejected first,
-  because it blocks its version number.
+  name, and the environment `npm-stage`) with direct publish unticked, so the workflow can only
+  stage. A configuration that is never used expires after 48 hours, so the first workflow run
+  follows inside that window. I also switch the package to "Require two-factor authentication and
+  disallow tokens".
+- **Later versions:** `.github/workflows/publish-a11y.yml`, with `workflow_dispatch` as its only
+  trigger, no cache, no stored token and no `pull_request_target`. It has two jobs, so no
+  dependency's code runs where the npm identity can be requested:
+  - `build` has no `id-token`. It installs, builds, runs the tests, runs `npm pack`, prints the
+    tarball's SHASUM and uploads the `.tgz`.
+  - `stage` has `id-token: write` and nothing else to run: no checkout and no install. It
+    downloads the `.tgz` and calls `npm stage publish` on it with `--ignore-scripts`. It runs in
+    the GitHub environment `npm-stage`, which only `main` may deploy to. npm's trusted publisher
+    does not check the branch and `workflow_dispatch` runs the file from any branch, so the
+    environment is what holds "on `main` only". The job fails when npm is older than 11.15.0, the
+    first version with staging.
+- **Approving.** The version is public only after I approve it with 2FA on npmjs.com. Before I do, I
+  compare the SHASUM on the staged version with the one the `build` job printed. The 2FA prompt by
+  itself says nothing about what is in the tarball. Provenance is automatic for a public repo and
+  package.
+- **Fallback:** the local publish from the first step, with the same clean checkout and file list.
+  A pending staged version is rejected first, because it blocks its version number.
 
 ## Testing the package
 
 - Every check has a fixture page that must fail with exactly its rule and a clean one that must
   pass. A meta-test reads the rule list and fails when a rule lacks either page.
-- Unit tests for baseline matching, expiry and the 90-day limit, and for the report output.
+- axe's own rules cannot each have a page. Three fixtures prove the wiring instead: a tagged rule
+  fails as `WCAG` with its criterion, a `best-practice` rule warns, and an `incomplete` result is
+  listed.
+- The guards outside the rule list each get a case that must go red, and the meta-test reads this
+  list too: the theme not following; an unlisted `.html` page; `suite/not-found`;
+  `suite/not-ready`; `suite/walk-limit`; a second axe version; the fixture under a foreign config;
+  the `structure/main` precondition skipping the other checks; each baseline failure; and the
+  whole-run checks (a missing route test, a skipped one, a filtered run with `CI` set, a
+  `test.only` with `CI` set).
+- Unit tests for baseline matching, expiry in UTC, the 14-day warning and the 90-day limit, all
+  with the date passed in. Unit tests for the report output, including a message of
+  `"x\n::error::spoofed"` and a target holding `|`: one annotation and an intact table.
+- **The consumer fixture.** `packages/a11y/fixtures/consumer/` is a small site with the four files
+  a repo adds. It installs the package from the `npm pack` tarball, never from source. The
+  package's `test:a11y` script runs it three ways and checks the exit code: clean is 0; one seeded
+  defect is 1 and prints the entry ready to paste; a stale baseline entry is 1. The fixture suite
+  calls the checks directly and a check never throws on a finding, so without this the real path
+  (`defineSuite`, the baseline compare, the exit code, the reporter, the `exports` map, the type
+  declarations) is first run in Varde. It also makes Ward's own gate take the `a11y: strict` path
+  and the artifact upload on every pull request.
+- A pack test runs `npm pack --dry-run --json` and fails on any path outside `dist/`, `README.md`,
+  `LICENSE` and `package.json`, and when `package.json` does not say MIT.
+- `tools/workflows.test.mjs` gets one case: `id-token: write` appears in `publish-a11y.yml` only,
+  on the `stage` job only, and that workflow's only trigger is `workflow_dispatch`.
 - The recorder's fixtures cover each flag and each design point above: same-tick clear and write, a
   late write, a region inserted filled, a hidden region, a replaced node, a shadow root, an
   `ariaNotify()` call.
@@ -490,12 +711,27 @@ only, and the docs say so.
 
 ## Docs
 
-- The package README, which is also the npm page: setup, the config, the helpers, the labels.
-- A status table with every check as automated, manual or not tested.
+- The package README, which is also the npm page: setup, the config, the helpers, the labels. It
+  names axe and its MPL-2.0 license and has one line for contributors: contributions are licensed
+  under MIT.
+- A status table with one row for each of the 55 WCAG 2.2 A and AA criteria and one for each of
+  the package's own rules, marked automated, partly automated, manual or not tested. It is built
+  from one data file, and a test fails when a criterion or a rule id has no row. A list that names
+  only what I remembered to leave out cannot back the claim that the package says what it does
+  not test.
 - "What ward-a11y does not test": iframes; closed declarative shadow roots; controls that work only
-  with a pointer; whether focus order is logical; error suggestion quality; real zoom and real
-  Windows contrast themes; canvas and script-driven animation; Firefox and WebKit; and WCAG 4.1.1
-  Parsing, which WCAG 2.2 dropped and Norwegian rules still require.
+  with a pointer; whether focus order is logical; focus moved by a handler that waits longer than a
+  `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; color as the only
+  signal; whether alt text says the right thing; drag without a single-pointer alternative;
+  single-key shortcuts; selected states in forced colors; repeated entry; time limits; the language
+  switch while the page is open (`structure/lang` reads the attribute at load); routes in the
+  client router that I forgot to list; error suggestion quality; real zoom and real Windows
+  contrast themes; canvas and script-driven animation; Firefox and WebKit; and WCAG 4.1.1 Parsing.
+- On 4.1.1: WCAG 2.2 removed it, and the Norwegian regulation still lists it, because it points to
+  WCAG 2.0 for private sites and WCAG 2.1 for public ones. W3C's note on WCAG 2.1 now says the
+  criterion "should be considered as always satisfied for any content using HTML or XML". The
+  README links both, with the date I read them: uutilsynet.no's list of requirements in the
+  regulation and its page on newer WCAG versions (read 01.12.2026), and `w3.org/TR/WCAG21/#parsing`.
 - A manual checklist for those, with NVDA.
 - Named follow-ups: the real screen reader spike, the WPF spec, the rollout plan.
 - Ward's README node row is updated when the package ships.
@@ -513,6 +749,10 @@ Checked on npm 30.11.2026. The plan checks them again before it pins anything.
 
 The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Windows.
 
+`pngjs` 7.0.0 is from 20.02.2023 and still the latest version, which is past my three-year mark
+for a dependency. I accept it: `pixelmatch` 8.0.0 depends on it anyway, and it only decodes
+screenshots the package took itself.
+
 ## Left out of v1, and why
 
 - **"Expected tab stop never reached"** and **`tabbable`.** Predicting tab stops from the DOM
@@ -524,6 +764,20 @@ The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Wind
 - **SARIF upload.** Code scanning wants line numbers axe cannot give.
 - **Custom matchers.** The fixture covers it.
 - **Language-of-parts detection.** Too unreliable on short Bokmål, Nynorsk and Danish strings.
+- **A warning for bare `aria-live`.** The older spec warned where `role="status"`, `role="alert"` or
+  `<output>` would fit. The research did not back the preference: `<output>` is silent in Narrator
+  with Edge, and MDN recommends `role="status"` together with `aria-live="polite"`.
+- **An error announced in a live region, as part of `expectFormErrors`.** The helper checks the
+  marking, the tie and where focus lands. A scenario that wants the announcement too wraps the
+  submit in `expectAnnouncement`.
+- **`<html lang>` after a language switch on an open page.** The older spec had it.
+  `structure/lang` checks every language at load. The switch itself is in the "does not test" list
+  and on the manual checklist.
+- **A `forms/error-missing` rule for WCAG 3.3.1.** "No error text anywhere names the field" needs
+  the package to guess which text is about which field.
+- **A config option for a non-standard exit key.** WCAG 2.1.2 allows a component that tells the
+  user its own exit key. v1 reports such a component as `keyboard/trap`, and the option comes when
+  a repo needs it.
 
 ## Not proven yet
 
@@ -531,6 +785,13 @@ The plan proves these with a failing test first, before anything is built on the
 
 - Everything measured in the spikes on Linux, where CI runs. The pixel thresholds were measured on
   Windows.
+- How long the full run takes on Varde on `ubuntu-latest`, in minutes, against the 30 minutes
+  Ward's node job has for the whole contract. The 120 s test timeout and the 500-press cap are set
+  from that number.
+- That two viewport captures of a page where nothing changed are identical pixel for pixel. The
+  `focus/not-visible` label rests on it. If they are not, a stop with no indicator is reported as
+  `focus/faint`: still a failure, under the weaker label, and never a false WCAG claim.
+- Telling an opaque covering layer from a see-through one by its computed background.
 - The recorder's handling of shadow roots, and that the log survives the poll loop under load.
 - Border-band masking in the forced-colors compare, and its threshold.
 - How the whole-run checks fail the run on Playwright 1.65.1: global teardown first, a last project
@@ -540,5 +801,12 @@ The plan proves these with a failing test first, before anything is built on the
   match exactly) and no example. An open npm issue (npm/cli#9969) reports the tokenless route
   failing on repositories created after 15.07.2026; Ward was created 25.09.2026. The fallback is
   the local publish.
-- The WCAG criterion on each rule is my reading. The stress test checks every one against its
-  Understanding page before the plan locks the labels.
+- Three things about staging that the npm docs do not state: that `npm stage publish` takes a
+  tarball path the way `npm publish` does; that a staged publish counts as the first use that keeps
+  a new trusted publisher from expiring; and that a pending staged version blocks its version
+  number.
+- That none of the five dependencies sends usage data at run time. The registry shows no install
+  script on any of them at the listed versions. The plan reads their sources for network calls
+  before the first install in a repo.
+
+> Stress-tested 2026-12-01 (skill 963c211): 30 applied, 6 adapted, 2 decided by me.
