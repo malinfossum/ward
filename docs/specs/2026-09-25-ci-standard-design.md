@@ -213,7 +213,8 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
   dependency; the gate still has to pass. Production and indirect majors wait for me (decided
   2026-11-12);
 - no dependency in the PR matches the runtime-bound list: `Microsoft.AspNetCore.*`,
-  `Microsoft.EntityFrameworkCore.*`, `Microsoft.Extensions.*`, `Microsoft.NET.*`, `System.*`; and the
+  `Microsoft.EntityFrameworkCore*`, `dotnet-ef` (the EF Core tool, versioned with EF Core),
+  `Microsoft.Extensions.*`, `Microsoft.NET.*`, `Microsoft.NETCore.*`, `System.*`; and the
   PR's package ecosystem is not `dotnet-sdk`, so an SDK bump in `global.json` is refused by its
   ecosystem, whatever the dependency is called; a .NET container image (`mcr.microsoft.com/dotnet/*`,
   Docker ecosystem, with or without the registry prefix) is refused too, because the image is the
