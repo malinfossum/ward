@@ -195,7 +195,9 @@ week's merges.
 so each gets its own PR. For GitHub Actions the group holds only actions owned by `actions/`, `github/`
 and `dependabot/`, so every third-party action, and Ward's own SHA-pinned reference, arrives as a PR
 of its own. The `dotnet-runtime` group covers `minor` + `patch` only, so a runtime major is never
-bundled with anything. The default 3-day cooldown stays — a freshly published malicious version has
+bundled with anything. NuGet ignores `Microsoft.*`, `System.*` and `dotnet-ef` majors outright,
+because they come with the next .NET runtime and I move to it on purpose; the ignore goes when I do.
+The default 3-day cooldown stays — a freshly published malicious version has
 three days to get caught before it reaches me. Security updates skip the cooldown.
 
 ## Auto-merge

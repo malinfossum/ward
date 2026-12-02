@@ -55,7 +55,7 @@ test("every package auto-merge holds as runtime-bound is grouped with the runtim
     .split("dotnet-runtime:")[1]
     .split("nuget-minor-patch:")[0];
   const globs = [...block.matchAll(/- "([^"]+)"/g)].map(
-    (m) => new RegExp(`^${m[1].replaceAll(".", "\\.").replaceAll("*", ".*")}$`, "i"),
+    (m) => new RegExp(`^${m[1].replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i"),
   );
   const nuget = [
     "Microsoft.AspNetCore.OpenApi",
@@ -66,14 +66,12 @@ test("every package auto-merge holds as runtime-bound is grouped with the runtim
     "Microsoft.NETCore.App.Ref",
     "System.Text.Json",
   ];
-  // Refused by their own ecosystem blocks, not by a NuGet group.
-  const elsewhere = ["dotnet-sdk", "mcr.microsoft.com/dotnet/aspnet"];
-  for (const pattern of RUNTIME_BOUND) {
-    assert.ok(
-      [...nuget, ...elsewhere].some((name) => pattern.test(name)),
-      `no sample for ${pattern}`,
-    );
-  }
+  // Every pattern needs a NuGet sample, except the two refused by their own
+  // ecosystems (global.json and container images), which no NuGet group sees.
+  assert.deepEqual(
+    RUNTIME_BOUND.filter((pattern) => !nuget.some((name) => pattern.test(name))).map(String),
+    [String(/^dotnet-sdk$/i), String(/(^|\/)dotnet\//i)],
+  );
   for (const name of nuget) {
     assert.ok(
       globs.some((glob) => glob.test(name)),
