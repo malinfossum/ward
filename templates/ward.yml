@@ -32,11 +32,11 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: malinfossum/ward/.github/workflows/codeql.yml@7c2d116c42a5304152929218e45d0d9fd1d8faf7 # v1.11.0
+    uses: malinfossum/ward/.github/workflows/codeql.yml@656e7b2f13a157f5cb9f92cfc20d3f8cd07e16e0 # v1.11.1
 
   automerge:
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
     permissions:
       contents: write
       pull-requests: write
-    uses: malinfossum/ward/.github/workflows/dependabot-automerge.yml@7c2d116c42a5304152929218e45d0d9fd1d8faf7 # v1.11.0
+    uses: malinfossum/ward/.github/workflows/dependabot-automerge.yml@656e7b2f13a157f5cb9f92cfc20d3f8cd07e16e0 # v1.11.1
