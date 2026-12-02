@@ -60,6 +60,7 @@ updates:
           - "dotnet-ef"
           - "Microsoft.Extensions.*"
           - "Microsoft.NET.*"
+          - "Microsoft.NETCore.*"
           - "System.*"
         update-types: [minor, patch]
       nuget-minor-patch:
@@ -70,6 +71,7 @@ updates:
           - "dotnet-ef"
           - "Microsoft.Extensions.*"
           - "Microsoft.NET.*"
+          - "Microsoft.NETCore.*"
           - "System.*"
         update-types: [minor, patch]
 

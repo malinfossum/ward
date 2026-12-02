@@ -50,6 +50,38 @@ test("runtime-bound NuGet packages are grouped for minor and patch only", () => 
   assert.match(block, /update-types: \[minor, patch\]/);
 });
 
+test("every package auto-merge holds as runtime-bound is grouped with the runtime", () => {
+  const block = read("templates/dependabot.yml")
+    .split("dotnet-runtime:")[1]
+    .split("nuget-minor-patch:")[0];
+  const globs = [...block.matchAll(/- "([^"]+)"/g)].map(
+    (m) => new RegExp(`^${m[1].replaceAll(".", "\\.").replaceAll("*", ".*")}$`, "i"),
+  );
+  const nuget = [
+    "Microsoft.AspNetCore.OpenApi",
+    "Microsoft.EntityFrameworkCore.Design",
+    "dotnet-ef",
+    "Microsoft.Extensions.Hosting",
+    "Microsoft.NET.Test.Sdk",
+    "Microsoft.NETCore.App.Ref",
+    "System.Text.Json",
+  ];
+  // Refused by their own ecosystem blocks, not by a NuGet group.
+  const elsewhere = ["dotnet-sdk", "mcr.microsoft.com/dotnet/aspnet"];
+  for (const pattern of RUNTIME_BOUND) {
+    assert.ok(
+      [...nuget, ...elsewhere].some((name) => pattern.test(name)),
+      `no sample for ${pattern}`,
+    );
+  }
+  for (const name of nuget) {
+    assert.ok(
+      globs.some((glob) => glob.test(name)),
+      `${name} is not in dotnet-runtime`,
+    );
+  }
+});
+
 test("every runtime-bound NuGet package is left out of the minor-and-patch group", () => {
   const nuget = read("templates/dependabot.yml").split("dotnet-runtime:")[1];
   const list = (text) => [...text.matchAll(/- "([^"]+)"/g)].map((m) => m[1]);

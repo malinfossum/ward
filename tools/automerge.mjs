@@ -41,7 +41,7 @@ export function wardTargets(diff) {
   return [...new Set([...diff.matchAll(added)].map((match) => match[1].toLowerCase()))];
 }
 
-// Actions from GitHub's own organisations. Any other action runs inside
+// Actions from GitHub's own organizations. Any other action runs inside
 // workflows that may hold deploy secrets, so it waits for my review.
 export const FIRST_PARTY_ACTIONS = /^(actions|github|dependabot)\//i;
 
