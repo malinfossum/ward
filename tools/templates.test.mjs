@@ -50,6 +50,45 @@ test("runtime-bound NuGet packages are grouped for minor and patch only", () => 
   assert.match(block, /update-types: \[minor, patch\]/);
 });
 
+test("every package auto-merge holds as runtime-bound is grouped with the runtime", () => {
+  const block = read("templates/dependabot.yml")
+    .split("dotnet-runtime:")[1]
+    .split("nuget-minor-patch:")[0];
+  const globs = [...block.matchAll(/- "([^"]+)"/g)].map(
+    (m) => new RegExp(`^${m[1].replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i"),
+  );
+  const nuget = [
+    "Microsoft.AspNetCore.OpenApi",
+    "Microsoft.EntityFrameworkCore.Design",
+    "dotnet-ef",
+    "Microsoft.Extensions.Hosting",
+    "Microsoft.NET.Test.Sdk",
+    "Microsoft.NETCore.App.Ref",
+    "System.Text.Json",
+  ];
+  // Every pattern needs a NuGet sample, except the two refused by their own
+  // ecosystems (global.json and container images), which no NuGet group sees.
+  assert.deepEqual(
+    RUNTIME_BOUND.filter((pattern) => !nuget.some((name) => pattern.test(name))).map(String),
+    [String(/^dotnet-sdk$/i), String(/(^|\/)dotnet\//i)],
+  );
+  for (const name of nuget) {
+    assert.ok(
+      globs.some((glob) => glob.test(name)),
+      `${name} is not in dotnet-runtime`,
+    );
+  }
+});
+
+test("every runtime-bound NuGet package is left out of the minor-and-patch group", () => {
+  const nuget = read("templates/dependabot.yml").split("dotnet-runtime:")[1];
+  const list = (text) => [...text.matchAll(/- "([^"]+)"/g)].map((m) => m[1]);
+  const grouped = list(nuget.split("nuget-minor-patch:")[0]);
+  const excluded = list(nuget.split("exclude-patterns:")[1].split("update-types")[0]);
+  assert.ok(grouped.includes("dotnet-ef"));
+  assert.deepEqual(excluded, grouped);
+});
+
 test("both Ward pins share one group, every update type", () => {
   const block = read("templates/dependabot.yml")
     .split(/^ {6}ward:\r?$/m)[1]
@@ -230,7 +269,7 @@ test(".NET majors are ignored until I move to the next runtime", () => {
           /- dependency-name: "([^"]+)"\r?\n\s+update-types: \["version-update:semver-major"\]/g,
         ),
     ].map((m) => m[1]);
-  assert.deepEqual(ignores("nuget"), ["Microsoft.*", "System.*"]);
+  assert.deepEqual(ignores("nuget"), ["Microsoft.*", "System.*", "dotnet-ef"]);
   assert.deepEqual(ignores("dotnet-sdk"), ["*"]);
   assert.deepEqual(ignores("npm"), []);
 });

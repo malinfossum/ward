@@ -38,6 +38,7 @@ test("a runtime-bound .NET package waits for me", () => {
   for (const name of [
     "Microsoft.AspNetCore.OpenApi",
     "Microsoft.EntityFrameworkCore.Design",
+    "dotnet-ef",
     "Microsoft.Extensions.Hosting",
     "Microsoft.NET.Test.Sdk",
     "Microsoft.NETCore.App.Ref",
