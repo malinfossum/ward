@@ -10,6 +10,8 @@ import { DEPENDABOT } from "./identity.mjs";
 export const RUNTIME_BOUND = [
   /^Microsoft\.AspNetCore\./i,
   /^Microsoft\.EntityFrameworkCore/i,
+  // The EF Core tool, versioned with EF Core.
+  /^dotnet-ef$/i,
   /^Microsoft\.Extensions\./i,
   /^Microsoft\.NET(Core)?\./i,
   /^System\./i,
