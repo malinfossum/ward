@@ -3,3 +3,7 @@ bin/
 obj/
 *.db
 *.private.md
+dist/
+a11y-results/
+a11y-report/
+packages/a11y/test/.tmp/

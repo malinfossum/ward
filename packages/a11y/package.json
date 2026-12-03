@@ -1,0 +1,41 @@
+{
+  "name": "@malinfossum/ward-a11y",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Accessibility checks for my web repos: one Playwright suite, a baseline file and three labels.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malinfossum/ward.git",
+    "directory": "packages/a11y"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "lint": "biome ci .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.65.0 <2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}

@@ -738,11 +738,11 @@ only, and the docs say so.
 
 ## Versions
 
-Checked on npm 30.11.2026. The plan checks them again before it pins anything.
+Checked on npm 30.11.2026 and again 03.12.2026, when the plan pinned them.
 
 | Package | Version |
 |---|---|
-| `@playwright/test` | 1.65.1 |
+| `@playwright/test` | 1.65.2 |
 | `axe-core` · `@axe-core/playwright` | 4.14.1 |
 | `pixelmatch` | 8.0.0 |
 | `pngjs` | 7.0.0 |
