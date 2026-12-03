@@ -40,6 +40,14 @@ test("a run error names its rule in the message", () => {
   assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready"]);
 });
 
+test("oneLine never returns text that starts with a workflow command", () => {
+  assert.equal(oneLine("::error::x"), ": :error::x");
+  assert.equal(oneLine("\n::error::x"), ": :error::x");
+  assert.equal(oneLine("  \r\n  ::error::x"), ": :error::x");
+  assert.equal(oneLine("a ::error::x"), "a ::error::x");
+  assert.equal(oneLine(": ::x"), ": ::x");
+});
+
 test("oneLine folds every kind of line break into one space", () => {
   assert.equal(oneLine("a\r\n::error::b\n\nc d"), "a ::error::b c d");
 });

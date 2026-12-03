@@ -82,5 +82,8 @@ export function canBaseline(rule: string): boolean {
 // Text from the page under test, or from a file a pull request controls, goes
 // to the terminal on one line: a line that starts with :: is a workflow command.
 export function oneLine(text: string): string {
-  return text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
+  const flat = text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trimStart();
+  // The runner trims leading whitespace before it looks for ::, so text that
+  // starts with it is split here, whatever indent a caller adds.
+  return flat.startsWith("::") ? `: :${flat.slice(2)}` : flat;
 }

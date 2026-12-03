@@ -20,10 +20,12 @@ const escapeData = (text: string): string =>
 const escapeProperty = (text: string): string =>
   escapeData(text).replaceAll(":", "%3A").replaceAll(",", "%2C");
 const escapeCell = (text: string): string =>
-  oneLine(text)
-    .replaceAll("\\", "\\\\")
-    .replaceAll("|", "\\|")
-    .replaceAll("`", "\\`")
+  [..."|`[]*_!"]
+    .reduce(
+      (out, char) => out.replaceAll(char, `\\${char}`),
+      oneLine(text).replaceAll("\\", "\\\\"),
+    )
+    .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;");
 
 export const plural = (count: number, word: string): string =>

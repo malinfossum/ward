@@ -187,6 +187,36 @@ test("a where that holds table characters is escaped in the summary", () => {
   assert.match(table, /\| saves \\\| a \\`filter\\` &lt;b> \|/);
 });
 
+test("text that starts with :: never starts an output line, in any field or output", () => {
+  for (const text of ["::error::x", "\n::error::x"]) {
+    for (const field of ["message", "target", "where"] as const) {
+      const bad = { ...h1, [field]: text };
+      const one = report({ where: bad.where, failing: [bad], known: [bad], warnings: [bad] });
+      const outputs = [
+        failureMessage(one, []),
+        terminalLines([one]).join("\n"),
+        summaryTable([one]),
+      ];
+      for (const output of outputs) assert.doesNotMatch(output, startsACommand, `${field} ${text}`);
+      for (const line of annotations([one])) {
+        assert.equal(line.split("\n").length, 1);
+        assert.match(line, /^::(error|warning) title=/);
+        assert.doesNotMatch(line.slice(2), /^\s*::/m);
+      }
+    }
+  }
+});
+
+test("markdown in a summary cell is escaped and entities are not live", () => {
+  const where = "[x](http://e.com) ![i](http://e.com/i.png) *a* _b_ &lt; <b>";
+  const table = summaryTable([report({ where, failing: [{ ...h1, where }] })]);
+  const row = table.split("\n").find((line) => line.startsWith("| \\[")) ?? "";
+  assert.equal(
+    row,
+    "| \\[x\\](http://e.com) \\!\\[i\\](http://e.com/i.png) \\*a\\* \\_b\\_ &amp;lt; &lt;b> | house rule | structure/one-h1 | 1 |",
+  );
+});
+
 test("the summary of a clean run says so", () => {
   assert.match(summaryTable([report()]), /No findings\./);
 });
