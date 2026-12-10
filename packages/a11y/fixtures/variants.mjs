@@ -53,6 +53,29 @@ const stored = (title) =>
     head: `${THEME}<script>{ const lang = localStorage.getItem("lang") ?? "nb"; document.documentElement.lang = lang; document.title = "${title} " + lang; }</script>`,
   });
 
+const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+const baseline = (over = {}) =>
+  JSON.stringify({
+    entries: [
+      {
+        where: "/about",
+        rule: "structure/heading-order",
+        target: "body > main > h3",
+        reason: "Fixture",
+        issue: "https://github.com/malinfossum/ward/issues/1",
+        expires: day(30),
+        ...over,
+      },
+    ],
+  });
+
+const suite = (call) =>
+  `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) => ${call}(title, body));
+`;
+
 export const VARIANTS = [
   { name: "clean", exit: 0, output: [/\b10 passed\b/] },
   {
@@ -69,18 +92,7 @@ export const VARIANTS = [
     name: "known-finding",
     files: {
       "site/about/index.html": SKIPPED_LEVEL,
-      "a11y-baseline.json": JSON.stringify({
-        entries: [
-          {
-            where: "/about/",
-            rule: "structure/heading-order",
-            target: "body > main > h3",
-            reason: "Fixture: a known finding softens the run",
-            issue: "https://github.com/malinfossum/ward/issues/1",
-            expires: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
-          },
-        ],
-      }),
+      "a11y-baseline.json": baseline({ where: "/about/" }),
     },
     exit: 0,
     output: [/\b10 passed\b/],
@@ -152,5 +164,72 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     },
     exit: 0,
     output: [/\b10 passed\b/],
+  },
+  {
+    name: "stale-entry",
+    files: { "a11y-baseline.json": baseline() },
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /whole-run checks failed/,
+      /\/about structure\/heading-order body > main > h3 matches no finding/,
+      /^::error::The baseline entry/m,
+    ],
+  },
+  {
+    name: "expired-entry",
+    files: { "a11y-baseline.json": baseline({ expires: day(-1) }) },
+    exit: 1,
+    output: [/ward-a11y cannot start/, /expired on \d{4}-\d{2}-\d{2}/],
+    absent: [/\d+ passed/],
+  },
+  {
+    name: "unlisted-page",
+    files: { "site/extra.html": page({ title: "Extra" }) },
+    exit: 1,
+    output: [/\/extra is in site and no language lists it/],
+    absent: [/\d+ passed/],
+  },
+  {
+    name: "duplicate-title",
+    files: {
+      "site/en/about.html": page({ lang: "en", title: "Om", body: "<main><h1>About</h1></main>" }),
+    },
+    exit: 1,
+    output: [/house rule {2}structure\/title-duplicate/, /"Om" is also the title of/],
+  },
+  {
+    name: "suite-emptied",
+    files: { "e2e/a11y/suite.spec.ts": "// The suite file with its call removed.\n" },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 0 of 8 route tests ran/],
+  },
+  {
+    name: "suite-skipped",
+    files: { "e2e/a11y/suite.spec.ts": suite("test.skip") },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 0 of 8 route tests ran/],
+  },
+  {
+    name: "filtered-ci",
+    args: ["--project", "dark-nb"],
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 2 of 8 route tests ran/],
+  },
+  {
+    name: "only-ci",
+    files: { "e2e/a11y/suite.spec.ts": suite("test.only") },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/forbid-only|\.only/i],
+  },
+  {
+    name: "filtered-local",
+    args: ["--project", "dark-nb"],
+    exit: 0,
+    output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
   },
 ];

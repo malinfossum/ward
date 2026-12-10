@@ -26,6 +26,7 @@ export const RULES = {
     title: "The page says which language it is in, and it is the right one",
   },
   "structure/title-empty": { label: "wcag", criterion: "2.4.2", title: "The page has a title" },
+  "structure/title-duplicate": { label: "house", title: "No two routes share a title" },
   "structure/one-h1": { label: "house", title: "The page has exactly one h1" },
   "structure/heading-order": { label: "house", title: "No heading level is skipped" },
   "structure/live-regions": {

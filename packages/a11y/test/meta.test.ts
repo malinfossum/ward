@@ -9,7 +9,9 @@ const site = join(packageRoot, "fixtures", "site");
 
 // A rule that cannot have a page of its own names the file that tests it and
 // a text that file must hold.
-const ELSEWHERE: Record<string, [file: string, text: string]> = {};
+const ELSEWHERE: Record<string, [file: string, text: string]> = {
+  "structure/title-duplicate": ["test/whole-run.test.ts", "structure/title-duplicate"],
+};
 
 test("every rule has a page that fails and a page that passes, or a named test elsewhere", () => {
   for (const rule of Object.keys(RULES)) {
@@ -51,6 +53,32 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "the fixture under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config"'],
   "the suite under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config-suite"'],
   "structure/main skipping the other checks": ["fixtures/variants.mjs", 'name: "main-missing"'],
+  "an unlisted .html page": ["fixtures/variants.mjs", 'name: "unlisted-page"'],
+  "a finding with no entry": ["fixtures/variants.mjs", 'name: "seeded-defect"'],
+  "an entry that matches no finding": ["fixtures/variants.mjs", 'name: "stale-entry"'],
+  "an entry that matches more than one finding": [
+    "test/baseline.test.ts",
+    "an entry that matches two findings in one project",
+  ],
+  "an entry past its expires date": ["fixtures/variants.mjs", 'name: "expired-entry"'],
+  "an empty reason or an issue that is no issue URL": [
+    "test/baseline.test.ts",
+    "an empty reason and an issue that is not an issue URL",
+  ],
+  "an expires more than 90 days ahead": [
+    "test/baseline.test.ts",
+    "more than 90 days ahead is refused",
+  ],
+  "a file that is not valid JSON": ["test/baseline.test.ts", "a file in the wrong shape"],
+  "two entries with the same where, rule and target": ["test/baseline.test.ts", "are a duplicate"],
+  "a missing route test": ["fixtures/variants.mjs", 'name: "suite-emptied"'],
+  "a skipped route test": ["fixtures/variants.mjs", 'name: "suite-skipped"'],
+  "a filtered run with CI set": ["fixtures/variants.mjs", 'name: "filtered-ci"'],
+  "a test.only with CI set": ["fixtures/variants.mjs", 'name: "only-ci"'],
+  "a page name or build folder with a line break": [
+    "test/global-setup.test.ts",
+    "a page name with a line break",
+  ],
 };
 
 test("every guard outside the rule list has its red case", () => {

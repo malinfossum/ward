@@ -51,3 +51,8 @@ test("oneLine never returns text that starts with a workflow command", () => {
 test("oneLine folds every kind of line break into one space", () => {
   assert.equal(oneLine("a\r\n::error::b\n\nc d"), "a ::error::b c d");
 });
+
+test("the duplicate-title rule is a house rule that can be listed", () => {
+  assert.equal(RULES["structure/title-duplicate"].label, "house");
+  assert.equal(canBaseline("structure/title-duplicate"), true);
+});

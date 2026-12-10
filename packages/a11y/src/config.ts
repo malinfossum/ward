@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import type { PlaywrightTestConfig } from "@playwright/test";
 import {
   type A11yOptions,
@@ -7,6 +8,13 @@ import {
   setRunOptions,
   validateOptions,
 } from "./options.ts";
+
+// A file next to this one: .ts when the package runs from its source, .js
+// when it runs from dist.
+const sibling = (name: string): string => {
+  const extension = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
+  return fileURLToPath(new URL(`./${name}${extension}`, import.meta.url));
+};
 
 // Where "npm run preview" serves the production build: vite preview's port.
 export const PREVIEW_URL = "http://localhost:4173";
@@ -26,6 +34,8 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
     forbidOnly: Boolean(process.env.CI),
     retries: 0,
     fullyParallel: true,
+    globalSetup: sibling("globalSetup"),
+    globalTeardown: sibling("globalTeardown"),
     reporter: [["list"], ["html", { outputFolder: "a11y-report", open: "never" }]],
     webServer: { command: "npm run preview", url: PREVIEW_URL, reuseExistingServer: false },
     use: {

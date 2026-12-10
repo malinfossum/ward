@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { defineA11yConfig, PREVIEW_URL } from "../src/config.ts";
 import { getRunOptions, routeTitle } from "../src/options.ts";
@@ -69,4 +70,17 @@ test("the options are kept for the suite and the fixture to read", () => {
 
 test("options that cannot work stop the config from loading", () => {
   assert.throws(() => defineA11yConfig({ ...options, themes: [] }), /ward-a11y config: /);
+});
+
+test("the setup and the teardown are named by the path of a file that exists", () => {
+  const config = defineA11yConfig(options);
+  for (const [key, name] of [
+    ["globalSetup", "globalSetup.ts"],
+    ["globalTeardown", "globalTeardown.ts"],
+  ] as const) {
+    const path = config[key];
+    assert.equal(typeof path, "string");
+    assert.ok(String(path).endsWith(name), String(path));
+    assert.ok(existsSync(String(path)), String(path));
+  }
 });
