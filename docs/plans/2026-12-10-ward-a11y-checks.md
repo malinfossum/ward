@@ -55,7 +55,7 @@ Mine, for every task (unchanged from Plan 1 unless marked new):
 - At the end of every task, in `packages/a11y`: `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` are green, and `npm run test:a11y` is green for every task that touches `src/` outside `src/checks/`. In the Ward root: `npm run lint` and `npm test` are green. Test totals are stated as "previous count + N" and read off the run, never invented.
 - Text that comes from the page under test (a selector, a title, an axe message, a target) never reaches the terminal, an annotation or the summary with a line break in it.
 - **New:** a function that runs inside the page is sent as text, so it uses nothing from outside its own braces. The shared in-page helpers live in `pageHelpers()` in `src/inpage.ts` and are reached as `globalThis.__wardA11y`.
-- **New:** a check that changes the page (viewport, emulated media, style sheets) puts it back before it returns, in a `finally`, and waits two animation frames after putting it back. The route test reads its tab stops one last time after every check, and a page left at 320 px counts different stops.
+- **New:** a check that changes the page (viewport, emulated media, style sheets) puts it back before it returns, in a `finally`, and waits for the page to settle after putting it back: two animation frames for emulated media, and Task 9's `settle` (two frames, then until the tab stops and the scroll size have not changed for 300 ms) for the viewport and the style sheets. The route test reads its tab stops one last time before the first check that may leave the page changed (forms, Task 8) or after every check, and a page left at 320 px counts different stops.
 - **New:** one finding per element per rule in a route test. When a check sees the same element fail twice (two widths, an element and its `::before`), it reports it once and names both in the message. Two findings with the same `where`, `rule` and `target` make a baseline entry match more than one finding, which fails the run.
 
 ## What this plan installs
@@ -71,9 +71,9 @@ Each line is an input the spec implies but does not spell out as a test, with th
 
 1. **A page whose class names change on every build** (CSS modules, Tailwind JIT hashes) with an axe finding on a classed element. Expected: the same `target` on every build, so a baseline entry keeps matching. axe writes class-based selectors, so the package rewrites each axe target through its own `selector()` (an id or a tag path). Pinned in Task 5.
 2. **One element that fails one rule twice in a route test**: a 32 px button at both 320 px and 1280 px, or an element and its `::before` both animating. Expected: one finding that names both, so one baseline entry covers it and the run never fails with "matches more than one finding". Pinned in Task 7 (motion) and Task 11 (targets).
-3. **Visually hidden content**: a skip link that is 1 × 1 px until it takes focus, and `.sr-only` text. Expected: neither is a `layout/target-44` finding, and neither counts as clipped content for reflow, text spacing or zoom. Pinned in Task 9 (the detector) and Task 11 (targets).
+3. **Visually hidden content**: a skip link that is 1 × 1 px until it takes focus, and `.sr-only` text. Expected: neither is a `layout/target-44` finding, and neither counts as clipped content for reflow, text spacing or zoom. A styled checkbox whose input is `.sr-only` and whose label shows is measured by its label, because the label is what the pointer hits. Pinned in Task 9 (the detector) and Task 11 (targets).
 4. **A page with a strict Content-Security-Policy** (`<meta http-equiv="Content-Security-Policy" content="default-src 'self'">`, no inline style, no inline script). Expected: axe still runs from the pinned source and the text-spacing override still applies, because both go through the debugger and the CSS object model, never a `<script>` or `<style>` element. Pinned in Task 5 (axe) and Task 10 (text spacing).
-5. **A responsive page that re-renders on resize** (a header that swaps its links for a menu button below 768 px). Expected: after the layout checks the page is back at 1280 × 720 with the same tab stops, so the route does not fail as `suite/not-ready` because of the package's own resizing. Pinned in Task 11 (the consumer variant `responsive-header`).
+5. **A responsive page that re-renders on resize** (a header that swaps its links for a menu button below 768 px), both from a `matchMedia` listener and from a `resize` handler debounced by 200 ms, the way the usual `useWindowSize` hook does it. Expected: the 320 px read sees the menu button, and after the layout checks the page is back at the size it had with the same tab stops, so the route does not fail as `suite/not-ready` because of the package's own resizing. Pinned in Task 9 (the debounced fixture page) and Task 11 (the consumer variants `responsive-header` and `responsive-debounced`).
 
 ## Reference facts (verified 10.12.2026)
 
@@ -88,18 +88,19 @@ Each line is an input the spec implies but does not spell out as a test, with th
 ## My calls while writing (tell me on review)
 
 1. **axe rule ids are `axe/<axe id>`**, for example `axe/image-alt`. An `incomplete` result gets `axe-review/<axe id>` with the `warning` label and a message that starts "Needs a manual look:". Two prefixes, because the reporter makes one annotation per rule id, and a violation and a review of the same axe rule must not share one. `canBaseline` accepts `axe/<id>` only for ids in the snapshot of rules under the five tags.
-2. **axe targets go through my `selector()`**: the package resolves axe's selector in the page and writes the nearest unique id or the tag path, as every other check does. A target that crosses a shadow root or an iframe keeps axe's own parts, joined with ` >>> `.
+2. **axe targets go through my `selector()`**: the package resolves axe's selector in the page and writes the nearest unique id or the tag path, as every other check does. `selector()` skips an id a library generated (React's `useId`, Radix, Headless UI, React Aria), because it shifts when a component is added earlier in the tree. A target inside a shadow root gets its host through `selector()` and keeps axe's parts inside the root; a target in an iframe keeps axe's own parts. Both are joined with ` >>> `.
 3. **An axe finding's `help` is axe's own `helpUrl`** (dequeuniversity.com). My `docs/rules.md` (Plan 5) covers my own rules only.
-4. **The swallowed-error guard lives in the test and the teardown, not the reporter.** The memory note said "reporter-side check", and the spec says nothing that decides pass or fail may live in the reporter. A test-scoped auto fixture records each route test's final status in its run record, and the teardown fails the run for a route test that threw and passed, or that ran outside the package's `test`.
+4. **The swallowed-error guard lives in the test and the teardown, not the reporter.** The memory note said "reporter-side check", and the spec says nothing that decides pass or fail may live in the reporter. A test-scoped auto fixture records each route test's final status, expected status and retry in its run record, and the teardown fails the run for a route test that passed while it threw or was still running, that was marked to fail, that skipped itself after it started, that ran again after a failure, or that ran outside the package's `test`.
 5. **The `a11y` fixture's storage moves into that auto fixture**, so every test under the config starts in its theme and language whether it asks for `a11y` or not (Plan 1 carry item).
 6. **`layout/zoom-200` resizes the same page to 640 × 360 and does not open a second context with `deviceScaleFactor: 2`.** The device scale factor changes no CSS layout: a 640 px wide viewport lays out the same at either factor, apart from `resolution` media queries and `srcset` picks. A second context means a second page load and a second ready wait per route, inside a 120 s budget that Plan 3's walk has not been measured against yet. This deviates from the spec's wording; I'd rather say so than pay for it silently.
-7. **`layout/target-44` measures the control or its label, whichever is larger.** "The element the pointer hits" in the spec reads to me as the thing that activates the control, and a click on a `<label>` activates its input. A checkbox of 16 px inside a 44 px label passes.
+7. **`layout/target-44` measures the control or its label, whichever is larger.** "The element the pointer hits" in the spec reads to me as the thing that activates the control, and a click on a `<label>` activates its input. A checkbox of 16 px inside a 44 px label passes. A control that is visually hidden or at `opacity: 0` (the styled checkbox, radio or switch) is measured by its largest rendered label alone, and skipped only when no rendered label remains.
 8. **`layout/text-spacing` runs at 1280 px only**, the width every other check uses. Reflow already covers 320 px, and the two at once would double-report one narrow column.
 9. **`forms/autocomplete` reads every `email`, `tel` and `password` input in the document, rendered or not**, on every page, not only on pages with a `<form>`. My React pages often have inputs with no form element, and an attribute is there or it is not, whether the step is showing.
 10. **The missing-build refusal runs inside the web server command**: `defineA11yConfig()` starts `npm run preview` through a small script of the package that checks the build folder first. A probe while writing showed Playwright 1.65.2 starts the web server before the global setup, so the setup's refusal never gets the chance to print; Task 4 Step 1 proves it again before anything rests on it. The script starts `npm run preview` with `shell: true`, a second exception to the argument-array rule (Global Constraints).
-11. **Reflow counts clipping only when it is new at 320 px against 1280 px.** A box that clips at every width is a design choice (a teaser that fades out), not something the narrow screen lost. Your call: the spec says "no content clipped" and does not compare widths.
-12. **An off-canvas menu hidden only by `transform` counts as an overflow root.** I left it as written; Varde's menu will show whether it needs an exemption, and Plan 5 is where Varde comes in.
+11. **Reflow counts clipping only when it is new at 320 px against 1280 px.** A box that clips at every width is a design choice (a teaser that fades out), not something the narrow screen lost. The spec says "no content clipped" and does not compare widths; I decided on 10.12.2026 to keep it as written.
+12. **An off-canvas menu hidden only by `transform` is not an overflow root.** The stress test of 10.12.2026 resolved this: Decision 2 allows the WCAG label only when a conforming page cannot trip the rule, so `overflowRoots` skips a root whose box starts at or past the viewport's right edge (an off-canvas drawer or a toast moved out by `transform`), a root at `opacity: 0` or `visibility: hidden`, and a root that holds no text, no focusable element and no image that is not marked as decoration (a shape that bleeds off the edge under `body { overflow-x: hidden }`). `exceptedX` also looks through a lone child, so a scroller that holds one list counts the list items as its panels. Task 9 pins all three.
 13. **Task 2 edits a comment in `.github/workflows/ward.yml`** ("its 18 variants" becomes "every variant"), the one change outside `packages/a11y`. Comment only; drop the step if you'd rather keep the count.
+14. **`motion/reduced` also reports animations that started under reduced motion while the page loaded.** My decision of 10.12.2026, from the stress test. It widens the spec's "any animation is running": a 300 ms entrance animation that ignores reduced motion is over before the checks read the page on a fast machine and still running on a slow one, so a read of one instant made the rule depend on timing. The page already loads with reduced motion on (`use.reducedMotion: "reduce"` in both configs); an init script installed next to the storage records every element that starts an animation or a transition from the load on, and the rule reports those together with what runs at the read. Two limits I accept: an animation inside a shadow root counts only while it runs, because animation events do not leave a shadow root; and one that ends within 50 ms does not count, so the usual reduced-motion reset (every duration at `0.01ms`) stays green. The 50 ms floor is mine.
 
 ## File map
 
@@ -113,14 +114,14 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | `src/guard.ts`, `src/fixture.ts`, `src/records.ts`, `src/wholeRun.ts` | 3 | the auto fixture, the record fields, the teardown errors |
 | `src/preview.ts`, `src/pages.ts`, `src/globalSetup.ts` | 4 | checks the build folder, then runs `npm run preview`; one refusal sentence for both |
 | `src/checks/axe.ts`, `src/axeRules.ts` | 5, 6 | the axe pass and the rule-id snapshot |
-| `src/checks/motion.ts` | 7 | `motion/reduced`, `motion/long` |
+| `src/checks/motion.ts` | 7 | `motion/reduced`, `motion/long`, the animation recorder |
 | `src/checks/forms.ts` | 8 | `forms/autocomplete`, `forms/paste-blocked` |
 | `src/checks/layout.ts` | 9, 10, 11 | reflow, text spacing, targets, zoom, overlap |
 | `src/rules.ts` | 5 to 11 | the new rules, `canBaseline` for axe ids |
 | `test/*.test.ts` | every task | unit tests next to Plan 1's |
 | `e2e/axe.spec.ts`, `e2e/motion.spec.ts`, `e2e/forms.spec.ts`, `e2e/layout.spec.ts`, `e2e/carry.spec.ts` | 2, 5, 7 to 11 | the fixture suite |
 | `fixtures/site/axe/**`, `fixtures/site/motion/**`, `fixtures/site/forms/**`, `fixtures/site/layout/**` | 5, 7 to 11 | one failing and one passing page per rule; three wiring pages for axe |
-| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 3, 4, 6, 11 | new consumer variants |
+| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 2, 3, 4, 6, 8, 11 | new consumer variants |
 | `test/meta.test.ts` | 3 to 11 | new rules, new guards, the axe wiring cases |
 
 ## The tasks
@@ -128,8 +129,8 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | Task | Deliverable |
 |---|---|
 | 1 | Report text: the four `oneLine` gaps, a run that is red only from a double match says so, `CI=false` is not CI |
-| 2 | Reading the page: `role="main"`, a hidden not-found view, escaped custom tag names, a client redirect during the ready wait, scenario files beyond `.spec.ts` |
-| 3 | The swallowed-error guard and the auto fixture |
+| 2 | Reading the page: `role="main"`, a hidden not-found view, escaped custom tag names, no generated ids in targets, a client redirect during the ready wait, scenario files beyond `.spec.ts` |
+| 3 | The swallowed-error guard and the auto fixture: a caught error, a missing `await`, `test.fail()`, a skip on error and retries |
 | 4 | The missing-build refusal ahead of the web server |
 | 5 | The axe pass: install, pinned source, version guard, rule-id snapshot, wiring pages |
 | 6 | axe in the route test, in every theme, through the consumer fixture |
@@ -144,13 +145,15 @@ Each task's interfaces are in its own **Interfaces** block, which is the source 
 - `isCI(env?: NodeJS.ProcessEnv): boolean` in `src/options.ts` (Task 1). Unset, empty, `0` and `false` (any case) are not CI.
 - `RouteReport.doubled: string[]` and `describeEntry(entry)` in `src/report.ts` (Task 1): one line per baseline entry that matched more than one finding, already through `oneLine`.
 - `showsNotFound(page, selector)` and `readPage(page, fn)` in `src/route.ts` (Task 2). `readPage` runs `fn` again on the new page when a navigation destroys the context, three tries in all.
-- `RecordAt`, `enterGuard`, `isGuarded`, `registerRecord`, `leaveGuard` in `src/guard.ts`; `RunRecord.guarded: boolean`, `RunRecord.threw: boolean`, `RunRecord.status?: string` and `updateRecord(configDir, project, where, change)` in `src/records.ts`; `guardErrors(records)` in `src/wholeRun.ts`, run first in `wholeRun()`; the auto fixture `wardA11yGuard` on the package's `test` (Task 3). Plan 4's scenario records sit under the same guard.
+- `selector()` in `src/inpage.ts` skips an id a library generated (React's `useId` as `:r3:`, `«r3»` or `_r_3_`, and ids that start with `radix-`, `headlessui-` or `react-aria`) and falls back to the tag path (Task 2). Every check's target goes through it.
+- `RecordAt`, `enterGuard`, `isGuarded`, `registerRecord`, `leaveGuard` in `src/guard.ts`; `RunRecord.guarded: boolean`, `RunRecord.threw: boolean`, `RunRecord.status?: string`, `RunRecord.expectedStatus?: string`, `RunRecord.retry?: number` and `updateRecord(configDir, project, where, change)` in `src/records.ts`; `guardErrors(records)` in `src/wholeRun.ts`, run first in `wholeRun()`; the auto fixture `wardA11yGuard` on the package's `test` (Task 3). `runRoute` registers its record and writes the started record before its first `await`, so a body the suite file does not await still leaves a record for the guard. Plan 4's scenario records sit under the same guard.
 - `missingBuild(build)` in `src/pages.ts`, `previewCommand(build, node?, script?)` in `src/config.ts`, and the script `src/preview.ts` (Task 4).
 - `AXE_RULES` in `src/axeRules.ts`; `checkAxe(page: Page, ctx: CheckContext, scope?: { include?: string; source?: string }): Promise<Finding[]>` in `src/checks/axe.ts`, which Plan 4's `audit()` and `auditDialog()` reuse with `include` (Task 5).
-- `Check` in `src/route.ts` gains `rules?: () => readonly string[]`, the rule ids the group ran, used instead of `rulesOf(name)` when present (Task 6).
-- `nextFrames(page): Promise<void>` in `src/inpage.ts`, two animation frames (Task 7). Every later wait for the page to settle uses it.
+- `Check` in `src/route.ts` gains `rules?: () => readonly string[]`, the rule ids the group ran, used instead of `rulesOf(name)` when present (Task 6), and `changesPage?: boolean`, true for a group that may leave the page changed: the route test takes its last count of tab stops before the first such group instead of after every check (Task 8, set on forms).
+- `nextFrames(page): Promise<void>` in `src/inpage.ts`, two animation frames (Task 7). Motion waits with it after a media change, and Task 9's `settle` starts with it.
+- `recordAnimations(page): Promise<void>` in `src/checks/motion.ts` (Task 7): an init script, installed by `runRoute` next to `addStorage` before the first load, that records the elements that start an animation or a transition while reduced motion is on. `checkMotion` reads it as `globalThis.__wardA11yStarted`; on a page without it, `checkMotion` reads what runs at that instant only.
 - `PageHelpers` in `src/inpage.ts` gains `visuallyHidden(el)`, `clippedNow(): Clip[]` and `overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean }`, with `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }` and `interface OverflowRoot { target: string; excepted: boolean }` (Task 9).
-- `src/checks/layout.ts` exports `Size`, `VIEWPORT` (1280 × 720), `NARROW` (320 × 720), `ZOOM` (640 × 360), `settle` (Task 7's `nextFrames` under that name), `atViewport<T>(page, size, run: () => Promise<T>): Promise<T>` (resizes, settles, runs, puts 1280 × 720 back in a `finally`), `NarrowFacts`, `newlyClipped`, `reflowFindings` (Task 9); `SPACING_CSS`, `withTextSpacing`, `spacingFindings` (Task 10); `Target`, `Overlap`, `undersizedTargets(page): Promise<Target[]>` at the current viewport, which Plan 4's `audit()` reuses, `targetFindings`, `zoomFindings`, `overlapFindings` (Task 11). The `Reasons` collector, `LOSS` and `lost` stay private to the file.
+- `src/checks/layout.ts` exports `Size`, `VIEWPORT` (1280 × 720), `NARROW` (320 × 720), `ZOOM` (640 × 360), `settle(page)` (Task 7's `nextFrames`, then a read of the tab stops and the scroll size every 150 ms until it has not changed for 300 ms, at most 2 s), `atViewport<T>(page, size, run: () => Promise<T>): Promise<T>` (resizes, settles, runs, puts the size it found back in a `finally` and settles again; 1280 × 720 when Playwright reports no size), `NarrowFacts`, `newlyClipped`, `reflowFindings` (Task 9); `SPACING_CSS`, `withTextSpacing`, `spacingFindings` (Task 10); `Target`, `Overlap`, `undersizedTargets(page): Promise<Target[]>` at the current viewport, which Plan 4's `audit()` reuses, `targetFindings`, `zoomFindings`, `overlapFindings` (Task 11). The `Reasons` collector, `LOSS` and `lost` stay private to the file.
 
 ---
 
@@ -724,10 +727,10 @@ git commit -m "Keep config text on one line, name a double baseline match in the
 
 ### Task 2: Reading the page the way the page means it
 
-Five gaps from Plan 1's carry list, all in how the package reads a page before any check runs. A `<div role="main">` is a main landmark and today fails `structure/main`. A not-found view the app keeps in the DOM, hidden, fails every route as `suite/not-found`. A custom element whose name holds a `.` gets a selector that matches nothing, so its baseline entry can never match. A client `location.replace` while the package waits for the page can surface as Playwright's raw "Execution context was destroyed" instead of the package's own "ended on" error. And a scenario written in `.spec.js` or `.spec.mjs` never runs. Each fix is small and each gets a test that fails today.
+Five gaps from Plan 1's carry list and one from the stress test, all in how the package reads a page before any check runs. A `<div role="main">` is a main landmark and today fails `structure/main`. A not-found view the app keeps in the DOM, hidden, fails every route as `suite/not-found`. A custom element whose name holds a `.` gets a selector that matches nothing, so its baseline entry can never match. An id a library generates while rendering (React's `useId`, Radix, Headless UI, React Aria) shifts when another component is added earlier in the tree, so a target built from it stops matching on the next build. A client `location.replace` while the package waits for the page can surface as Playwright's raw "Execution context was destroyed" instead of the package's own "ended on" error. And a scenario written in `.spec.js` or `.spec.mjs` never runs. Each fix is small and each gets a test that fails today.
 
 **Files:**
-- Modify: `packages/a11y/src/inpage.ts` (`pageState` reads `[role="main"]`, `selector` escapes the tag name)
+- Modify: `packages/a11y/src/inpage.ts` (`pageState` reads `[role="main"]`, `selector` escapes the tag name and skips generated ids)
 - Modify: `packages/a11y/src/checks/structure.ts` (the `structure/main` message)
 - Modify: `packages/a11y/src/route.ts` (`showsNotFound`, `readPage`, both used in the ready wait and the route test)
 - Modify: `packages/a11y/src/config.ts` (scenario file names)
@@ -739,7 +742,9 @@ Five gaps from Plan 1's carry list, all in how the package reads a page before a
 **Interfaces:**
 - Consumes: `checkMain` from `src/checks/structure.ts`; `installPageHelpers`, `pageState` from `src/inpage.ts`; `routeOfUrl` from `src/paths.ts`; `waitUntilReady`, `assertStillReady` from `src/route.ts`.
 - Produces, from `src/route.ts`: `showsNotFound(page: Page, selector: string): Promise<boolean>` (true when at least one element matching the selector is visible); `readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T>` (runs `fn` in the page; when a navigation destroys the context mid-call it waits for the new page's `load` and runs `fn` again there, at most three tries in all; any other error is thrown as it is). Later tasks that read the page right after the ready wait may use `readPage`; the checks themselves keep `page.evaluate`, because they run after the URL check.
-- `pageState().hasMain` is now true for the first rendered `main` or `[role="main"]` with content. `selector()` writes `CSS.escape(localName)` for each tag in a path.
+- `pageState().hasMain` is now true for the first rendered `main` or `[role="main"]` with content. `selector()` writes `CSS.escape(localName)` for each tag in a path, and never uses an id that matches `GENERATED_ID` (below): it goes on up the tree to the next unique id or to `body`.
+
+The `useId` forms, read 10.12.2026 from React's `CHANGELOG.md` and from `mountId` in `packages/react-reconciler/src/ReactFiberHooks.js` on `main`: React 18 and 19.0 write `:r3:` on the client and `:R1a:` from the server (with `H` and a number for a second id in one component); 19.1.0 changed the form to `«r3»` ("Updated `useId` to use valid CSS selectors", #32001); 19.2.0 changed it to `_r_3_` and `_R_1a_` ("Use underscore instead of `:` IDs generated by useId"), the current form. The number is base 32 (`0` to `9`, `a` to `v`). An `identifierPrefix` set on the root goes between the opening character and the `r`, and that form is not recognized. Radix writes `radix-` and Headless UI `headlessui-` in front of a `useId` value; React Aria's ids start with `react-aria`.
 - Primary-theme projects now match `["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.mjs"]`; other themes still match `**/suite.spec.ts` only.
 
 - [ ] **Step 1: Write the fixture page and the failing fixture-suite tests**
@@ -827,6 +832,45 @@ test("a custom element whose name holds a dot gets a selector that matches exact
       .map((el) => el.textContent);
   });
   expect(wrong).toEqual([]);
+});
+
+test("an id a library generated is no target, so the selector falls back to the tag path", async ({
+  page,
+}) => {
+  await page.goto("/");
+  // React 18 and 19.0 client and server, React 19.1, React 19.2 client and
+  // server, then Radix, Headless UI and React Aria.
+  const ids = [
+    ":r1:",
+    ":R2H1:",
+    "«r3»",
+    "_r_4_",
+    "_R_5_",
+    "radix-:r6:",
+    "headlessui-menu-button-_r_7_",
+    "react-aria-8",
+  ];
+  await page.evaluate((list) => {
+    const main = document.querySelector("main");
+    for (const id of list) {
+      const field = document.createElement("input");
+      field.id = id;
+      main?.append(field);
+    }
+  }, ids);
+  await installPageHelpers(page);
+  const targets = await page.evaluate(() => {
+    const { selector } = globalThis.__wardA11y;
+    return [...document.querySelectorAll("main > input")].map((el) => {
+      const css = selector(el);
+      const hits = document.querySelectorAll(css);
+      return { css, exact: hits.length === 1 && hits[0] === el };
+    });
+  });
+  // The fixture's main has the id "main", which is no generated id.
+  expect(targets).toEqual(
+    ids.map((_, index) => ({ css: `#main > input:nth-of-type(${index + 1})`, exact: true })),
+  );
 });
 
 test("a read that a client redirect cuts off runs again on the page it landed on", async ({
@@ -922,7 +966,7 @@ const SCENARIOS = ["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.m
 - [ ] **Step 3: Run to see them fail**
 
 Run in `packages/a11y`: `npm run test:e2e -- carry.spec.ts`
-Expected: FAIL. The file does not load: `readPage` and `showsNotFound` are not exported from `../src/route.ts`. (Once they exist, the `role="main"` test fails on its first `checkMain`, the hidden not-found test fails with `suite/not-found` where `suite/not-ready` is expected, and the custom element test lists both elements, because `x-a.b` reads as the tag `x-a` with the class `b`.)
+Expected: FAIL. The file does not load: `readPage` and `showsNotFound` are not exported from `../src/route.ts`. (Once they exist, the `role="main"` test fails on its first `checkMain`, the hidden not-found test fails with `suite/not-found` where `suite/not-ready` is expected, the custom element test lists both elements, because `x-a.b` reads as the tag `x-a` with the class `b`, and the generated-id test gets each input's own escaped id, such as `#\:r1\:`, where the tag path is expected.)
 
 Run: `npm test`
 Expected: the first test in `test/config.test.ts` fails on `testMatch`; every other unit test passes.
@@ -932,7 +976,42 @@ Expected: `FAIL scenario-mjs` (the output says `10 passed`, because the `.mjs` f
 
 - [ ] **Step 4: Write the implementation**
 
-`packages/a11y/src/inpage.ts`. In `selector()`, replace:
+`packages/a11y/src/inpage.ts` (write it with the Edit tool: the new lines hold a regular expression). Replace the head of `selector()`:
+
+```ts
+  // A selector that matches exactly this element: the nearest unique id, or a
+  // path of tag names from body. One baseline entry covers one element.
+  function selector(el: Element): string {
+    const parts: string[] = [];
+    let node: Element | null = el;
+    while (node && node !== document.documentElement && node !== document.body) {
+      const id = node.id === "" ? "" : `#${CSS.escape(node.id)}`;
+```
+
+with:
+
+```ts
+  // An id a library generates while rendering shifts when a component is
+  // added earlier in the tree, so a target built from it stops matching on
+  // the next build. React's useId writes ":r3:" in 18 and 19.0, "«r3»" in
+  // 19.1 and "_r_3_" since 19.2 (R for an id from the server, H and a number
+  // for a second id in one component, the number in base 32). Radix, Headless
+  // UI and React Aria put their name in front of theirs.
+  const GENERATED_ID =
+    /^(?:radix-|headlessui-|react-aria)|:[rR][0-9a-vH]*:|«[rR][0-9a-vH]*»|_[rR]_[0-9a-vH]+_/;
+
+  // A selector that matches exactly this element: the nearest unique id that
+  // no library generated, or a path of tag names from body. One baseline
+  // entry covers one element.
+  function selector(el: Element): string {
+    const parts: string[] = [];
+    let node: Element | null = el;
+    while (node && node !== document.documentElement && node !== document.body) {
+      const own = node.id !== "" && !GENERATED_ID.test(node.id);
+      const id = own ? `#${CSS.escape(node.id)}` : "";
+```
+
+The guillemets (U+00AB and U+00BB) are visible characters, so the expression and the comment hold them as they are, and the invisible-character check does not look for them. `GENERATED_ID` sits inside `pageHelpers()`, so the function still uses nothing from outside its own braces. Then, further down in `selector()`, replace:
 
 ```ts
       const tag = node.localName;
@@ -1085,7 +1164,7 @@ with:
 - [ ] **Step 5: Run everything to see it pass**
 
 Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/checks/structure.ts src/route.ts src/config.ts e2e/carry.spec.ts test/config.test.ts fixtures/variants.mjs` then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count (116 after Task 1) plus 0, all pass: the config test changed, none was added. `npm run test:e2e` is the previous 33 plus 5, all pass. `npm run test:a11y` prints `20 variants ok`. The `main-missing` variant still prints `house rule  structure/main  main`; only the message line under it changed.
+Expected: `npm test` is the previous count (116 after Task 1) plus 0, all pass: the config test changed, none was added. `npm run test:e2e` is the previous 33 plus 6, all pass. `npm run test:a11y` prints `20 variants ok`. The `main-missing` variant still prints `house rule  structure/main  main`; only the message line under it changed.
 
 Run in `packages/a11y`: `LC_ALL=C.UTF-8 grep -rnP "[\x{FEFF}\x{2028}\x{2029}\x{00A0}]" src test e2e`
 Expected: no output (this task touched `src/inpage.ts`).
@@ -1097,14 +1176,14 @@ Expected: both green, 343 pass as before. The `ward.yml` change is a comment, wh
 
 ```bash
 git add packages/a11y/src/inpage.ts packages/a11y/src/checks/structure.ts packages/a11y/src/route.ts packages/a11y/src/config.ts packages/a11y/fixtures/site/redirect.html packages/a11y/e2e/carry.spec.ts packages/a11y/test/config.test.ts packages/a11y/fixtures/variants.mjs .github/workflows/ward.yml
-git commit -m "Count role=main, ignore a hidden not-found view, escape custom tag names, survive a client redirect and run .js scenarios"
+git commit -m "Count role=main, ignore a hidden not-found view, escape custom tag names, skip generated ids, survive a client redirect and run .js scenarios"
 ```
 
 ---
 
 ### Task 3: The swallowed-error guard and the auto fixture
 
-A suite file that wraps the route body in `try/catch` turns every failed route green, and the only guard today is the drift warning on `e2e/a11y/suite.spec.ts`. The spec puts nothing that decides pass or fail in the reporter, because `--reporter` replaces it, so the guard lives in the test and the teardown: the package's `test` gets an auto fixture that runs for every test, writes the theme and the language before the first load (the lazy `a11y` fixture did that only for tests that asked for it, a Plan 1 carry item), and writes each route test's final status into its run record. The teardown then fails the run for a route test that threw and still passed, and for a route test that ran under Playwright's own `test`, where nothing can see its status. Both hold on a filtered run on my machine too: a suite file that hides failures is wrong whatever the filter.
+A suite file that wraps the route body in `try/catch` turns every failed route green, and the only guard today is the drift warning on `e2e/a11y/suite.spec.ts`. The spec puts nothing that decides pass or fail in the reporter, because `--reporter` replaces it, so the guard lives in the test and the teardown: the package's `test` gets an auto fixture that runs for every test, writes the theme and the language before the first load (the lazy `a11y` fixture did that only for tests that asked for it, a Plan 1 carry item), and writes each route test's final status, expected status and retry into its run record. The teardown then fails the run for a route test that ran under Playwright's own `test`, where nothing can see its status, and for four ways a suite file can keep a failing route green under the package's `test`: a body that catches the error, or is called without `await` (the test passes while the route still runs, and the record never finishes); `test.fail()` (a failure is then the expected result); `.catch(() => test.skip())` (a skip fails nothing); and retries set with `test.describe.configure()` or `--retries` (a pass on the second try overwrites the first try's record). All of them hold on a filtered run on my machine too: a suite file that hides failures is wrong whatever the filter.
 
 Playwright behavior this rests on, observed 10.12.2026 on 1.65.2 while writing this plan and pinned in Step 1: an auto fixture's code after `await use()` sees `testInfo.status === "passed"` after a body that caught its own error, `"failed"` after a body that threw, and a test whose fixture throws nothing there stays passed.
 
@@ -1116,8 +1195,8 @@ Playwright behavior this rests on, observed 10.12.2026 on 1.65.2 while writing t
 **Interfaces:**
 - Consumes: `writeRecord`, `readRecords`, `RunRecord` from `src/records.ts`; `addStorage`, `runRoute` from `src/route.ts`; `getRunOptions`, `metaOf`, `storageFor`, `perLanguage` from `src/options.ts`; `plural`, `oneLine` from `src/rules.ts`; `RouteReport` as Task 1 leaves it (with `doubled`).
 - Produces, from `src/guard.ts`: `interface RecordAt { configDir: string; project: string; where: string }`, `enterGuard(testId: string): void`, `isGuarded(testId: string): boolean`, `registerRecord(testId: string, at: RecordAt): void`, `leaveGuard(testId: string): RecordAt | undefined`.
-- Produces, from `src/records.ts`: `RunRecord` gains `guarded: boolean`, `threw: boolean`, `status?: string`; `updateRecord(configDir: string, project: string, where: string, change: Partial<RunRecord>): void` (a no-op when the record file is not there).
-- Produces, from `src/wholeRun.ts`: `guardErrors(records: RunRecord[]): string[]`. `wholeRun()` keeps its signature and puts these errors first, whether or not the run was complete.
+- Produces, from `src/records.ts`: `RunRecord` gains `guarded: boolean`, `threw: boolean`, `status?: string`, `expectedStatus?: string`, `retry?: number` (the last three written together by the guard after the test); `updateRecord(configDir: string, project: string, where: string, change: Partial<RunRecord>): void` (a no-op when the record file is not there).
+- Produces, from `src/wholeRun.ts`: `guardErrors(records: RunRecord[]): string[]`, at most one line per kind: ran outside the package's test; marked as expected to fail; ran again after a failure; skipped itself after it started; passed while the route threw or was still running. `wholeRun()` keeps its signature and puts these errors first, whether or not the run was complete.
 - Produces, from `src/fixture.ts`: `test` gains the auto fixture `wardA11yGuard: void`. `A11y` is unchanged. Plan 4 writes scenario records next to it, so the guard covers scenarios too.
 
 - [ ] **Step 1: Prove the fixture sees the final status**
@@ -1302,9 +1381,55 @@ test("a route test that threw and still passed fails the run, also when the run 
   const records = [record({ where: "/about", threw: true, status: "passed" })];
   const { errors, notes } = wholeRun({ expected, records, entries: [], ci: false });
   assert.equal(errors.length, 1);
-  assert.match(errors[0] ?? "", /1 route test threw and still passed/);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
   assert.match(errors[0] ?? "", /something in e2e\/a11y\/suite\.spec\.ts catches the error/);
   assert.match(notes[0] ?? "", /whole-run checks skipped/);
+});
+
+test("a route test that passed before its checks finished fails the run", () => {
+  // A body called without await: the test is over while the route still runs.
+  const errors = guardErrors([
+    record({ where: "/about", finished: false, status: "passed", expectedStatus: "passed", retry: 0 }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
+  assert.match(errors[0] ?? "", /does not await the route/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+
+test("a route test marked to fail fails the run, whatever its status", () => {
+  const errors = guardErrors([
+    record({ where: "/about", threw: true, status: "failed", expectedStatus: "failed" }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test ran marked as expected to fail/);
+  assert.match(errors[0] ?? "", /test\.fail\(\)/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+
+test("a route test that ran again after a failure fails the run", () => {
+  const errors = guardErrors([
+    record({ where: "/about", status: "passed", expectedStatus: "passed", retry: 1 }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test ran again after a failure/);
+  assert.match(errors[0] ?? "", /--retries/);
+});
+
+test("a route test that skipped itself after it started is one guard error", () => {
+  // test.skip() sets the expected status to skipped too; the skip line covers it.
+  const errors = guardErrors([
+    record({
+      where: "/about",
+      threw: true,
+      finished: false,
+      status: "skipped",
+      expectedStatus: "skipped",
+    }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test skipped itself after it started/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
 });
 
 test("a route test that threw and failed, or never got a status, is no guard error", () => {
@@ -1315,6 +1440,15 @@ test("a route test that threw and failed, or never got a status, is no guard err
       // A worker that crashed wrote no status, so nothing is claimed.
       record({ project: "light-nb", threw: true }),
       record({ project: "light-nb", where: "/about", status: "passed" }),
+      // What the guard writes for a plain route test that ran once and failed.
+      record({
+        project: "light-nb",
+        where: "/x",
+        threw: true,
+        status: "failed",
+        expectedStatus: "passed",
+        retry: 0,
+      }),
     ]),
     [],
   );
@@ -1336,8 +1470,11 @@ test("a guard error never starts a line with ::", () => {
   const errors = guardErrors([
     record({ where, guarded: false }),
     record({ where, project: "light-nb", threw: true, status: "passed" }),
+    record({ where, project: "dark-en", status: "failed", expectedStatus: "failed" }),
+    record({ where, project: "light-en", status: "passed", retry: 1 }),
+    record({ where, project: "dark-nb", status: "skipped", expectedStatus: "skipped" }),
   ]);
-  assert.equal(errors.length, 2);
+  assert.equal(errors.length, 5);
   for (const text of errors) {
     assert.equal(
       text.split("\n").some((line) => line.trimStart().startsWith("::")),
@@ -1392,7 +1529,7 @@ defineSuite((title, body) =>
     exit: 1,
     output: [
       /\b10 passed\b/,
-      /1 route test threw and still passed/,
+      /1 route test passed while the route threw or was still running/,
       /The first is \/about in dark-nb\./,
     ],
   },
@@ -1409,15 +1546,109 @@ defineSuite((title, body) => test(title, body));
     exit: 1,
     output: [/\b10 passed\b/, /8 route tests ran outside the package's test/],
   },
+  {
+    // The failing route is marked as expected to fail, so Playwright counts
+    // its failure as a pass.
+    name: "suite-test-fail",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async (fixtures, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.project.name === "dark-nb") test.fail();
+    await body(fixtures, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b10 passed\b/,
+      /1 route test ran marked as expected to fail/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The route's error turns into a skip, and a skip fails nothing.
+    name: "suite-skip-on-error",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async (fixtures, testInfo) => {
+    await body(fixtures, testInfo).catch(() => test.skip());
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b1 skipped\b/,
+      /1 route test skipped itself after it started/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The body is called and never awaited: every test is over before its
+    // route has loaded, so it passes with its record still unfinished.
+    name: "suite-no-await",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async (fixtures, testInfo) => {
+    body(fixtures, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [/route tests? passed while the route threw or was still running/],
+  },
+  {
+    // A retry stands in for a route that fails now and then: /about fails on
+    // the first try only, in both nb projects, and passes on the second.
+    name: "suite-retries",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+test.describe.configure({ retries: 2 });
+
+defineSuite((title, body) =>
+  test(title, async (fixtures, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.retry === 0) throw new Error("Flaky on the first try.");
+    await body(fixtures, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 flaky\b/,
+      /2 route tests ran again after a failure/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
 ```
 
-Only `/about` in `dark-nb` throws in `suite-swallows`: the structure checks run in the primary theme only, so `light-nb` finds nothing on the same page.
+Only `/about` in `dark-nb` throws in `suite-swallows`, `suite-test-fail` and `suite-skip-on-error`: the structure checks run in the primary theme only, so `light-nb` finds nothing on the same page. A route title is `a11y:<lang> <route>` (`routeTitle` in `src/options.ts`), so `"a11y:nb /about"` picks the nb route `/about` in both of its projects.
+
+`suite-no-await` matches its line without a count, on purpose. The guard writes `passed` into every record at the end of its test, but the floating `runRoute` rejects once Playwright closes the page, and Playwright may report that late rejection against whichever test of the worker runs then, which can turn a later test's status to `failed`. Every worker's first route test passes before any rejection, so the line is always there; the exact number is not. Playwright's own report of the late rejection may also make the run exit 1 without the guard, which is why the variant is red today only for the missing line.
 
 In `packages/a11y/test/meta.test.ts`, add to `GUARDS` after the `"a test.only with CI set"` line:
 
 ```ts
   "a route test that catches its own error": ["fixtures/variants.mjs", 'name: "suite-swallows"'],
   "a route test outside the package's test": ["fixtures/variants.mjs", 'name: "suite-plain-test"'],
+  "a route test marked to fail": ["fixtures/variants.mjs", 'name: "suite-test-fail"'],
+  "a route test that turns its error into a skip": [
+    "fixtures/variants.mjs",
+    'name: "suite-skip-on-error"',
+  ],
+  "a route test the suite file does not await": ["fixtures/variants.mjs", 'name: "suite-no-await"'],
+  "a route test that runs again after a failure": ["fixtures/variants.mjs", 'name: "suite-retries"'],
 ```
 
 - [ ] **Step 4: Run to see them fail**
@@ -1425,8 +1656,8 @@ In `packages/a11y/test/meta.test.ts`, add to `GUARDS` after the `"a test.only wi
 Run: `npm test` in `packages/a11y`
 Expected: FAIL. `test/guard.test.ts` cannot find `../src/guard.ts`; `test/records.test.ts` fails on `updateRecord` not being exported; `test/whole-run.test.ts` fails on `guardErrors` not being exported. The new reporter test and the meta-test pass.
 
-Run: `npm run test:a11y -- suite-swallows suite-plain-test`
-Expected: `FAIL` for both: each run exits 0, because nothing holds a route test's status against what it did.
+Run: `npm run test:a11y -- suite-swallows suite-plain-test suite-test-fail suite-skip-on-error suite-no-await suite-retries`
+Expected: `FAIL` for all six, and the last line reads `6 of 6 variants failed`. Five runs exit 0, because nothing holds a route test's status against what it did. `suite-no-await` may exit 1 from Playwright's own report of the late rejection, and fails anyway on the missing guard line.
 
 - [ ] **Step 5: Write the implementation**
 
@@ -1494,6 +1725,12 @@ with
   // The test's final status, written by the guard after the test. Missing
   // when the worker died first.
   status?: string;
+  // What the test was expected to end with, written with status: "passed"
+  // unless the suite file called test.fail(), test.fixme() or test.skip().
+  expectedStatus?: string;
+  // Which try this was, written with status: 0 on the first. More means the
+  // route test ran again after a failure, and a pass then hides it.
+  retry?: number;
 }
 ```
 
@@ -1609,15 +1846,22 @@ async function checkRoute(
   const options = getRunOptions();
 ```
 
-Everything after `const options = getRunOptions();` stays as it is, apart from the two `writeRecord` calls. Replace
+Everything after `const options = getRunOptions();` stays as it is, apart from the two `writeRecord` calls and the comment above the first. Replace
 
 ```ts
+  // Left behind if anything below throws, so the teardown can tell a route
+  // that failed from a route that never ran.
   writeRecord(configDir, { ...blank, lang, title: "", matched: [], ran: [], finished: false });
 ```
 
 with
 
 ```ts
+  // Left behind if anything below throws, so the teardown can tell a route
+  // that failed from a route that never ran. Written before the first await,
+  // as registerRecord() in runRoute is: a body the suite file calls without
+  // await returns at that await, and the guard must find this record to
+  // write the test's status into. Nothing awaited may move above it.
   writeRecord(configDir, {
     ...blank,
     lang,
@@ -1644,6 +1888,8 @@ with
 
 A throw before the first `writeRecord` (a foreign config in `metaOf`) leaves no record, and `updateRecord` then does nothing, which is right: the suite never started that route.
 
+Check the un-awaited case against this code, not only against the variant. `registerRecord()` runs before `checkRoute()` is called, and `checkRoute()` runs synchronously up to its first `await` (`addStorage`), so `getRunOptions()`, `metaOf()` and the started `writeRecord` have all run when a body that is not awaited hands control back. The record therefore exists when the guard's code after `use()` writes `status: "passed"` into it, and stays at `finished: false`. A suite file that never calls `body` at all writes no record, and the incomplete-run check already covers that: an error in CI, a note on my machine. So a guarded test with no record stays no guard error, which also keeps the `a11y` scenarios (guarded, with no route record) green.
+
 `packages/a11y/src/fixture.ts`, whole file:
 
 ```ts
@@ -1663,10 +1909,11 @@ export interface A11y {
 
 // The guard runs for every test under defineA11yConfig(), whether the test
 // asks for a11y or not. It writes the theme and the language before the first
-// load, and when the test was a route test it writes the final status into
-// the route's run record, so the teardown can tell a route test that threw
-// and still passed. Both fixtures throw under a config defineA11yConfig() did
-// not make: the repo's functional Playwright config must ignore e2e/a11y/.
+// load, and when the test was a route test it writes the final status, the
+// expected status and the retry into the route's run record, so the teardown
+// can tell a route test whose failure the suite file hid. Both fixtures throw
+// under a config defineA11yConfig() did not make: the repo's functional
+// Playwright config must ignore e2e/a11y/.
 export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
   wardA11yGuard: [
     async ({ page }, use, testInfo) => {
@@ -1676,7 +1923,13 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
       enterGuard(testInfo.testId);
       await use();
       const at = leaveGuard(testInfo.testId);
-      if (at) updateRecord(at.configDir, at.project, at.where, { status: testInfo.status });
+      if (at) {
+        updateRecord(at.configDir, at.project, at.where, {
+          status: testInfo.status,
+          expectedStatus: testInfo.expectedStatus,
+          retry: testInfo.retry,
+        });
+      }
     },
     { auto: true },
   ],
@@ -1721,24 +1974,58 @@ const firstOf = (runs: RunRecord[]): string => {
 
 const SUITE_LINE = "defineSuite((title, body) => test(title, body));";
 
-// What the suite file did to the route tests. These hold whether or not the
-// run was complete: a suite file that hides failures is wrong on a filtered
-// run on my machine too. A record with no status makes no claim, because a
-// worker that died wrote none.
+// What the suite file did to the route tests, one line per kind. These hold
+// whether or not the run was complete: a suite file that hides failures is
+// wrong on a filtered run on my machine too. A record with no status makes no
+// claim, because a worker that died wrote none.
 export function guardErrors(records: RunRecord[]): string[] {
   const errors: string[] = [];
-  const outside = records.filter((run) => run.guarded === false);
-  if (outside.length > 0) {
-    errors.push(
-      `${plural(outside.length, "route test")} ran outside the package's test, so an error caught on the way would pass unseen. The first is ${firstOf(outside)}. e2e/a11y/suite.spec.ts must import test from @malinfossum/ward-a11y: import { defineSuite, test } from "@malinfossum/ward-a11y"; ${SUITE_LINE}`,
-    );
-  }
-  const swallowed = records.filter((run) => run.threw && run.status === "passed");
-  if (swallowed.length > 0) {
-    errors.push(
-      `${plural(swallowed.length, "route test")} threw and still passed, so something in e2e/a11y/suite.spec.ts catches the error. The first is ${firstOf(swallowed)}. The suite file is one line: ${SUITE_LINE}`,
-    );
-  }
+  const report = (runs: RunRecord[], what: string, fix: string): void => {
+    if (runs.length > 0) {
+      errors.push(
+        `${plural(runs.length, "route test")} ${what} The first is ${firstOf(runs)}. ${fix}`,
+      );
+    }
+  };
+  const oneLineSuite = `The suite file is one line: ${SUITE_LINE}`;
+  report(
+    records.filter((run) => run.guarded === false),
+    "ran outside the package's test, so an error caught on the way would pass unseen.",
+    `e2e/a11y/suite.spec.ts must import test from @malinfossum/ward-a11y: import { defineSuite, test } from "@malinfossum/ward-a11y"; ${SUITE_LINE}`,
+  );
+  const guarded = records.filter((run) => run.guarded);
+  // test.skip() and test.fixme() also set the expected status, to skipped;
+  // the skip line below covers those, so this line is for test.fail().
+  report(
+    guarded.filter(
+      (run) =>
+        run.expectedStatus !== undefined &&
+        run.expectedStatus !== "passed" &&
+        run.status !== "skipped",
+    ),
+    "ran marked as expected to fail, so a failing route counted as a pass.",
+    `Nothing in e2e/a11y/suite.spec.ts may call test.fail(). ${oneLineSuite}`,
+  );
+  // The config sets retries: 0, so a retry means the suite file or the
+  // command line asked for one, and a pass on the second try hides the first.
+  report(
+    guarded.filter((run) => (run.retry ?? 0) > 0),
+    "ran again after a failure, so a route that fails only now and then would pass.",
+    "A route test runs once: no retries in e2e/a11y/suite.spec.ts and no --retries on the command line.",
+  );
+  report(
+    guarded.filter((run) => run.status === "skipped"),
+    "skipped itself after it started, so something in e2e/a11y/suite.spec.ts turns a failing route into a skip.",
+    oneLineSuite,
+  );
+  // A caught error leaves threw set. A body that is not awaited passes while
+  // the route still runs, so its record never finishes; once Playwright closes
+  // the page the route throws too, so the two causes share one line.
+  report(
+    guarded.filter((run) => run.status === "passed" && (run.threw || !run.finished)),
+    "passed while the route threw or was still running, so something in e2e/a11y/suite.spec.ts catches the error or does not await the route.",
+    oneLineSuite,
+  );
   return errors;
 }
 
@@ -1757,10 +2044,18 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
 
 The body below it is unchanged. `globalTeardown.ts` needs no change: it already throws on any error `wholeRun()` returns, with or without `CI`.
 
+No path of the package's own leaves a guarded record skipped, retried, marked to fail, or passed without finishing, so none of the new lines can fire on a clean suite file:
+
+- A filtered local run (`--project`, `--grep`, a file filter) never starts the tests it filters out, so they write no record; the note about skipped whole-run checks stays a note.
+- A route with no main runs `structure/main`, writes its finished record and throws its finding list: `threw`, `finished`, status `failed`.
+- A setup refusal (an expired entry, a missing build) stops the run before any test starts, so there is no record at all.
+- A run error (`suite/not-ready`, `suite/not-found`, a wrong URL or theme) throws before the finished record: status `failed`, which no line reads as hidden.
+- `defineA11yConfig()` sets `retries: 0`, so `retry` stays 0 unless the suite file or the command line asks for retries, and `expectedStatus` stays `passed` unless the suite file calls `test.fail()`, `test.fixme()` or `test.skip()`.
+
 - [ ] **Step 6: Run everything to see it pass**
 
 Run, in `packages/a11y`: `npx biome check --write src/guard.ts src/records.ts src/route.ts src/fixture.ts src/wholeRun.ts test/guard.test.ts test/records.test.ts test/whole-run.test.ts test/reporter.test.ts test/mechanics.test.ts test/meta.test.ts fixtures/variants.mjs`, then `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`, `npm run test:a11y`. Then `LC_ALL=C.UTF-8 grep -rnP "[\x{FEFF}\x{2028}\x{2029}\x{00A0}]" src test e2e` and expect no output.
-Expected: `npm test` is the previous count plus 12 (1 mechanics, 3 guard, 2 records, 5 whole-run, 1 reporter). `npm run test:e2e` is unchanged. `npm run test:a11y` prints `ok` for every variant, `suite-swallows` and `suite-plain-test` among them, and the total is the previous count plus 2. `clean`, `foreign-config` and `storage-language` still pass: the guard throws the same foreign-config message the `a11y` fixture threw, and it writes the storage the `a11y` fixture wrote.
+Expected: `npm test` is the previous count plus 16 (1 mechanics, 3 guard, 2 records, 9 whole-run, 1 reporter). `npm run test:e2e` is unchanged. `npm run test:a11y` prints `ok` for every variant, the six new `suite-*` variants among them, and the total is the previous count plus 6. `clean`, `foreign-config` and `storage-language` still pass: the guard throws the same foreign-config message the `a11y` fixture threw, and it writes the storage the `a11y` fixture wrote.
 
 In the Ward root: `npm run lint` and `npm test` are green and unchanged.
 
@@ -1770,7 +2065,7 @@ If `typecheck` complains that a `RunRecord` literal somewhere lacks `guarded` or
 
 ```bash
 git add packages/a11y/src/guard.ts packages/a11y/src/records.ts packages/a11y/src/route.ts packages/a11y/src/fixture.ts packages/a11y/src/wholeRun.ts packages/a11y/test/guard.test.ts packages/a11y/test/records.test.ts packages/a11y/test/whole-run.test.ts packages/a11y/test/reporter.test.ts packages/a11y/test/mechanics.test.ts packages/a11y/test/meta.test.ts packages/a11y/fixtures/variants.mjs
-git commit -m "Fail the run when a route test throws and still passes, or runs outside the package's test"
+git commit -m "Fail the run when the suite file hides a failing route test, or runs it outside the package's test"
 ```
 
 ---
@@ -2180,7 +2475,7 @@ What I read before writing this task, on 10.12.2026:
   - `axeSource(): string` (the text of the pinned `axe-core/axe.min.js`, read once), `pinnedAxe(): string` (the `axe-core` version in the package's own `package.json` `dependencies`)
   - `criterionOf(tags: readonly string[]): string | undefined`
   - `axeTargetText(target: unknown): string` (axe's own target parts joined with ` >>> `)
-  - `axeFindings(results: Pick<AxeResults, "violations" | "incomplete">, where: string, targetOf: (node: NodeResult) => string): Finding[]` (pure)
+  - `axeFindings(results: Pick<AxeResults, "violations" | "incomplete">, where: string, targetOf: (node: NodeResult) => string): Finding[]` (pure). axe runs in the page's realm, so the rule id, the help URL and the message all go through `oneLine` here; the report code prints them as they come. An odd id still fails the run visibly, because `canBaseline` refuses any id outside `AXE_RULES`.
   - `assertEngine(ran: string, pin?: string): void` (throws a plain `Error`, never a finding)
   - `checkAxe(page: Page, ctx: CheckContext, scope?: { include?: string; source?: string }): Promise<Finding[]>`. It installs the page helpers itself, so Plan 4's `audit()` can call it on any page.
 - Rule ids: a violation is `axe/<axe id>`, labeled `wcag` with `criterion` from the rule's tags when it carries one of the five tags, else `warning`. An incomplete result is `axe-review/<axe id>`, always `warning`, with a message that starts `Needs a manual look:`. `help` is axe's `helpUrl`.
@@ -2242,6 +2537,7 @@ import {
   criterionOf,
   pinnedAxe,
 } from "../src/checks/axe.ts";
+import { failureMessage, type RouteReport, terminalLines } from "../src/report.ts";
 
 // axe-core runs in plain Node: @axe-core/playwright imports it on load.
 const axe = createRequire(import.meta.url)("axe-core") as typeof import("axe-core");
@@ -2352,7 +2648,38 @@ test("the engine guard passes the pin and stops any other version", () => {
     /^Error: ward-a11y: axe-core 4\.15\.0 ran, and this package pins 4\.14\.1\./,
   );
 });
+
+test("an axe rule id or help URL with a line break never starts a printed line with ::", () => {
+  // axe runs in the page's realm, so its rule id and help URL are page text too.
+  const odd = {
+    violations: [
+      {
+        id: "x\n::error::y",
+        help: "Odd rule",
+        helpUrl: "https://example.com/rule\n::error::z",
+        tags: ["wcag2a", "wcag111"],
+        nodes: [node(["img"])],
+      },
+    ],
+    incomplete: [],
+  } as unknown as Pick<AxeResults, "violations" | "incomplete">;
+  const failing = axeFindings(odd, "/about", (n) => axeTargetText(n.target));
+  assert.doesNotMatch(failing[0]?.rule ?? "", /[\r\n]/);
+  assert.doesNotMatch(failing[0]?.help ?? "", /[\r\n]/);
+  const report: RouteReport = {
+    project: "dark-nb",
+    where: "/about",
+    failing,
+    known: [],
+    warnings: [],
+    doubled: [],
+  };
+  const printed = [failureMessage(report, []), ...terminalLines([report])].join("\n");
+  assert.doesNotMatch(printed, /^\s*::/m);
+});
 ```
+
+If Task 1 named the new `RouteReport` field something other than `doubled`, use its name here.
 
 In `packages/a11y/test/rules.test.ts`, add at the end:
 
@@ -2382,7 +2709,7 @@ test("the two axe packages are the only dependencies, at one version", () => {
 
 Run in `packages/a11y`: `node --test test/axe.test.ts test/rules.test.ts test/pack.test.ts`
 
-Expected: `test/axe.test.ts` fails to load with `Cannot find module` naming `src/axeRules.ts` (or `src/checks/axe.ts`); in `rules.test.ts` the new test fails on `canBaseline("axe/image-alt")`; the pack test passes already (Step 1 wrote the dependencies). If the axe test file fails with an error that mentions `window` or `document` instead, axe-core does not load in plain Node after all: stop and report, because the snapshot test would then move into the fixture suite.
+Expected: `test/axe.test.ts` fails to load with `Cannot find module` naming `src/axeRules.ts` (or `src/checks/axe.ts`), so its nine tests do not run yet; in `rules.test.ts` the new test fails on `canBaseline("axe/image-alt")`; the pack test passes already (Step 1 wrote the dependencies). If the axe test file fails with an error that mentions `window` or `document` instead, axe-core does not load in plain Node after all: stop and report, because the snapshot test would then move into the fixture suite.
 
 - [ ] **Step 5: Write the rule-id snapshot**
 
@@ -2580,12 +2907,12 @@ export function axeFindings(
     for (const node of rule.nodes) {
       out.push({
         label: wcag ? "wcag" : "warning",
-        rule: `axe/${rule.id}`,
+        rule: `axe/${oneLine(rule.id)}`,
         ...(criterion ? { criterion } : {}),
         where,
         target: targetOf(node),
         message: messageOf(rule, node),
-        help: rule.helpUrl,
+        help: oneLine(rule.helpUrl),
       });
     }
   }
@@ -2593,11 +2920,11 @@ export function axeFindings(
     for (const node of rule.nodes) {
       out.push({
         label: "warning",
-        rule: `axe-review/${rule.id}`,
+        rule: `axe-review/${oneLine(rule.id)}`,
         where,
         target: targetOf(node),
         message: `Needs a manual look: ${messageOf(rule, node)}`,
-        help: rule.helpUrl,
+        help: oneLine(rule.helpUrl),
       });
     }
   }
@@ -2615,12 +2942,25 @@ export function assertEngine(ran: string, pin: string = pinnedAxe()): void {
 
 // axe writes selectors from class names, which change with every build in a
 // repo that hashes them. A selector that finds exactly one element in the main
-// document is rewritten to the package's own (the nearest unique id or a tag
-// path), so a baseline entry keeps matching. Anything else keeps axe's parts.
+// document is rewritten to the package's own (the nearest unique id that no
+// library generated, or a tag path), so a baseline entry keeps matching. For
+// a target inside a shadow root, axe's first part selects the host in the main
+// document: the host is rewritten the same way and axe's parts inside the root
+// stay. A target in a frame keeps axe's parts.
 async function stableTargets(page: Page, nodes: NodeResult[]): Promise<string[]> {
-  const plain = nodes.map((node) =>
-    node.target.length === 1 && typeof node.target[0] === "string" ? node.target[0] : null,
-  );
+  // Per node: the part that selects in the main document, and the parts below
+  // it inside a shadow root.
+  const split = nodes.map((node): [head: string | null, inside: string[]] => {
+    const [first, ...frames] = node.target;
+    if (frames.length > 0) return [null, []];
+    if (typeof first === "string") return [first, []];
+    if (Array.isArray(first)) {
+      const [host, ...inside] = parts(first);
+      return [host ?? null, inside];
+    }
+    return [null, []];
+  });
+  const plain = split.map(([head]) => head);
   const ours = await page.evaluate((selectors: (string | null)[]) => {
     const { selector } = globalThis.__wardA11y;
     return selectors.map((css) => {
@@ -2635,7 +2975,11 @@ async function stableTargets(page: Page, nodes: NodeResult[]): Promise<string[]>
       return hits.length === 1 && only ? selector(only) : null;
     });
   }, plain);
-  return nodes.map((node, index) => ours[index] ?? axeTargetText(node.target));
+  return nodes.map((node, index) => {
+    const mine = ours[index];
+    const inside = split[index]?.[1] ?? [];
+    return mine ? [mine, ...inside].join(" >>> ") : axeTargetText(node.target);
+  });
 }
 
 export async function checkAxe(
@@ -2820,7 +3164,7 @@ Every page holds what the structure checks ask for (a `lang`, a title, one `main
 </html>
 ```
 
-`packages/a11y/fixtures/site/axe/shadow.html` (an image with no alt inside an open shadow root):
+`packages/a11y/fixtures/site/axe/shadow.html` (an image with no alt inside an open shadow root, whose host gets a class that changes on every load):
 
 ```html
 <!doctype html>
@@ -2835,9 +3179,9 @@ Every page holds what the structure checks ask for (a `lang`, a title, one `main
       <x-card></x-card>
     </main>
     <script>
-      document
-        .querySelector("x-card")
-        .attachShadow({ mode: "open" }).innerHTML =
+      const card = document.querySelector("x-card");
+      card.className = `card-${Math.random().toString(36).slice(2)}`;
+      card.attachShadow({ mode: "open" }).innerHTML =
         `<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E">`;
     </script>
   </body>
@@ -2936,10 +3280,15 @@ test("an axe target is the package's selector, the same on every load", async ({
   expect(second.map((found) => found.target)).toEqual(first.map((found) => found.target));
 });
 
-test("a target inside a shadow root keeps axe's parts, joined with >>>", async ({ page }) => {
-  const findings = await findingsOn(page, "/axe/shadow");
-  expect(rulesIn(findings)).toEqual(["axe/image-alt"]);
-  expect(findings[0]?.target).toContain(" >>> ");
+test("a target inside a shadow root names its host by the package's selector, the same on every load", async ({
+  page,
+}) => {
+  const first = await findingsOn(page, "/axe/shadow");
+  const second = await findingsOn(page, "/axe/shadow");
+  expect(rulesIn(first)).toEqual(["axe/image-alt"]);
+  // The host part is mine; the part inside the root is axe's.
+  expect(first[0]?.target).toMatch(/^body > main > x-card >>> \S/);
+  expect(second.map((found) => found.target)).toEqual(first.map((found) => found.target));
 });
 
 test("the three rules my structure checks cover never come from axe", async ({ page }) => {
@@ -3027,10 +3376,11 @@ npm run lint
 npm run typecheck
 npm test
 npm run test:e2e
+npm run test:a11y
 LC_ALL=C.UTF-8 grep -rnP "[\x{FEFF}\x{2028}\x{2029}\x{00A0}]" src test e2e
 ```
 
-Expected: lint and typecheck clean. `npm test`: the previous count + 11 (eight in `test/axe.test.ts`, one in `rules.test.ts`, one in `pack.test.ts`, one in `meta.test.ts`), all pass. `npm run test:e2e`: the previous count + 14, all pass. The grep prints nothing. Read both totals off the runs. `test:a11y` is not needed here: nothing outside `src/checks/` and the rule list changed the run path, and Task 6 runs it.
+Expected: lint and typecheck clean. `npm test`: the previous count + 12 (nine in `test/axe.test.ts`, one in `rules.test.ts`, one in `pack.test.ts`, one in `meta.test.ts`), all pass. `npm run test:e2e`: the previous count + 14, all pass. `npm run test:a11y`: the same `N variants ok` as at the end of Task 4, all ok; this task touches `src/rules.ts` and adds `src/axeRules.ts`, both outside `src/checks/`, and axe does not run in the route test until Task 6. The grep prints nothing. Read every total off the runs.
 
 In the Ward root: `npm run lint` and `npm test`, both green and unchanged.
 
@@ -3130,7 +3480,7 @@ In the same file, add these four variants to `VARIANTS`, right after the `known-
 
 Run in `packages/a11y`: `npm run test:a11y -- axe-defect axe-known axe-stale axe-warning`
 
-Expected: `FAIL axe-defect` (exit 0, because axe does not run yet), `FAIL axe-known` (exit 1: with no axe finding the entry is stale), `FAIL axe-warning` (the summary says `No findings.` and lacks the row), and `ok axe-stale`, for the wrong reason: with no axe at all the entry is stale. Step 4 makes it prove the right thing. The last line reads `3 of 4 variants failed`.
+Expected: all four fail, and the last line reads `4 of 4 variants failed`. Before Step 3 the route test records only the structure rules in `ran`, so the teardown's `skipped()` (`src/wholeRun.ts`) treats every `axe/` entry as an entry for a rule that never ran on its route: skipped, never stale. So `FAIL axe-defect` (exit 0, because axe does not run yet), `FAIL axe-known` (exit 0 as expected, but the summary says `No findings.` instead of `No new findings. 1 is listed in the baseline.`, because no finding matched the entry), `FAIL axe-stale` (exit 0: the entry counts as skipped, which is the very gap Step 3's `rules` closes) and `FAIL axe-warning` (exit 0 as expected, but the summary says `No findings.` and lacks the row).
 
 - [ ] **Step 3: Put axe in the route test**
 
@@ -3258,17 +3608,25 @@ Probed on Playwright 1.65.2 and its Chromium headless shell, 10.12.2026, before 
 - `effect.getComputedTiming().endTime` is `Infinity` for an infinite animation. `Infinity` turns into `null` on its way out of `page.evaluate`, so the check decides "long" inside the page and sends a boolean.
 - `page.emulateMedia({ reducedMotion: "no-preference" })` re-evaluates the CSS media rules of the loaded page: an animation inside `@media (prefers-reduced-motion: no-preference)` started, and stopped again when `reduce` was put back. `prefers-color-scheme` from the project kept its value through both calls, so the theme is untouched.
 
+**Reduced motion from the load on (my call 14, decided 10.12.2026).** A read of one instant after the ready wait catches a 300 ms entrance animation that ignores reduced motion on a slow machine and misses it on a fast one. So the rule also reports what started under reduced motion while the page loaded. The page already loads with reduced motion on: both configs set `use.reducedMotion: "reduce"` (`src/config.ts` and `playwright.config.ts`), which Playwright documents as the test option that emulates `prefers-reduced-motion` for the whole browser context (playwright.dev/docs/api/class-testoptions, `testOptions.reducedMotion`, and playwright.dev/docs/emulation; read 10.12.2026 from the current docs, which Context7 serves for 1.65 too). A context option holds from the first byte of the first load, which `page.emulateMedia()` before `goto` would also do, but the option is already there, so nothing changes in `runRoute` or `defineA11yConfig()` for it. What is new is `recordAnimations(page)`: an init script that `runRoute` installs right after `addStorage`, before `page.goto`, and that listens on `document` in the capture phase for `animationstart` and `transitionrun`. It keeps every element that starts one while `(prefers-reduced-motion: reduce)` matches, so the phase where `checkMotion` allows motion records nothing. Two limits, both in the code as comments:
+
+- Animation and transition events are not composed, so they never leave a shadow root and the listener on `document` never hears one inside it. An animation in a shadow root counts only while it runs, through `shadowRoot.getAnimations()` as before.
+- An animation or a transition that ends within 50 ms (`animationend` or `transitionend` with an `elapsedTime` under 0.05 s, or a cancel that early) is dropped again. The usual reduced-motion reset sets every duration to `0.01ms`, and its animations still fire `animationstart`; without the floor every page with that reset would fail.
+
+A paused animation that never moved from its start (`playState` `paused`, `currentTime` 0) is dropped too, as the running read leaves it out.
+
 **Files:**
 - Create: `packages/a11y/src/checks/motion.ts`, `packages/a11y/e2e/motion.spec.ts`
-- Create, under `packages/a11y/fixtures/site/motion/`: `reduced/fail.html`, `reduced/pass.html`, `long/fail.html`, `long/pass.html`
-- Modify: `packages/a11y/src/rules.ts` (two rules, the `canBaseline` comment), `packages/a11y/src/inpage.ts` (`nextFrames`), `packages/a11y/src/route.ts` (`CHECKS` and the comment above it)
+- Create, under `packages/a11y/fixtures/site/motion/`: `reduced/fail.html`, `reduced/pass.html`, `reduced/entrance.html`, `long/fail.html`, `long/pass.html`
+- Modify: `packages/a11y/src/rules.ts` (two rules, the `canBaseline` comment), `packages/a11y/src/inpage.ts` (`nextFrames`), `packages/a11y/src/route.ts` (`CHECKS`, the comment above it, and `recordAnimations` next to `addStorage`)
 - Test: `packages/a11y/test/rules.test.ts`, `packages/a11y/test/meta.test.ts` (unchanged; it reads `RULES` and goes red until the pages exist)
 
 **Interfaces:**
 - Consumes: `finding`, `Finding`, `RULES` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers` and `globalThis.__wardA11y.selector` from `src/inpage.ts`; `Check` and `CHECKS` in `src/route.ts` as Task 6 left them.
 - Produces, from `src/inpage.ts`: `nextFrames(page: Page): Promise<void>`, which resolves after two animation frames. Tasks 9 to 11 use it in `atViewport()` instead of writing their own.
-- Produces, from `src/checks/motion.ts`: `LONG_MS = 5000` and `checkMotion(page: Page, ctx: CheckContext): Promise<Finding[]>`. It needs `installPageHelpers(page)` to have run on the current document. It leaves `prefers-reduced-motion: reduce` emulated when it returns, also when it throws.
-- New rule ids: `motion/reduced` (house rule), `motion/long` (warning). The first `Finding.target` is the `selector()` of the animated element, or of the outermost shadow host when the element is inside a shadow root.
+- Produces, from `src/checks/motion.ts`: `LONG_MS = 5000`, `recordAnimations(page: Page): Promise<void>` (adds the init script; call it before the page's first `goto`) and `checkMotion(page: Page, ctx: CheckContext): Promise<Finding[]>`. `checkMotion` needs `installPageHelpers(page)` to have run on the current document. It reads `globalThis.__wardA11yStarted`, which the init script defines; on a page without the recorder it reads what runs at that instant only. It leaves `prefers-reduced-motion: reduce` emulated when it returns, also when it throws.
+- New rule ids: `motion/reduced` (house rule), `motion/long` (warning). The first `Finding.target` is the `selector()` of the animated element, or of the outermost shadow host when the element is inside a shadow root. `motion/reduced` reports the union of what runs at the read and what started under reduced motion since the load, one finding per element.
+- `runRoute` calls `recordAnimations(page)` right after `addStorage` and before `page.goto`, in every project. Both come after the started `writeRecord`, which stays ahead of the first `await` (Task 3).
 
 - [ ] **Step 1: Add the two rules and the unit test**
 
@@ -3355,6 +3713,27 @@ Each failing page has one defect and is otherwise clean for every check this pac
 </html>
 ```
 
+`packages/a11y/fixtures/site/motion/reduced/entrance.html` (not a rule page of its own: a 300 ms entrance animation that ignores reduced motion, on an element that is there at load, so a ready selector for it is met at once):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Motion reduced, entrance</title>
+    <style>
+      @keyframes rise { from { opacity: 0; transform: translateY(1rem); } to { opacity: 1; transform: none; } }
+      #intro { animation: rise 300ms ease-out; }
+    </style>
+  </head>
+  <body>
+    <main><h1>Velkommen</h1><p id="intro">Kommer inn.</p></main>
+  </body>
+</html>
+```
+
+The meta-test reads the folder names under `fixtures/site/motion/`, not the files in them, so `entrance.html` next to the rule's two pages is allowed.
+
 `packages/a11y/fixtures/site/motion/long/fail.html` (a spinner that turns forever, only when motion is allowed, so `motion/reduced` stays quiet):
 
 ```html
@@ -3403,14 +3782,22 @@ Each failing page has one defect and is otherwise clean for every check this pac
 
 ```ts
 import { expect, type Page, test } from "@playwright/test";
-import { checkMotion } from "../src/checks/motion.ts";
+import { checkMotion, recordAnimations } from "../src/checks/motion.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
+import { waitUntilReady } from "../src/route.ts";
 
 const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
 
-async function motionOn(page: Page, path: string) {
+// The route test installs the animation recorder before the first load, so
+// every page here is opened the same way.
+async function open(page: Page, path: string): Promise<void> {
+  await recordAnimations(page);
   await page.goto(path);
+}
+
+async function motionOn(page: Page, path: string) {
+  await open(page, path);
   await installPageHelpers(page);
   return checkMotion(page, ctx);
 }
@@ -3435,7 +3822,7 @@ test("an infinite animation is named as running forever", async ({ page }) => {
 });
 
 test("an element and its ::before that both animate are one finding", async ({ page }) => {
-  await page.goto("/motion/reduced/pass");
+  await open(page, "/motion/reduced/pass");
   await page.evaluate(() => {
     document.head.insertAdjacentHTML(
       "beforeend",
@@ -3454,7 +3841,7 @@ test("an element and its ::before that both animate are one finding", async ({ p
 test("an animation inside an open shadow root is found and named by its host", async ({
   page,
 }) => {
-  await page.goto("/motion/reduced/pass");
+  await open(page, "/motion/reduced/pass");
   await page.evaluate(() => {
     const host = document.createElement("div");
     host.id = "host";
@@ -3484,7 +3871,7 @@ test("the check puts reduced motion back, and what only ran with motion allowed 
 });
 
 test("a finished or paused animation is not running", async ({ page }) => {
-  await page.goto("/motion/reduced/pass");
+  await open(page, "/motion/reduced/pass");
   await page.evaluate(() => {
     document.head.insertAdjacentHTML(
       "beforeend",
@@ -3498,7 +3885,33 @@ test("a finished or paused animation is not running", async ({ page }) => {
   await installPageHelpers(page);
   expect(await checkMotion(page, ctx)).toEqual([]);
 });
+
+test("an entrance animation that ignores reduced motion fails, however soon the read comes", async ({
+  page,
+}) => {
+  await open(page, "/motion/reduced/entrance");
+  await waitUntilReady(page, "#intro");
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#intro"],
+  ]);
+});
+
+test("an entrance animation that is over before the read still fails", async ({ page }) => {
+  await open(page, "/motion/reduced/entrance");
+  // Twice the animation's length: only the recorder can know it ran.
+  await page.waitForTimeout(600);
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#intro"],
+  ]);
+  expect(findings[0]?.message).toContain("rise");
+});
 ```
+
+The 10 ms animation in "a finished or paused animation is not running" fires `animationstart` under reduced motion and is dropped again by its `animationend`, because it ended within 50 ms. The paused one is dropped because it never moved from its start.
 
 - [ ] **Step 5: Run the fixture suite to see it fail**
 
@@ -3535,15 +3948,106 @@ import type { CheckContext } from "./types.ts";
 // An animation longer than this, or one that runs forever, is motion/long.
 export const LONG_MS = 5000;
 
-interface Running {
-  // The animated element, or its outermost shadow host.
+// An animation or a transition that starts under reduced motion and ends
+// within this time is a jump, not motion: the usual reduced-motion reset sets
+// every duration to 0.01ms, and its animations still fire animationstart.
+const INSTANT_MS = 50;
+
+// What the recorder keeps per element, keyed by the same text the running
+// read writes ("slide on ::before", "the transition of opacity").
+interface Seen {
+  name: string;
+  pseudo: string;
+  transition: boolean;
+}
+
+declare global {
+  var __wardA11yStarted: Map<Element, Map<string, Seen>> | undefined;
+}
+
+interface Started {
+  // The animated element.
   target: string;
-  // The animation's name, with the pseudo-element or the shadow root it runs in.
+  // The animation's name, with the pseudo-element it runs on.
   what: string;
-  // Longer than the limit, or forever. Decided in the page, because Infinity
-  // does not survive page.evaluate.
+}
+
+interface Running extends Started {
+  // For a running animation the target is the outermost shadow host, and what
+  // names the shadow root it runs in. Longer than the limit, or forever.
+  // Decided in the page, because Infinity does not survive page.evaluate.
   long: boolean;
   forever: boolean;
+}
+
+// Installed before the first load, next to the theme and the language. From
+// the load on it keeps every element that starts an animation or a transition
+// while reduced motion is on, so an entrance animation that is over before
+// the checks read the page still counts. The listeners sit on document in the
+// capture phase. Animation and transition events are not composed, so one
+// inside a shadow root never reaches them: a shadow root's animation counts
+// only while it runs, through the running read. The function is sent as text
+// and uses nothing from outside its own braces.
+export async function recordAnimations(page: Page): Promise<void> {
+  await page.addInitScript((instant: number) => {
+    const started = new Map<Element, Map<string, Seen>>();
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const facts = (event: Event): Seen | null => {
+      if (event instanceof AnimationEvent) {
+        return { name: event.animationName, pseudo: event.pseudoElement, transition: false };
+      }
+      if (event instanceof TransitionEvent) {
+        return { name: event.propertyName, pseudo: event.pseudoElement, transition: true };
+      }
+      return null;
+    };
+    const keyOf = ({ name, pseudo, transition }: Seen): string =>
+      `${transition ? `the transition of ${name}` : name}${pseudo ? ` on ${pseudo}` : ""}`;
+    const onStart = (event: Event): void => {
+      const seen = facts(event);
+      if (!seen || !reduced.matches || !(event.target instanceof Element)) return;
+      const list = started.get(event.target) ?? new Map<string, Seen>();
+      started.set(event.target, list);
+      list.set(keyOf(seen), seen);
+    };
+    const onEnd = (event: Event): void => {
+      const seen = facts(event);
+      if (!seen || !(event.target instanceof Element)) return;
+      const elapsed = (event as AnimationEvent | TransitionEvent).elapsedTime * 1000;
+      if (elapsed < instant) started.get(event.target)?.delete(keyOf(seen));
+    };
+    for (const type of ["animationstart", "transitionrun"]) {
+      document.addEventListener(type, onStart, true);
+    }
+    for (const type of ["animationend", "animationcancel", "transitionend", "transitioncancel"]) {
+      document.addEventListener(type, onEnd, true);
+    }
+    globalThis.__wardA11yStarted = started;
+  }, INSTANT_MS);
+}
+
+// Runs inside the page. The elements that started an animation or a
+// transition under reduced motion since the load and are still in the
+// document. A paused one that never moved from its start is left out, as the
+// running read leaves it out.
+function startedAnimations(): Started[] {
+  const { selector } = globalThis.__wardA11y;
+  const out: Started[] = [];
+  for (const [el, list] of globalThis.__wardA11yStarted ?? new Map<Element, Map<string, Seen>>()) {
+    if (!el.isConnected) continue;
+    for (const [what, { name, pseudo, transition }] of list) {
+      const now = el.getAnimations({ subtree: true }).find((animation) => {
+        const effect = animation.effect as KeyframeEffect | null;
+        if (effect?.target !== el || (effect.pseudoElement ?? "") !== pseudo) return false;
+        return transition
+          ? animation instanceof CSSTransition && animation.transitionProperty === name
+          : animation instanceof CSSAnimation && animation.animationName === name;
+      });
+      if (now?.playState === "paused" && Number(now.currentTime ?? 0) === 0) continue;
+      out.push({ target: selector(el), what });
+    }
+  }
+  return out;
 }
 
 // Runs inside the page. It is sent as text, so it uses nothing from outside
@@ -3597,8 +4101,13 @@ function runningAnimations(limit: number): Running[] {
   return out;
 }
 
-// One finding per element: an element and its ::before are one baseline entry.
-function byElement(found: Running[], describe: (item: Running) => string): Map<string, string[]> {
+// One finding per element: an element and its ::before are one baseline
+// entry, and so are an animation running now and the same one the recorder
+// saw start.
+function byElement<T extends Started>(
+  found: T[],
+  describe: (item: T) => string,
+): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const item of found) {
     const list = out.get(item.target) ?? [];
@@ -3610,10 +4119,12 @@ function byElement(found: Running[], describe: (item: Running) => string): Map<s
 }
 
 export async function checkMotion(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  // The config runs every page with reduced motion on, so this read is the
-  // page as a person with the setting sees it. It comes before any other
-  // check touches the page.
+  // The config runs every page with reduced motion on from the load, so these
+  // reads are the page as a person with the setting sees it: what runs now,
+  // and what started since the load. They come before any other check
+  // touches the page, and before motion is allowed below.
   const reduced = await page.evaluate(runningAnimations, LONG_MS);
+  const started = await page.evaluate(startedAnimations);
   let allowed: Running[] = [];
   try {
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -3627,13 +4138,14 @@ export async function checkMotion(page: Page, ctx: CheckContext): Promise<Findin
   }
 
   const out: Finding[] = [];
-  for (const [target, names] of byElement(reduced, (item) => item.what)) {
+  const moved: Started[] = [...reduced, ...started];
+  for (const [target, names] of byElement(moved, (item) => item.what)) {
     out.push(
       finding(
         "motion/reduced",
         ctx.where,
         target,
-        `With reduced motion on, this element still animates: ${names.join(", ")}. Stop it under @media (prefers-reduced-motion: reduce).`,
+        `With reduced motion on, this element animated after the page loaded or animates now: ${names.join(", ")}. Stop it under @media (prefers-reduced-motion: reduce).`,
       ),
     );
   }
@@ -3654,22 +4166,44 @@ export async function checkMotion(page: Page, ctx: CheckContext): Promise<Findin
 }
 ```
 
-If `npm run typecheck` says `KeyframeEffect.target` is `Element | null` and the `!el` guard does not narrow `host`, keep the guard and annotate as written (`let host: Element = el;`). If it says `endTime` is `CSSNumberish`, the `typeof end === "number"` test is the narrowing it needs; do not cast.
+If `npm run typecheck` says `KeyframeEffect.target` is `Element | null` and the `!el` guard does not narrow `host`, keep the guard and annotate as written (`let host: Element = el;`). If it says `endTime` is `CSSNumberish`, the `typeof end === "number"` test is the narrowing it needs; do not cast. `recordAnimations` hands its function to `page.addInitScript`, which sends it as text like `page.evaluate` does, so `Seen` and the other annotations inside it are erased before it leaves Node, and the function calls nothing from the module.
 
 - [ ] **Step 8: Run the motion tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/checks/motion.ts e2e/motion.spec.ts src/rules.ts test/rules.test.ts` then `npm run test:e2e -- e2e/motion.spec.ts`
-Expected: 9 passed (4 rule tests and 5 named ones).
+Expected: 11 passed (4 rule tests and 7 named ones).
 
 If a failing page reports a second rule, fix the page, not the check.
+
+Then run the two entrance tests ten times each, to show the result does not depend on when the read lands:
+
+Run in `packages/a11y`: `npx playwright test e2e/motion.spec.ts --grep "entrance animation" --repeat-each=10`
+Expected: 20 passed. Any failure here is the timing dependence the recorder exists to remove: stop and report the output, never add a wait to the test.
 
 - [ ] **Step 9: Put motion first in the route test**
 
 In `packages/a11y/src/route.ts`, add the import next to the other check imports:
 
 ```ts
-import { checkMotion } from "./checks/motion.ts";
+import { checkMotion, recordAnimations } from "./checks/motion.ts";
 ```
+
+In `checkRoute` (Task 3's name for the body of the route test), replace:
+
+```ts
+  await addStorage(page, storageFor(options, meta.theme, lang));
+```
+
+with:
+
+```ts
+  await addStorage(page, storageFor(options, meta.theme, lang));
+  // Before the first load too: motion/reduced counts what started while the
+  // page loaded, not only what still runs when the checks read it.
+  await recordAnimations(page);
+```
+
+Both stay below the started `writeRecord`, which must remain ahead of the first `await` (Task 3).
 
 Replace the comment above `CHECKS`:
 
@@ -3707,7 +4241,7 @@ const CHECKS: Check[] = [
 - [ ] **Step 10: Run every suite**
 
 Run in `packages/a11y`: `npx biome check --write src/route.ts` then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count plus 1, all pass, and the meta-test passes now that both rules have their pages and `e2e/motion.spec.ts` names them. `npm run test:e2e` is the previous count plus 9. `npm run test:a11y` ends with the same `variants ok` count as before this task: the consumer's pages have no animation, so the clean variant stays at exit 0.
+Expected: `npm test` is the previous count plus 1, all pass, and the meta-test passes now that both rules have their pages and `e2e/motion.spec.ts` names them. `npm run test:e2e` is the previous count plus 11. `npm run test:a11y` ends with the same `variants ok` count as before this task: the consumer's pages have no animation and no transition at load, so the recorder keeps nothing and the clean variant stays at exit 0.
 
 Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
 
@@ -3717,7 +4251,7 @@ Run the invisible-character check from Global Constraints (this task touched `sr
 
 ```bash
 git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/route.ts packages/a11y/src/checks/motion.ts packages/a11y/e2e/motion.spec.ts packages/a11y/fixtures/site/motion packages/a11y/test/rules.test.ts
-git commit -m "Add the motion checks: running animations under reduced motion, and long ones when motion is allowed"
+git commit -m "Add the motion checks: animations under reduced motion from the load on, and long ones when motion is allowed"
 ```
 
 ---
@@ -3728,19 +4262,23 @@ Two house rules that sit close to a criterion without matching it (spec, Forms):
 
 Probed on Playwright 1.65.2 and its Chromium headless shell, 10.12.2026, before this task was written: a synthetic `new ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true, clipboardData })` dispatched on a password input comes back with `defaultPrevented` true for an `onpaste="return false"` attribute, for an `addEventListener` handler that calls `preventDefault()`, and for a capture-phase handler on `document`. A field with no handler came back not prevented. In all four cases the field's value was unchanged: a synthetic paste inserts no text. A handler can still write the value itself, so the check puts the value back.
 
+Two things the stress test found, both fixed here. A handler that cancels the paste and writes the pasted text itself (a PIN or one-time-code field that splits the text across boxes) lets paste work, so a field counts as blocked only when the event is `defaultPrevented` **and** the field's value after the dispatch does not hold the pasted text. And a field that blocks paste may show a toast with a close button, which adds a tab stop: if the route test counted its tab stops after forms, as it did, that defect would surface as `suite/not-ready`, a run error that cannot be listed, instead of the `forms/paste-blocked` finding. So `Check` gains `changesPage`, forms sets it, and the route test takes its last count before the first such group.
+
 Known limits, written into the code as comments: a handler that ignores events whose `isTrusted` is false is not caught; inputs inside a shadow root are not read; a `type="text"` field with `inputmode="email"` is not an email field to this check.
 
 **Files:**
 - Create: `packages/a11y/src/checks/forms.ts`, `packages/a11y/e2e/forms.spec.ts`
 - Create, under `packages/a11y/fixtures/site/forms/`: `autocomplete/fail.html`, `autocomplete/pass.html`, `paste-blocked/fail.html`, `paste-blocked/pass.html`
-- Modify: `packages/a11y/src/rules.ts` (two rules), `packages/a11y/src/route.ts` (`CHECKS`)
+- Modify: `packages/a11y/src/rules.ts` (two rules), `packages/a11y/src/route.ts` (`Check.changesPage`, `CHECKS`, where the last count of tab stops happens)
+- Modify: `packages/a11y/fixtures/variants.mjs` (the `paste-toast` variant)
 - Test: `packages/a11y/test/rules.test.ts`, `packages/a11y/test/meta.test.ts` (unchanged; it reads `RULES`)
 
 **Interfaces:**
 - Consumes: `finding`, `Finding`, `RULES` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers`, `globalThis.__wardA11y.selector` and `.rendered` from `src/inpage.ts`; `CHECKS` in `src/route.ts` as Task 7 left it (motion, structure, axe).
-- Produces, from `src/checks/forms.ts`: `checkForms(page: Page, ctx: CheckContext): Promise<Finding[]>`. It needs `installPageHelpers(page)` to have run on the current document. Every field it pastes into has the value it had before.
+- Produces, from `src/checks/forms.ts`: `checkForms(page: Page, ctx: CheckContext): Promise<Finding[]>`. It needs `installPageHelpers(page)` to have run on the current document. Every field it pastes into has the value it had before. A paste handler may still change the page (a toast), which is why forms runs after the last count of tab stops.
+- Produces, in `src/route.ts`: `Check` gains `changesPage?: boolean`, true for a group that may leave the page changed. The route test calls `assertStillReady` once, right before the first group with `changesPage: true` that runs in this project, or after every check when none runs. Only forms sets it.
 - New rule ids: `forms/autocomplete` and `forms/paste-blocked`, both house rules. A finding's `target` is the `selector()` of the input.
-- `CHECKS` ends with `{ name: "forms", everyTheme: false, run: checkForms }`. Task 9 inserts the layout entry **before** it, so forms stays last.
+- `CHECKS` ends with `{ name: "forms", everyTheme: false, changesPage: true, run: checkForms }`. Task 9 inserts the layout entry **before** it, so forms stays last.
 
 - [ ] **Step 1: Add the two rules and the unit test**
 
@@ -3866,6 +4404,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { checkForms } from "../src/checks/forms.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
+import { assertStillReady, waitUntilReady } from "../src/route.ts";
 
 const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
 
@@ -3935,9 +4474,10 @@ test("a handler on document in the capture phase that blocks paste is caught", a
   ]);
 });
 
-test("the check leaves a field's value as it was, even when a handler writes it", async ({
+test("a handler that cancels the paste and writes the text itself lets paste work, and the value is put back", async ({
   page,
 }) => {
+  // The PIN and one-time-code pattern: the handler takes over the paste.
   await page.goto("/forms/paste-blocked/pass");
   await page.evaluate(() => {
     const field = document.querySelector<HTMLInputElement>("#password");
@@ -3949,9 +4489,36 @@ test("the check leaves a field's value as it was, even when a handler writes it"
     });
   });
   await installPageHelpers(page);
-  const findings = await checkForms(page, ctx);
-  expect(findings.map((found) => found.rule)).toEqual(["forms/paste-blocked"]);
+  expect(await checkForms(page, ctx)).toEqual([]);
   expect(await page.locator("#password").inputValue()).toBe("hemmelig");
+});
+
+test("a paste block that adds a toast with a button is the finding, and the route counted its stops before", async ({
+  page,
+}) => {
+  await page.goto("/forms/paste-blocked/pass");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("#password")?.addEventListener("paste", (event) => {
+      event.preventDefault();
+      document
+        .querySelector("main")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          '<div class="toast">Lim inn er slått av. <button type="button">Lukk</button></div>',
+        );
+    });
+  });
+  await installPageHelpers(page);
+  // What runRoute does before forms, the first group with changesPage: true.
+  await assertStillReady(page, stops, "/fixture");
+  const findings = await checkForms(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/paste-blocked", "#password"],
+  ]);
+  // The toast's button is a new tab stop: a count after forms would have
+  // turned the finding into a run error.
+  await expect(assertStillReady(page, stops, "/fixture")).rejects.toThrow(/suite\/not-ready/);
 });
 
 test("a disabled or hidden password field is not pasted into", async ({ page }) => {
@@ -4001,15 +4568,19 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
       .map((field) => ({ target: selector(field), type: field.type }));
 
     // A synthetic paste inserts no text, and the field's value is put back in
-    // case a handler wrote it. A handler that ignores events whose isTrusted
-    // is false is not caught: a known limit.
+    // case a handler wrote it. A field is blocked only when the paste was
+    // canceled and the text did not arrive anyway: a handler that cancels the
+    // paste and writes the text itself (a PIN or one-time-code field) lets
+    // paste work. A handler that ignores events whose isTrusted is false is
+    // not caught: a known limit.
+    const pasted = "ward-a11y";
     const blocked = fields
       .filter((field) => field.type === "password" && rendered(field))
       .filter((field) => !field.matches(":disabled"))
       .filter((field) => {
         const before = field.value;
         const data = new DataTransfer();
-        data.setData("text/plain", "ward-a11y");
+        data.setData("text/plain", pasted);
         const paste = new ClipboardEvent("paste", {
           bubbles: true,
           cancelable: true,
@@ -4017,8 +4588,9 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
           clipboardData: data,
         });
         field.dispatchEvent(paste);
+        const arrived = field.value.includes(pasted);
         field.value = before;
-        return paste.defaultPrevented;
+        return paste.defaultPrevented && !arrived;
       })
       .map((field) => selector(field));
 
@@ -4049,7 +4621,7 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
 - [ ] **Step 7: Run the forms tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/checks/forms.ts e2e/forms.spec.ts src/rules.ts test/rules.test.ts` then `npm run test:e2e -- e2e/forms.spec.ts`
-Expected: 9 passed (4 rule tests and 5 named ones).
+Expected: 10 passed (4 rule tests and 6 named ones).
 
 If a failing page reports a second rule, fix the page, not the check.
 
@@ -4059,6 +4631,27 @@ In `packages/a11y/src/route.ts`, add the import next to the other check imports:
 
 ```ts
 import { checkForms } from "./checks/forms.ts";
+```
+
+In the `Check` interface (as Task 6 left it), replace:
+
+```ts
+  rules?: () => readonly string[];
+  run(page: Page, ctx: CheckContext): Promise<Finding[]>;
+}
+```
+
+with:
+
+```ts
+  rules?: () => readonly string[];
+  // True for a group that may leave the page changed on purpose: forms
+  // pastes into fields, and a handler may add a toast. The route test counts
+  // its tab stops for the last time before the first such group, so a defect
+  // the group reports never turns into a run error that cannot be listed.
+  changesPage?: boolean;
+  run(page: Page, ctx: CheckContext): Promise<Finding[]>;
+}
 ```
 
 Add the forms entry as the **last** element of `CHECKS`. The motion, structure and axe entries stay exactly as Task 7 left them, so the whole array reads:
@@ -4073,26 +4666,102 @@ const CHECKS: Check[] = [
     rules: () => AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
-  { name: "forms", everyTheme: false, run: checkForms },
+  { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 ```
 
 The layout tasks insert their entry before this one, so forms stays last, as the spec's order says.
 
-- [ ] **Step 9: Run every suite**
+In `checkRoute`, replace the checks loop and the last count after it:
 
-Run in `packages/a11y`: `npx biome check --write src/route.ts` then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count plus 1, all pass, and the meta-test passes. `npm run test:e2e` is the previous count plus 9. `npm run test:a11y` ends with the same `variants ok` count as before this task: the consumer's pages have no inputs, so the clean variant stays at exit 0.
+```ts
+  const findings = await checkMain(page, ctx);
+  const ran = ["structure/main"];
+  if (findings.length === 0) {
+    for (const check of CHECKS) {
+      if (!meta.primary && !check.everyTheme) continue;
+      findings.push(...(await check.run(page, ctx)));
+      ran.push(...(check.rules?.() ?? rulesOf(check.name)));
+    }
+  }
+  const title = await page.title();
+  await assertStillReady(page, stops, route, readyFor(options, route) !== undefined);
+```
+
+with:
+
+```ts
+  const findings = await checkMain(page, ctx);
+  const ran = ["structure/main"];
+  const hasReady = readyFor(options, route) !== undefined;
+  // The last count of tab stops comes before the first group that may leave
+  // the page changed, or after every check when no such group runs here (it
+  // runs in the primary theme only). Every group before it puts the page back.
+  let counted = false;
+  if (findings.length === 0) {
+    for (const check of CHECKS) {
+      if (!meta.primary && !check.everyTheme) continue;
+      if (check.changesPage && !counted) {
+        await assertStillReady(page, stops, route, hasReady);
+        counted = true;
+      }
+      findings.push(...(await check.run(page, ctx)));
+      ran.push(...(check.rules?.() ?? rulesOf(check.name)));
+    }
+  }
+  const title = await page.title();
+  if (!counted) await assertStillReady(page, stops, route, hasReady);
+```
+
+The URL check after it stays where it is, after every check: a paste handler that navigates still fails the route with "left its own URL".
+
+- [ ] **Step 9: Add the consumer variant that must fail with the finding, not a run error**
+
+In `packages/a11y/fixtures/variants.mjs`, add this entry to `VARIANTS`, after the `axe-warning` variant:
+
+```js
+  {
+    // A password field that blocks paste and shows a toast with a close
+    // button. The button is a new tab stop: the route must fail with the
+    // finding, never as suite/not-ready, which cannot be listed.
+    name: "paste-toast",
+    files: {
+      "site/about/index.html": page({
+        body: `<main><h1>Om</h1><form><label for="password">Passord</label><input id="password" type="password" autocomplete="current-password" style="height: 44px"></form></main>
+    <script>
+      document.querySelector("#password").addEventListener("paste", (event) => {
+        event.preventDefault();
+        document.querySelector("main").insertAdjacentHTML("beforeend", '<div class="toast">Lim inn er slått av. <button type="button">Lukk</button></div>');
+      });
+    </script>`,
+      }),
+    },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}forms\/paste-blocked {2}#password/,
+    ],
+    absent: [/suite\/not-ready/],
+  },
+```
+
+Run in `packages/a11y`: `npm run test:a11y -- paste-toast`
+Expected: `ok   paste-toast`. To see it guard the order once, move the `await assertStillReady(page, stops, route, hasReady);` in `checkRoute` back below the loop (drop the `counted` lines), run it again (expected: `FAIL paste-toast`, the output tail holds `suite/not-ready: /about had 1 tab stops when its checks started and 2 when they ended`: the field is one stop, the toast's button the second), and put the code back as Step 8 wrote it. The field is 44 px tall so that Task 11's `layout/target-44` leaves this variant at its one finding.
+
+- [ ] **Step 10: Run every suite**
+
+Run in `packages/a11y`: `npx biome check --write src/route.ts fixtures/variants.mjs` then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 1, all pass, and the meta-test passes. `npm run test:e2e` is the previous count plus 10. `npm run test:a11y` ends with the previous `variants ok` count plus 1 (`paste-toast`); the clean variant stays at exit 0, because the consumer's other pages have no inputs.
 
 Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
 
 Run the invisible-character check from Global Constraints (this task touched `src/rules.ts`) and expect no output.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 11: Commit**
 
 ```bash
-git add packages/a11y/src/rules.ts packages/a11y/src/route.ts packages/a11y/src/checks/forms.ts packages/a11y/e2e/forms.spec.ts packages/a11y/fixtures/site/forms packages/a11y/test/rules.test.ts
-git commit -m "Add the form checks: autocomplete on personal fields, and paste allowed in password fields"
+git add packages/a11y/src/rules.ts packages/a11y/src/route.ts packages/a11y/src/checks/forms.ts packages/a11y/e2e/forms.spec.ts packages/a11y/fixtures/site/forms packages/a11y/test/rules.test.ts packages/a11y/fixtures/variants.mjs
+git commit -m "Add the form checks: autocomplete on personal fields, and paste allowed in password fields, after the last count of tab stops"
 ```
 
 ---
@@ -4108,7 +4777,10 @@ How it decides, and what I confirmed by running Chromium 159 headless through th
 - **Passing the right edge**: an element whose box ends more than 1 px past `document.documentElement.clientWidth`, and whose parent's box does not (an overflow root, so one wide container is one finding and not one per descendant). Text that spills out of a box that stays inside (a long URL in a paragraph) is caught by the box's `scrollWidth`, at the deepest element that spills. Confirmed at 320 px: a paragraph holding an unbreakable URL is the only root, a 600 px wide box is the only root even with `body { overflow-x: hidden }` (the case the spec says `scrollWidth <= clientWidth` alone misses), and a six-column nowrap table directly in `main` gives the table as the only root.
 - **Newly clipped at 320 px**: a clip counts for reflow only when the same element was not clipped the same way at 1280 px. Clipping that is there at every width is a design choice (a teaser that fades out), not something narrowing the screen lost. Ellipsis and line clamp are on the allowlist here and never count for reflow.
 - **Excepted**: the element is, or sits inside, a data `table`, `img`, `svg`, `video`, `canvas`, `pre` or `role="toolbar"`; or it is a sideways scroller whose panels each fit 320 px; or every box that passes its edge is or holds one of those. Confirmed: a table in an `overflow-x: auto` wrapper gives the wrapper as a clip of kind `scroll` with `excepted` true and no root.
-- **Back to 1280 × 720.** `page.setViewportSize()` fires `resize`, and after two animation frames `innerWidth`, `document.documentElement.clientWidth` and `matchMedia("(min-width: 768px)")` all read the new size, both on the way down to 320 and back up. `atViewport()` therefore waits two frames after every resize, including the one in its `finally`.
+- **Not on the screen, or nothing to lose** (from the stress test of 10.12.2026, my call 12). A conforming page must not trip the WCAG label, so `overflowRoots` skips a root whose box starts at or past the viewport's right edge (an off-canvas drawer or a toast moved out by `transform`), a root that `checkVisibility({ opacityProperty: true, visibilityProperty: true })` calls invisible (`opacity: 0` or `visibility: hidden`, on it or an ancestor), and a root that holds no text, no focusable element and no image that is not marked as decoration (a shape that bleeds off the edge under `body { overflow-x: hidden }`). The page counts as scrolling sideways only when the viewport can scroll: overflow on `body` moves to the viewport when `html` leaves its own `visible`, and `hidden` or `clip` there means nothing scrolls, so the `html` fallback does not fire for a decoration that bleeds out under it.
+- **Panels behind a list.** A sideways scroller usually holds one `ul` whose `li` are the cards. `exceptedX` looks through a lone rendered child, as many levels as there are, and takes the children of the first element with more than one as the panels.
+- **Back to the size it found, once the page has settled.** `page.setViewportSize()` fires `resize`, and after two animation frames `innerWidth`, `document.documentElement.clientWidth` and `matchMedia("(min-width: 768px)")` all read the new size, both on the way down to 320 and back up. Two frames are not enough for a page that re-renders from a debounced `resize` handler (the usual `useWindowSize` hook waits 100 to 250 ms) or from a `ResizeObserver` and a state update: the 320 px read would see the desktop header squeezed (false reflow and target findings), and the last count of tab stops would see the mobile one (`suite/not-ready`, a run error that cannot be listed). So `settle()` waits two frames and then reads the tab-stop count and the document's scroll size every 150 ms until they have not changed for 300 ms, and goes on after 2 s whatever the page does. 300 ms outlasts a 250 ms debounce; one quiet 150 ms gap would not, because the first read comes right after the frames and a 200 ms debounce lands after the second. `atViewport()` settles after the resize and after putting back the size it found (`page.viewportSize()` before the resize; `VIEWPORT` when Playwright reports none).
+- **What the waiting costs.** Each `settle` takes at least 300 ms. After Task 11, a route test in the primary theme settles six times (text spacing on and off, 320 px and back, 640 × 360 and back), so the layout group adds at least 1.8 s per route there, at most 12 s for a page that never stops changing. Other themes run no layout check.
 - Headless Chromium hides scrollbars, so `clientWidth` is 320 at a 320 px viewport.
 
 Form controls (`input`, `select`, `textarea`), `iframe` and the inside of an `svg` are not read by the clip detector: a text field scrolls its own value by design, and an `svg` is an excepted kind as a whole.
@@ -4117,13 +4789,13 @@ Form controls (`input`, `select`, `textarea`), `iframe` and the inside of an `sv
 - Modify: `packages/a11y/src/inpage.ts` (two types, three helpers in `pageHelpers()`)
 - Create: `packages/a11y/src/checks/layout.ts`
 - Modify: `packages/a11y/src/rules.ts` (two rules), `packages/a11y/src/route.ts` (`CHECKS`), `packages/a11y/src/config.ts` (the viewport from `VIEWPORT`)
-- Create: `packages/a11y/fixtures/site/layout/reflow/fail.html`, `pass.html`; `packages/a11y/fixtures/site/layout/reflow-excepted/fail.html`, `pass.html`; `packages/a11y/fixtures/site/responsive.html`
+- Create: `packages/a11y/fixtures/site/layout/reflow/fail.html`, `pass.html`; `packages/a11y/fixtures/site/layout/reflow-excepted/fail.html`, `pass.html`; `packages/a11y/fixtures/site/responsive.html`, `packages/a11y/fixtures/site/responsive-debounced.html`
 - Test: `packages/a11y/test/layout.test.ts` (new), `packages/a11y/e2e/layout.spec.ts` (new)
 
 **Interfaces:**
 - Consumes: `finding`, `Finding`, `RuleId` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers`, `pageState`, `PageHelpers` and `nextFrames` (Task 7) from `src/inpage.ts`; `Check` and `CHECKS` in `src/route.ts` as Tasks 5 to 8 left them.
 - Produces, from `src/inpage.ts`: `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }`, `interface OverflowRoot { target: string; excepted: boolean }`, and on `PageHelpers`: `visuallyHidden(el: Element): boolean`, `clippedNow(): Clip[]`, `overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean }`. **`overflowRoots` and `OverflowRoot` are new against the skeleton's Interfaces list**: passing the right edge is not clipping, and the reflow rule needs both.
-- Produces, from `src/checks/layout.ts`: `type Size = { width: number; height: number }`, `VIEWPORT: Size` (1280 × 720), `NARROW: Size` (320 × 720), `ZOOM: Size` (640 × 360), `settle(page: Page): Promise<void>` (Task 7's `nextFrames`, re-exported under this name, not a second copy), `atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T>`, `interface NarrowFacts { clips: Clip[]; roots: OverflowRoot[]; pageScroll: boolean }`, `newlyClipped(before: Clip[], after: Clip[], counts: (clip: Clip) => boolean): Clip[]`, `reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[]`, `checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]>`. Tasks 10 and 11 add to `checkLayout`; Plan 3 uses `atViewport` and `NARROW` for its walk at 320 px.
+- Produces, from `src/checks/layout.ts`: `type Size = { width: number; height: number }`, `VIEWPORT: Size` (1280 × 720), `NARROW: Size` (320 × 720), `ZOOM: Size` (640 × 360), `settle(page: Page): Promise<void>` (Task 7's `nextFrames`, then the tab-stop count and the scroll size read every 150 ms until they have not changed for 300 ms, at most 2 s; no error when the page never settles), `atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T>` (puts back the size it found, `VIEWPORT` when `page.viewportSize()` is null, and settles after both resizes), `interface NarrowFacts { clips: Clip[]; roots: OverflowRoot[]; pageScroll: boolean }`, `newlyClipped(before: Clip[], after: Clip[], counts: (clip: Clip) => boolean): Clip[]`, `reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[]`, `checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]>`. Tasks 10 and 11 add to `checkLayout`; Plan 3 uses `atViewport` and `NARROW` for its walk at 320 px.
 - `checkLayout` needs `installPageHelpers(page)` to have run on the current document, as `checkStructure` does.
 
 - [ ] **Step 1: Write the failing unit tests**
@@ -4325,13 +4997,45 @@ Each failing page has one defect and is clean otherwise. Every page has a `lang`
 </html>
 ```
 
+`packages/a11y/fixtures/site/responsive-debounced.html` (not a rule page: the same header, re-rendered from a `resize` handler debounced by 200 ms, as the usual `useWindowSize` hook does it):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Responsive, debounced</title>
+    <style>
+      header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <main><h1>Responsive</h1><p>Tekst.</p></main>
+    <script>
+      const draw = () => {
+        document.querySelector("#top").innerHTML = innerWidth >= 768
+          ? '<a href="/">Forside</a> <a href="/responsive">Responsive</a> <a href="/layout/reflow/pass">Reflow</a>'
+          : '<button type="button">Meny</button>';
+      };
+      let timer;
+      addEventListener("resize", () => {
+        clearTimeout(timer);
+        timer = setTimeout(draw, 200);
+      });
+      draw();
+    </script>
+  </body>
+</html>
+```
+
 - [ ] **Step 4: Write the failing fixture-suite tests**
 
 `packages/a11y/e2e/layout.spec.ts`:
 
 ```ts
 import { expect, type Page, test } from "@playwright/test";
-import { checkLayout, VIEWPORT } from "../src/checks/layout.ts";
+import { atViewport, checkLayout, NARROW, VIEWPORT } from "../src/checks/layout.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers, pageState } from "../src/inpage.ts";
 import type { Finding } from "../src/rules.ts";
@@ -4413,7 +5117,83 @@ test("after the layout checks the page is back at 1280 x 720 with the same tab s
   expect(await page.evaluate(() => innerWidth)).toBe(VIEWPORT.width);
   expect(await page.evaluate(pageState)).toEqual(before);
 });
+
+test("atViewport puts back the size it found, not a constant", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/layout/reflow/pass");
+  const inside = await atViewport(page, NARROW, async () => page.viewportSize());
+  expect(inside).toEqual(NARROW);
+  expect(page.viewportSize()).toEqual({ width: 375, height: 667 });
+});
+
+test("the 320 px read waits for a header that re-renders 200 ms after the resize", async ({
+  page,
+}) => {
+  await page.goto("/responsive-debounced");
+  const before = await page.evaluate(pageState);
+  const menu = await atViewport(page, NARROW, () =>
+    page.evaluate(() => document.querySelector("#top button") !== null),
+  );
+  expect(menu).toBe(true);
+  // And the same header as before once the size is back.
+  expect(await page.evaluate(pageState)).toEqual(before);
+});
+
+test("an off-canvas drawer and a toast faded to opacity 0 are no reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<nav id="drawer" style="position: fixed; top: 0; right: 0; width: 280px; height: 100%; transform: translateX(100%)"><p>Meny</p></nav>' +
+        '<div id="toast" style="position: fixed; bottom: 0; left: 0; width: 600px; opacity: 0">Lagret.</div>',
+    );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.rule === "layout/reflow")).toEqual([]);
+});
+
+test("a decoration that bleeds off the edge under body overflow-x hidden is no reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.addStyleTag({ content: "body { overflow-x: hidden; }" });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="glow" aria-hidden="true" style="position: absolute; top: 0; right: -200px; width: 400px; height: 200px; background: radial-gradient(#345, transparent)"></div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.rule === "layout/reflow")).toEqual([]);
+});
+
+test("a scroller whose list items each fit 320 px is a warning, never a reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div id="cards" style="overflow-x: auto"><ul style="display: flex; gap: 16px; margin: 0; padding: 0; list-style: none">${'<li style="flex: 0 0 260px">Kort</li>'.repeat(4)}</ul></div>`,
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow-excepted", "#cards"],
+  ]);
+});
 ```
+
+The three cases after the debounced header are conforming patterns that the first version of `overflowRoots` and `exceptedX` failed as `layout/reflow`, the WCAG label. The reflow fail page above still fails, with exactly its rule. The drawer and the toast are `position: fixed`, which adds nothing to the page's scroll width, so only the root rule is in play; the glow sits at `right: -200px`, so it passes the edge at 1280 px too, which the root rule does not compare.
 
 `page.addStyleTag` is fine in the fixture suite: the fixture pages carry no Content-Security-Policy. The checks themselves never add a `<style>` element.
 
@@ -4534,7 +5314,13 @@ with:
 
   function exceptedX(el: Element, kind: Clip["kind"]): boolean {
     if (el.closest(EXCEPTED) !== null) return true;
-    const panels = [...el.children].filter(rendered);
+    // The panels are the children of the first element that has more than
+    // one: a scroller often holds one list, and the list holds the cards. A
+    // lone child with no children of its own (a paragraph) leaves no panels.
+    let panels = [...el.children].filter(rendered);
+    for (let only = panels[0]; panels.length === 1 && only; only = panels[0]) {
+      panels = [...only.children].filter(rendered);
+    }
     // A sideways scroller whose panels each fit the narrowest screen.
     if (
       kind === "scroll" &&
@@ -4586,9 +5372,12 @@ with:
   // passes it while its parent's box does not, or the deepest element whose
   // text spills past it. Content inside an element that clips or scrolls
   // sideways is that element's finding, from clippedNow(). Overflow on body
-  // and html clips the viewport itself, which is what this looks for.
+  // and html clips the viewport itself, which is what this looks for. A root
+  // that is not on the screen, or holds nothing a person could lose, is left
+  // out: a page that conforms must not trip the WCAG rule.
   function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
-    const edge = document.documentElement.clientWidth + 1;
+    const width = document.documentElement.clientWidth;
+    const edge = width + 1;
     const passes = (el: Element): boolean => {
       const box = el.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && box.right > edge;
@@ -4608,10 +5397,26 @@ with:
       }
       return false;
     };
+    // Moved out past the right edge (an off-canvas drawer, a toast slid out
+    // by transform), or not painted: opacity 0 or visibility hidden, on the
+    // element or an ancestor.
+    const offScreen = (el: Element): boolean =>
+      el.getBoundingClientRect().left >= width ||
+      !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    // What a person can lose: text, something that takes focus, or an image
+    // that is not marked as decoration. A shape that bleeds off the edge
+    // under body { overflow-x: hidden } holds none of it.
+    const CONTENT =
+      'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable], img:not([alt=""]), [role="img"][aria-label], [role="img"][aria-labelledby], svg[aria-label], svg[aria-labelledby]';
+    const holdsContent = (el: Element): boolean =>
+      (el.textContent ?? "").trim() !== "" ||
+      el.matches(CONTENT) ||
+      el.querySelector(CONTENT) !== null;
     const roots: OverflowRoot[] = [];
     for (const el of document.querySelectorAll("body *")) {
       if (!passes(el) && !spills(el)) continue;
       if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
+      if (offScreen(el) || !holdsContent(el)) continue;
       const parent = el.parentElement;
       const boxRoot = passes(el) && !(parent !== null && parent !== document.body && passes(parent));
       const spillRoot =
@@ -4623,7 +5428,12 @@ with:
       roots.push({ target: selector(el), excepted });
     }
     const root = document.documentElement;
-    return { roots, pageScroll: root.scrollWidth > root.clientWidth + 1 };
+    // Overflow on body moves to the viewport when html leaves its own
+    // visible. Hidden or clip there means the page cannot scroll sideways.
+    const own = getComputedStyle(root).overflowX;
+    const viewport = own !== "visible" ? own : getComputedStyle(document.body).overflowX;
+    const scrolls = viewport !== "hidden" && viewport !== "clip";
+    return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
   }
 
   return { selector, rendered, visuallyHidden, clippedNow, overflowRoots };
@@ -4638,34 +5448,69 @@ A form control is never read by `clippedNow`, because a text field scrolls its o
 
 ```ts
 import type { Page } from "@playwright/test";
-import { type Clip, nextFrames, type OverflowRoot } from "../inpage.ts";
+import { type Clip, nextFrames, type OverflowRoot, pageState } from "../inpage.ts";
 import { type Finding, finding, type RuleId } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
 
 export type Size = { width: number; height: number };
 
-// The size every route test runs at. The layout checks leave the page here.
+// The size every route test runs at. The layout checks leave the page at the
+// size they found, which in a route test is this one.
 export const VIEWPORT: Size = { width: 1280, height: 720 };
 // The width WCAG 1.4.10 names: 1280 px at 400 % zoom.
 export const NARROW: Size = { width: 320, height: 720 };
 // 1280 x 720 at 200 % zoom.
 export const ZOOM: Size = { width: 640, height: 360 };
 
-// Two animation frames: after a resize or a new style sheet, the layout,
-// the media queries and a resize handler that re-renders have all run.
-// Task 7's nextFrames under the name the layout checks read best with.
-export const settle = nextFrames;
+// How often settle() reads the page, how many reads in a row must agree
+// after the first (two gaps, so 300 ms with no change), and when it gives up.
+const SETTLE_GAP = 150;
+const SETTLE_QUIET = 2;
+const SETTLE_LIMIT = 2000;
 
-// Runs at another size and always puts the page back. The route test counts
-// its tab stops once more after the checks, and a page left at 320 px counts
-// different ones.
+// What settle() compares: the tab stops and the document's scroll size.
+async function shapeOf(page: Page): Promise<string> {
+  const { stops } = await page.evaluate(pageState);
+  const size = await page.evaluate(() => {
+    const root = document.documentElement;
+    return `${root.scrollWidth} x ${root.scrollHeight}`;
+  });
+  return `${stops} stops, ${size}`;
+}
+
+// After a resize or a new style sheet: two animation frames for the layout
+// and the media queries, then the page's shape read every 150 ms until it
+// has not changed for 300 ms. A header that re-renders from a debounced
+// resize handler (100 to 250 ms, as the usual useWindowSize hook does it) or
+// from a ResizeObserver and a state update changes after the frames, and one
+// quiet gap of 150 ms would miss a 200 ms debounce. The cost is at least
+// 300 ms per settle. A page that never settles gets 2 s and the checks go
+// on; the route's last count of tab stops reports it if it matters.
+export async function settle(page: Page): Promise<void> {
+  await nextFrames(page);
+  const deadline = Date.now() + SETTLE_LIMIT;
+  let last = await shapeOf(page);
+  let quiet = 0;
+  while (quiet < SETTLE_QUIET && Date.now() < deadline) {
+    await page.waitForTimeout(SETTLE_GAP);
+    const now = await shapeOf(page);
+    quiet = now === last ? quiet + 1 : 0;
+    last = now;
+  }
+}
+
+// Runs at another size and always puts back the size it found: 1280 x 720 in
+// a route test, VIEWPORT when Playwright reports no size. The route test
+// counts its tab stops once more after the checks, and a page left at 320 px
+// counts different ones.
 export async function atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T> {
+  const before = page.viewportSize() ?? VIEWPORT;
   await page.setViewportSize(size);
   await settle(page);
   try {
     return await run();
   } finally {
-    await page.setViewportSize(VIEWPORT);
+    await page.setViewportSize(before);
     await settle(page);
   }
 }
@@ -4746,7 +5591,7 @@ export function reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[])
 }
 
 // Runs in the primary theme only. Each read waits for the page to settle;
-// the page is back at 1280 x 720 when this returns.
+// the page is back at the size it had when this returns.
 export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const wide = await page.evaluate(() => globalThis.__wardA11y.clippedNow());
   const narrow = await atViewport(page, NARROW, () =>
@@ -4766,7 +5611,9 @@ The html fallback's reason is `"scrolls sideways"`, and the message turns it int
 - [ ] **Step 9: Run both test files to see them pass**
 
 Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
-Expected: PASS, 6 unit tests and 8 fixture-suite tests.
+Expected: PASS, 6 unit tests and 13 fixture-suite tests.
+
+To see the debounced test hold `settle` once, change the body of `settle` to `await nextFrames(page);` alone and run `npx playwright test e2e/layout.spec.ts --grep "re-renders 200 ms"` (expected: FAIL, `menu` is `false`, because the read at 320 px comes before the header swaps), then put `settle` back as written.
 
 - [ ] **Step 10: Put layout into the route test**
 
@@ -4789,7 +5636,7 @@ const CHECKS: Check[] = [
     run: (page, ctx) => checkAxe(page, ctx),
   },
   { name: "layout", everyTheme: false, run: checkLayout },
-  { name: "forms", everyTheme: false, run: checkForms },
+  { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 ```
 
@@ -4807,8 +5654,8 @@ with:
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
 // goes first, because a screenshot with animations disabled changes what
 // getAnimations() returns. Plan 3 puts the keyboard walk between axe and
-// layout. Layout resizes the page and puts 1280 x 720 back before the route
-// test counts its tab stops again.
+// layout. Layout resizes the page and puts back the size it found before the
+// route test counts its tab stops for the last time, right before forms.
 ```
 
 In `packages/a11y/src/config.ts`, import `VIEWPORT` and use it, so the size the route test runs at and the size the layout checks return to have one source:
@@ -4826,7 +5673,7 @@ replacing `viewport: { width: 1280, height: 720 },`. Add a comment line above it
 - [ ] **Step 11: Run everything**
 
 Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/checks/layout.ts src/rules.ts src/route.ts src/config.ts test/layout.test.ts e2e/layout.spec.ts`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count + 6 and all pass, the meta-test included (both new rules have both pages and are named in `e2e/layout.spec.ts`). `npm run test:e2e` is the previous count + 8, all pass. `npm run test:a11y` ends with the same `N variants ok` as before this task: the consumer pages hold no wide content.
+Expected: `npm test` is the previous count + 6 and all pass, the meta-test included (both new rules have both pages and are named in `e2e/layout.spec.ts`). `npm run test:e2e` is the previous count + 13, all pass. `npm run test:a11y` ends with the same `N variants ok` as before this task: the consumer pages hold no wide content. Both suites take longer than before this task, because every route test in the primary theme now settles twice (320 px and back), at least 300 ms each.
 
 Then run the invisible-character check from the global constraints (this task touched `src/inpage.ts` and `src/rules.ts`) and expect no output.
 
@@ -4837,8 +5684,8 @@ If a failing page reports a second rule, fix the page, not the check: a failing 
 - [ ] **Step 12: Commit**
 
 ```bash
-git add packages/a11y/src/inpage.ts packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/src/route.ts packages/a11y/src/config.ts packages/a11y/test/layout.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout packages/a11y/fixtures/site/responsive.html
-git commit -m "Add the clipping detector and the reflow check at 320 px"
+git add packages/a11y/src/inpage.ts packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/src/route.ts packages/a11y/src/config.ts packages/a11y/test/layout.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout packages/a11y/fixtures/site/responsive.html packages/a11y/fixtures/site/responsive-debounced.html
+git commit -m "Add the clipping detector and the reflow check at 320 px, settling by stability after each resize"
 ```
 
 ---
@@ -4862,7 +5709,7 @@ It runs at 1280 px only (my call 8 in the plan header). The sheet uses a `*` sel
 
 **Interfaces:**
 - Consumes, from Task 9: `Clip` from `src/inpage.ts`; `newlyClipped`, `settle`, `atViewport`, `NARROW`, `reflowFindings`, the `Reasons` collector and `checkLayout` in `src/checks/layout.ts`; `globalThis.__wardA11y.clippedNow()`.
-- Produces, from `src/checks/layout.ts`: `SPACING_CSS: string`, `withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T>` (adds the sheet, waits two frames, runs, removes the sheet and waits two frames in a `finally`), `spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[]`, and, module-private, a `LOSS` table of reasons and the predicate `lost(clip: Clip): boolean` (every kind but `scroll`), which Task 11's zoom check reuses in the same file.
+- Produces, from `src/checks/layout.ts`: `SPACING_CSS: string`, `withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T>` (adds the sheet, settles, runs, removes the sheet and settles again in a `finally`; two more settles per route, at least 600 ms), `spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[]`, and, module-private, a `LOSS` table of reasons and the predicate `lost(clip: Clip): boolean` (every kind but `scroll`), which Task 11's zoom check reuses in the same file.
 
 - [ ] **Step 1: Write the failing unit tests**
 
@@ -5146,12 +5993,12 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
 - [ ] **Step 8: Run both test files to see them pass**
 
 Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
-Expected: PASS, the unit file has 9 tests and the layout spec 13.
+Expected: PASS, the unit file has 9 tests and the layout spec 18.
 
 - [ ] **Step 9: Run everything**
 
-Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts e2e/layout.spec.ts`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e`
-Expected: `npm test` is the previous count + 3, all pass, the meta-test included. `npm run test:e2e` is the previous count + 5, all pass. `npm run test:a11y` is not needed: this task touches nothing outside `src/checks/` and `src/rules.ts`, and the consumer pages hold no fixed-height text.
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts e2e/layout.spec.ts`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count + 3, all pass, the meta-test included. `npm run test:e2e` is the previous count + 5, all pass. `npm run test:a11y` ends with the same `N variants ok` as before this task, all ok: this task touches `src/rules.ts`, which is outside `src/checks/`, so the Global Constraints ask for it, and the consumer pages hold no fixed-height text.
 
 Then run the invisible-character check from the global constraints (this task touched `src/rules.ts`) and expect no output.
 
@@ -5170,9 +6017,9 @@ git commit -m "Add the text spacing check, which fails only what the WCAG overri
 
 The last three layout rules, and the consumer variant that proves the layout checks leave a responsive page as they found it.
 
-- `layout/target-44` (house rule): a standalone target under 44 × 44 px at 320 px or at 1280 px. My CSS is mobile-first, so a control can be 44 px wide on a desktop and 32 px on a phone, where a finger uses it. One element is one finding, and its message names each width it failed at with the size there (Review Focus 2). The size is the control's box or its label's box, whichever is larger, because a click on a `<label>` activates its control (my call 7 in the plan header). Links in running text are exempt, and so is visually hidden content such as a skip link that only shows on focus (Review Focus 3).
+- `layout/target-44` (house rule): a standalone target under 44 × 44 px at 320 px or at 1280 px. My CSS is mobile-first, so a control can be 44 px wide on a desktop and 32 px on a phone, where a finger uses it. One element is one finding, and its message names each width it failed at with the size there (Review Focus 2). The size is the control's box or its label's box, whichever is larger, because a click on a `<label>` activates its control (my call 7 in the plan header). A control that is visually hidden or at `opacity: 0` but has a rendered label (the styled checkbox, radio or switch) is measured by its largest rendered label, because that is what the pointer hits. Links in running text are exempt, and so is visually hidden content with no label to show, such as a skip link that only shows on focus (Review Focus 3): an `<a>` has no `labels`.
 - `layout/zoom-200` (warning): content that is cut off at 640 × 360 and is not at 1280 × 720. It resizes the same page and does not open a second context with `deviceScaleFactor: 2` (my call 6). It uses Task 9's detector and Task 10's idea of loss: cut off, ellipsis or clamp, never scrolling.
-- `layout/text-overlap` (warning): text of two different elements overlapping by more than 2 px both ways, at 320 px and at 1280 px, one finding per element.
+- `layout/text-overlap` (warning): text of two different elements overlapping by more than 2 px across and by more than a quarter of the smaller box's height down, at 320 px and at 1280 px, one finding per element. The quarter is from the stress test: at `line-height: 1` the content boxes of two wrapped lines overlap by a few pixels (the font's ascent and descent are taller than the line), and when the lines have different owners (a `<span>` in a heading) that read as overlapping text.
 
 What I confirmed by running Chromium 159 headless through the package's Playwright 1.65.2 on 10.12.2026:
 
@@ -5185,13 +6032,13 @@ The overlap search sorts every line box by its top and compares each box only wi
 **Files:**
 - Modify: `packages/a11y/src/checks/layout.ts` (targets, overlaps, zoom, the final `checkLayout`), `packages/a11y/src/rules.ts` (three rules), `packages/a11y/test/meta.test.ts` (one guard)
 - Create: `packages/a11y/fixtures/site/layout/target-44/fail.html`, `pass.html`; `.../layout/zoom-200/fail.html`, `pass.html`; `.../layout/text-overlap/fail.html`, `pass.html`
-- Modify: `packages/a11y/fixtures/consumer/site/index.html`, `packages/a11y/fixtures/consumer/site/en/index.html` (their one link becomes a 44 px target), `packages/a11y/fixtures/variants.mjs` (the `responsive-header` variant)
+- Modify: `packages/a11y/fixtures/consumer/site/index.html`, `packages/a11y/fixtures/consumer/site/en/index.html` (their one link becomes a 44 px target), `packages/a11y/fixtures/variants.mjs` (the `responsive-header` and `responsive-debounced` variants)
 - Test: `packages/a11y/test/layout.test.ts`, `packages/a11y/e2e/layout.spec.ts`
 
 **Interfaces:**
 - Consumes, from Tasks 9 and 10: `Clip`, `installPageHelpers` and `globalThis.__wardA11y` (`selector`, `rendered`, `visuallyHidden`, `clippedNow`, `overflowRoots`) from `src/inpage.ts`; `atViewport`, `NARROW`, `ZOOM`, `newlyClipped`, `reflowFindings`, `withTextSpacing`, `spacingFindings`, `LOSS`, `lost` and the `Reasons` collector in `src/checks/layout.ts`.
 - Produces, from `src/checks/layout.ts`: `interface Target { target: string; width: number; height: number }` (sizes rounded to whole px), `interface Overlap { target: string; other: string }`, `undersizedTargets(page: Page): Promise<Target[]>` (installs the page helpers itself and measures at the current viewport; Plan 4's `audit()` calls it), `targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[]`, `zoomFindings(where: string, wide: Clip[], zoomed: Clip[]): Finding[]`, `overlapFindings(where: string, narrow: Overlap[], wide: Overlap[]): Finding[]`, and `checkLayout` running all six layout rules.
-- The order inside `checkLayout`: clips at 1280 px, clips under text spacing, targets and overlaps at 1280 px, then at 320 px the clips, overflow roots, targets and overlaps, then the clips at 640 × 360. Each resize goes through `atViewport`, so the page ends at 1280 × 720.
+- The order inside `checkLayout`: clips at 1280 px, clips under text spacing, targets and overlaps at 1280 px, then at 320 px the clips, overflow roots, targets and overlaps, then the clips at 640 × 360. Each resize goes through `atViewport`, so the page ends at the size it had (1280 × 720 in a route test), settled.
 
 - [ ] **Step 1: Write the failing unit tests**
 
@@ -5275,22 +6122,29 @@ Expected: FAIL, `targetFindings`, `zoomFindings` and `overlapFindings` are not e
 
 Each failing page has one defect. The pages that hold no target hold no link and no button, and the target page's passing version holds every kind of target that must pass.
 
-`packages/a11y/fixtures/site/layout/target-44/fail.html` (a 32 px button at every width):
+`packages/a11y/fixtures/site/layout/target-44/fail.html` (a 32 px button at every width, and a styled checkbox: its input is `.sr-only` and its label, the thing the pointer hits, is 20 px tall):
 
 ```html
 <!doctype html>
 <html lang="nb" data-theme="dark">
-  <head><meta charset="utf-8"><title>Target 44, fail</title></head>
+  <head>
+    <meta charset="utf-8">
+    <title>Target 44, fail</title>
+    <style>
+      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    </style>
+  </head>
   <body>
     <main>
       <h1>Mål</h1>
       <button id="add" type="button" aria-label="Legg til" style="width: 32px; height: 32px; padding: 0">+</button>
+      <label style="display: inline-block; height: 20px; line-height: 20px"><input id="tiny" class="sr-only" type="checkbox"> Varsler</label>
     </main>
   </body>
 </html>
 ```
 
-`packages/a11y/fixtures/site/layout/target-44/pass.html` (a 44 px button, a 13 px checkbox in a 44 px label, a link in a sentence, and a skip link that is visually hidden until it takes focus):
+`packages/a11y/fixtures/site/layout/target-44/pass.html` (a 44 px button, a 13 px checkbox in a 44 px label, an `.sr-only` checkbox in a 44 px label, a link in a sentence, and a skip link that is visually hidden until it takes focus):
 
 ```html
 <!doctype html>
@@ -5299,7 +6153,7 @@ Each failing page has one defect. The pages that hold no target hold no link and
     <meta charset="utf-8">
     <title>Target 44, pass</title>
     <style>
-      .skip { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+      .skip, .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       .skip:focus { position: static; width: auto; height: auto; margin: 0; clip: auto; }
     </style>
   </head>
@@ -5309,6 +6163,7 @@ Each failing page has one defect. The pages that hold no target hold no link and
       <h1>Mål</h1>
       <button type="button" style="min-width: 44px; min-height: 44px">Lagre</button>
       <label style="display: block; min-height: 44px"><input type="checkbox"> Husk meg</label>
+      <label style="display: block; min-height: 44px"><input class="sr-only" type="checkbox"> Mørk modus</label>
       <p>Les <a href="/">vilkårene</a> før du går videre.</p>
     </main>
   </body>
@@ -5364,7 +6219,7 @@ Each failing page has one defect. The pages that hold no target hold no link and
 </html>
 ```
 
-`packages/a11y/fixtures/site/layout/text-overlap/pass.html` (a heading that wraps at 320 px, bold text and a list, all in normal flow):
+`packages/a11y/fixtures/site/layout/text-overlap/pass.html` (a heading that wraps at 320 px with `line-height: 1` and a `<span>` on a line of its own owner, bold text and a list, all in normal flow):
 
 ```html
 <!doctype html>
@@ -5372,7 +6227,7 @@ Each failing page has one defect. The pages that hold no target hold no link and
   <head><meta charset="utf-8"><title>Text overlap, pass</title></head>
   <body>
     <main>
-      <h1 style="font-size: 2rem">Overskrift på to linjer som brytes på smal skjerm</h1>
+      <h1 style="font-size: 2rem; line-height: 1">Overskrift på flere linjer <span>som brytes</span> på en smal skjerm</h1>
       <p>Avsnitt med <strong>uthevet</strong> tekst.</p>
       <ul><li>En</li><li>To</li></ul>
     </main>
@@ -5416,12 +6271,17 @@ const RULES_HERE = [
 and add at the end of the file:
 
 ```ts
-test("a 32 px button is one target finding that names both widths", async ({ page }) => {
+test("a 32 px button and a hidden checkbox in a 20 px label are target findings", async ({
+  page,
+}) => {
   const findings = await findingsOn(page, "/layout/target-44/fail");
+  // The checkbox's input is .sr-only: its label is what the pointer hits.
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["layout/target-44", "#add"],
+    ["layout/target-44", "#tiny"],
   ]);
   expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
+  expect(findings[1]?.message).toMatch(/× 20 px at 320 px and \d+ × 20 px at 1280 px/);
 });
 
 test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {
@@ -5444,7 +6304,7 @@ test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ 
   expect(findings[0]?.message).not.toContain("1280");
 });
 
-test("a skip link, a link in a sentence and a checkbox in a 44 px label are not undersized", async ({
+test("a skip link, a link in a sentence and a checkbox in a 44 px label, shown or hidden, are not undersized", async ({
   page,
 }) => {
   await page.goto("/layout/target-44/pass");
@@ -5482,16 +6342,22 @@ In `packages/a11y/src/rules.ts`, add after `"layout/text-spacing"`:
 
 - [ ] **Step 7: Measure targets and overlaps, warn on zoom, and run all six rules**
 
-In `packages/a11y/src/checks/layout.ts`, replace the import
+In `packages/a11y/src/checks/layout.ts`, replace the import (as Task 9 wrote it)
 
 ```ts
-import type { Clip, OverflowRoot } from "../inpage.ts";
+import { type Clip, nextFrames, type OverflowRoot, pageState } from "../inpage.ts";
 ```
 
 with
 
 ```ts
-import { type Clip, installPageHelpers, type OverflowRoot } from "../inpage.ts";
+import {
+  type Clip,
+  installPageHelpers,
+  nextFrames,
+  type OverflowRoot,
+  pageState,
+} from "../inpage.ts";
 ```
 
 Add after `spacingFindings`:
@@ -5525,21 +6391,29 @@ function measureTargets(): Target[] {
     while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
     return words(block).length > words(el).length;
   };
-  // A click on a label activates its control, so the larger box counts.
-  const boxOf = (el: Element): DOMRect => {
-    let best = el.getBoundingClientRect();
-    for (const label of (el as Partial<HTMLInputElement>).labels ?? []) {
-      const box = label.getBoundingClientRect();
-      if (box.width * box.height > best.width * best.height) best = box;
+  // A click on a label activates its control, so the largest box counts. A
+  // control that is visually hidden or at opacity 0 (a styled checkbox, radio
+  // or switch) is hit through its label alone. A hidden control with no
+  // rendered label, such as a skip link until it takes focus, is no target:
+  // an <a> has no labels.
+  const boxOf = (el: Element): DOMRect | null => {
+    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])]
+      .filter((label) => rendered(label) && !visuallyHidden(label))
+      .map((label) => label.getBoundingClientRect());
+    const unseen = visuallyHidden(el) || getComputedStyle(el).opacity === "0";
+    const boxes = unseen ? labels : [el.getBoundingClientRect(), ...labels];
+    let best: DOMRect | null = null;
+    for (const box of boxes) {
+      if (!best || box.width * box.height > best.width * best.height) best = box;
     }
     return best;
   };
   const out: Target[] = [];
   for (const el of document.querySelectorAll(TARGETS)) {
-    if (!rendered(el) || visuallyHidden(el) || el.matches(":disabled")) continue;
+    if (!rendered(el) || el.matches(":disabled")) continue;
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
     const box = boxOf(el);
-    if (box.width === 0 || box.height === 0) continue;
+    if (!box || box.width === 0 || box.height === 0) continue;
     const width = Math.round(box.width);
     const height = Math.round(box.height);
     if (width >= 44 && height >= 44) continue;
@@ -5549,7 +6423,10 @@ function measureTargets(): Target[] {
 }
 
 // Runs inside the page. Text of two different elements whose line boxes
-// overlap by more than 2 px both ways, once per element.
+// overlap by more than 2 px across and by more than a quarter of the smaller
+// box's height down, once per element. At line-height 1 the boxes of two
+// wrapped lines overlap by a few pixels, because the font's ascent and
+// descent are taller than the line; that is not overlapping text.
 function findOverlaps(): Overlap[] {
   const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
   // Enough for a long page; past it the rest is not read.
@@ -5579,7 +6456,8 @@ function findOverlaps(): Overlap[] {
       if (other.owner === box.owner) continue;
       const across = Math.min(other.right, box.right) - Math.max(other.left, box.left);
       const down = Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top);
-      if (across <= 2 || down <= 2) continue;
+      const shorter = Math.min(other.bottom - other.top, box.bottom - box.top);
+      if (across <= 2 || down <= Math.max(2, shorter / 4)) continue;
       // The element later in the document is the finding; the message names the other.
       const follows = other.owner.compareDocumentPosition(box.owner) & Node.DOCUMENT_POSITION_FOLLOWING;
       const later = follows ? box.owner : other.owner;
@@ -5695,7 +6573,9 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
 - [ ] **Step 8: Run both test files to see them pass**
 
 Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
-Expected: PASS, the unit file has 13 tests and the layout spec 23.
+Expected: PASS, the unit file has 13 tests and the layout spec 28.
+
+To see the two stress-test fixes hold once: put `visuallyHidden(el) ||` back in front of `el.matches(":disabled")` in `measureTargets` and run the spec (expected: the target fail test lists `#add` alone); then change `Math.max(2, shorter / 4)` back to `2` in `findOverlaps` (expected: `layout/text-overlap: the passing page is clean` fails on the heading's `span`; if it does not, this machine's font leaves the wrapped lines 2 px apart or less, so say that in the report and keep the fix). Undo both.
 
 - [ ] **Step 9: Make the consumer pages' links real targets, and see the consumer go red first**
 
@@ -5756,9 +6636,35 @@ const RESPONSIVE = page({
       draw();
     </script>`,
 });
+
+// A header re-rendered from a resize handler debounced by 200 ms, as the
+// usual useWindowSize hook does it. Its desktop row of links does not wrap,
+// so it runs past the right edge at 320 px: a read that comes before the
+// swap to the menu button reports a reflow failure the page does not have.
+// Two animation frames after a resize are not enough for it; settle() waits
+// until the page has stopped changing.
+const RESPONSIVE_DEBOUNCED = page({
+  title: "Forside",
+  head: `${THEME}<style>header { display: flex; gap: 24px; white-space: nowrap; } header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const draw = () => {
+        document.querySelector("#top").innerHTML = innerWidth >= 768
+          ? '<a href="/">Forside</a><a href="/about">Om oss</a><a href="/#tjenester">Tjenester</a><a href="/#kontakt">Kontakt</a><a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      let timer;
+      addEventListener("resize", () => {
+        clearTimeout(timer);
+        timer = setTimeout(draw, 200);
+      });
+      draw();
+    </script>`,
+});
 ```
 
-and add this entry at the end of `VARIANTS`:
+and add these two entries at the end of `VARIANTS`:
 
 ```js
   {
@@ -5768,44 +6674,62 @@ and add this entry at the end of `VARIANTS`:
     output: [/\b10 passed\b/],
     absent: [/suite\/not-ready/],
   },
+  {
+    name: "responsive-debounced",
+    files: { "site/index.html": RESPONSIVE_DEBOUNCED },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
+  },
 ```
 
-In `packages/a11y/test/meta.test.ts`, add one line to `GUARDS`, after the `"a test.only with CI set"` entry:
+In `packages/a11y/test/meta.test.ts`, add two lines to `GUARDS`, after the `"a test.only with CI set"` entry:
 
 ```ts
   "the layout checks leaving the page at another size": [
     "fixtures/variants.mjs",
     'name: "responsive-header"',
   ],
+  "a page that re-renders after a debounced resize": [
+    "fixtures/variants.mjs",
+    'name: "responsive-debounced"',
+  ],
 ```
 
-- [ ] **Step 11: Prove the variant guards the restore**
+- [ ] **Step 11: Prove the variants guard the restore and the wait**
 
-Run in `packages/a11y`: `npm run test:a11y -- clean responsive-header`
-Expected: `ok   clean`, `ok   responsive-header`, `2 variants ok`.
+Run in `packages/a11y`: `npm run test:a11y -- clean responsive-header responsive-debounced`
+Expected: `ok   clean`, `ok   responsive-header`, `ok   responsive-debounced`, `3 variants ok`.
 
-Then break the restore on purpose: in `src/checks/layout.ts`, comment out the two lines inside `atViewport`'s `finally` (`await page.setViewportSize(VIEWPORT);` and the `settle` after it), and run `npm run test:a11y -- responsive-header` again.
+Then break the restore on purpose: in `src/checks/layout.ts`, comment out the two lines inside `atViewport`'s `finally` (`await page.setViewportSize(before);` and the `settle` after it), and run `npm run test:a11y -- responsive-header` again.
 Expected: `FAIL responsive-header`, exit code 1, and the output tail holds `suite/not-ready: / had 3 tab stops when its checks started and 1 when they ended`.
 
-Put the two lines back and run `npm run test:a11y -- responsive-header` once more: `ok`. `git diff packages/a11y/src/checks/layout.ts` after this step shows only this task's changes.
+Put the two lines back. Then break the wait: change the body of `settle` to `await nextFrames(page);` alone and run `npm run test:a11y -- responsive-debounced`.
+Expected: `FAIL responsive-debounced`, exit code 1, and the output holds `layout/reflow`: the 320 px read comes before the header swaps to its menu button, so it sees the five desktop links run past the right edge. (The last count of tab stops does not catch it: each resize cancels the previous one's timer, so the header that is drawn last is the desktop one again.)
 
-- [ ] **Step 12: Run everything**
+Put `settle` back and run `npm run test:a11y -- responsive-header responsive-debounced` once more: `2 variants ok`. `git diff packages/a11y/src/checks/layout.ts` after this step shows only this task's changes.
 
-Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts test/meta.test.ts e2e/layout.spec.ts fixtures/variants.mjs`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count + 4, all pass, the meta-test included (three new rules with both pages, one new guard). `npm run test:e2e` is the previous count + 10, all pass. `npm run test:a11y` ends with one more variant than before this task, all ok.
+- [ ] **Step 12: Run everything, and time the two slow suites**
+
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts test/meta.test.ts e2e/layout.spec.ts fixtures/variants.mjs`, then `npm run lint && npm run typecheck && npm test`, then `time npm run test:e2e` and `time npm run test:a11y`.
+Expected: `npm test` is the previous count + 4, all pass, the meta-test included (three new rules with both pages, two new guards). `npm run test:e2e` is the previous count + 10, all pass. `npm run test:a11y` ends with two more variants than before this task, all ok. Note the `real` time of both runs for the commit body.
+
+Ward's node job has 30 minutes for everything, and Plan 3's keyboard walk still has to fit in it. If `test:a11y` takes more than 15 minutes on my machine, stop here and report both times instead of committing: the settle waits (Task 9) and the axe pass in every theme (Task 6) are the first places to look.
 
 Then run the invisible-character check from the global constraints (this task touched `src/rules.ts`) and expect no output. The `×` in the messages is U+00D7, a visible character, and the check does not look for it.
 
 In the Ward root: `npm run lint && npm test`, both green and unchanged.
 
-If a failing page reports a second rule, fix the page, not the check. If `responsive-header` fails with `suite/not-ready` while `atViewport` is intact, the wait after the resize is too short for the page's own listener: that is a finding to report with the output, not a test to loosen.
+If a failing page reports a second rule, fix the page, not the check. If `responsive-header` or `responsive-debounced` fails with `suite/not-ready` while `atViewport` and `settle` are intact, the wait after the resize is too short for the page's own listener: that is a finding to report with the output, not a test to loosen.
 
 - [ ] **Step 13: Commit**
 
 ```bash
 git add packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/test/layout.test.ts packages/a11y/test/meta.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout/target-44 packages/a11y/fixtures/site/layout/zoom-200 packages/a11y/fixtures/site/layout/text-overlap packages/a11y/fixtures/consumer/site/index.html packages/a11y/fixtures/consumer/site/en/index.html packages/a11y/fixtures/variants.mjs
-git commit -m "Add the 44 px target, zoom and text overlap checks, and prove the layout checks put a responsive page back"
+git commit -m "Add the 44 px target, zoom and text overlap checks, and prove the layout checks put a responsive page back" -m "Wall time on my machine: test:a11y <m:ss>, test:e2e <m:ss>."
 ```
+
+Replace each `<m:ss>` with the `real` time Step 12 printed, in minutes and seconds (`7:42`), as Task 6 does for `test:a11y`.
 
 ---
 
@@ -5821,10 +6745,13 @@ Nothing below is a task for an implementer.
 
 ## What Plan 2 leaves for the later plans
 
-- `CHECKS` holds motion, structure, axe, layout and forms. Plan 3 puts `keyboard` between axe and layout, with `everyTheme: true` for the walk and the compare at 1280 px, and adds `suite/walk-limit` to `RUN_ERRORS`.
-- `atViewport()` and `NARROW` are there for Plan 3's walk at 320 px.
+- `CHECKS` holds motion, structure, axe, layout and forms (`changesPage: true`, so the route's last count of tab stops comes right before it). Plan 3 puts `keyboard` between axe and layout, with `everyTheme: true` for the walk and the compare at 1280 px, and adds `suite/walk-limit` to `RUN_ERRORS`.
+- `atViewport()`, `settle()` and `NARROW` are there for Plan 3's walk at 320 px. `atViewport()` puts back the size it found, and `settle()` costs at least 300 ms each time; Plan 3 counts its own settles against the 120 s test budget and the CI times Task 11 recorded.
 - `checkAxe(page, ctx, { include })` and `undersizedTargets(page)` are there for Plan 4's `audit()` and `auditDialog()`.
 - The auto fixture writes storage and the guard for every test. Plan 4 adds the scenario's run record next to it, so the stale-entry check and the guard cover scenarios too.
 - `helpFor()` still links to `packages/a11y/docs/rules.md`, which Plan 5 writes with a heading for every rule id in `RULES`. axe findings link to axe's own pages.
 - The `incomplete` results are listed as warnings in every route test. If the list is long on Varde, Plan 5 decides whether the summary folds them into one line per rule.
 - The telemetry read of all five dependencies stays in Plan 5, before the first install in a consumer repo. Task 5 read the two axe packages only.
+- Plan 5's README and status table list the known limits of these checks, so a green run is never read as more than it is. Forms: a paste handler that ignores events whose `isTrusted` is false is not caught; a `type="text"` field with `inputmode="email"` is not read as an email field; inputs inside a shadow root are not read. Text spacing: an author rule with `!important` and a higher specificity, or an inline `style` with `!important`, still wins over the override; the override is a sheet on `document`, so it does not reach into shadow roots. Layout: the clip detector, the overflow roots, the 44 px targets and the text overlap all read the main `document` only, so content in an open shadow root is not checked; the overlap search stops after 5,000 text boxes. Motion: the recorder hears no animation or transition inside a shadow root, because their events do not leave it, so one there counts only while it runs at the read; and anything that ends within 50 ms under reduced motion does not count.
+
+> Stress-tested 2026-12-10 (skill 963c211): 10 applied, 2 adapted, 2 decided by me.
