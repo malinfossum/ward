@@ -80,6 +80,9 @@ export function canBaseline(rule: string): boolean {
   return def.label !== "warning";
 }
 
+export const plural = (count: number, word: string): string =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
 // Text from the page under test, or from a file a pull request controls, goes
 // to the terminal on one line: a line that starts with :: is a workflow command.
 export function oneLine(text: string): string {

@@ -31,6 +31,13 @@ function must(result, what) {
 
 const KEEP = new Set(["node_modules", "package.json", "package-lock.json"]);
 const wanted = process.argv.slice(2);
+const unknown = wanted.filter((name) => !VARIANTS.some((v) => v.name === name));
+if (unknown.length > 0) {
+  console.error(
+    `Unknown variant: ${unknown.join(", ")}. The variants are: ${VARIANTS.map((v) => v.name).join(", ")}.`,
+  );
+  process.exit(1);
+}
 const variants = wanted.length ? VARIANTS.filter((v) => wanted.includes(v.name)) : VARIANTS;
 let failed = variants.length === 0 ? 1 : 0;
 

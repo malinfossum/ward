@@ -220,3 +220,17 @@ test("markdown in a summary cell is escaped and entities are not live", () => {
 test("the summary of a clean run says so", () => {
   assert.match(summaryTable([report()]), /No findings\./);
 });
+
+test("a green run with baselined findings says so, and one with none says No findings", () => {
+  assert.match(
+    summaryTable([report({ known: [lang] })]),
+    /No new findings\. 1 is listed in the baseline\./,
+  );
+  const two = summaryTable([
+    report({ known: [lang, h1] }),
+    report({ project: "light-nb", known: [lang] }),
+  ]);
+  assert.match(two, /No new findings\. 2 are listed in the baseline\./);
+  assert.doesNotMatch(two, /No findings\./);
+  assert.match(summaryTable([report()]), /No findings\./);
+});

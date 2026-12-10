@@ -1,5 +1,5 @@
 import { normalizeRoute } from "./paths.ts";
-import { canBaseline, type Finding, oneLine } from "./rules.ts";
+import { canBaseline, type Finding, oneLine, plural } from "./rules.ts";
 
 export interface BaselineEntry {
   where: string;
@@ -114,7 +114,7 @@ export function checkBaseline(text: string | null, today: string): BaselineCheck
       );
     } else if (expires - now <= WARN_DAYS_BEFORE) {
       warnings.push(
-        `${label} expires in ${expires - now} days (${entry.expires}). After that date every run in this repo fails until the defect is fixed or the entry is renewed.`,
+        `${label} expires in ${plural(expires - now, "day")} (${entry.expires}). After that date every run in this repo fails until the defect is fixed or the entry is renewed.`,
       );
     }
     const key = entryKey(entry);

@@ -1,5 +1,7 @@
 import { type BaselineEntry, entryKey, pasteReady } from "./baseline.ts";
-import { type Finding, oneLine } from "./rules.ts";
+import { type Finding, oneLine, plural } from "./rules.ts";
+
+export { plural };
 
 // The name of the attachment a route test hangs its report on, which the
 // reporter reads back.
@@ -27,9 +29,6 @@ const escapeCell = (text: string): string =>
     )
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;");
-
-export const plural = (count: number, word: string): string =>
-  `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // A report never presents a house rule as a WCAG failure.
 export function labelText(found: Finding): string {
@@ -127,7 +126,14 @@ export function summaryTable(reports: RouteReport[]): string {
     rows.set(key, row);
     row.targets.add(found.target);
   }
-  if (rows.size === 0) return "### ward-a11y\n\nNo findings.\n";
+  if (rows.size === 0) {
+    const baselined = new Set(
+      reports.flatMap((r) => r.known.map((found) => `${r.where}|${entryKey(found)}`)),
+    ).size;
+    if (baselined === 0) return "### ward-a11y\n\nNo findings.\n";
+    const verb = baselined === 1 ? "is" : "are";
+    return `### ward-a11y\n\nNo new findings. ${baselined} ${verb} listed in the baseline.\n`;
+  }
   const sorted = [...rows.values()].sort(
     (a, b) => a.where.localeCompare(b.where) || a.found.rule.localeCompare(b.found.rule),
   );

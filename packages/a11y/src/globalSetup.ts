@@ -29,7 +29,17 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   const options = getRunOptions();
   const configDir = dirname(config.configFile ?? "");
   clearRecords(configDir);
+  try {
+    setUp(config, options, configDir);
+  } catch (error) {
+    // Playwright runs the teardown after a failed setup, and a run that never
+    // began is not an incomplete one, whatever made the setup fail.
+    markRefused(configDir);
+    throw error;
+  }
+}
 
+function setUp(config: FullConfig, options: A11yOptions, configDir: string): void {
   const build = resolve(configDir, options.build);
   const problems = buildProblems(options, existsSync(build) ? pagesInBuild(build) : null);
 
@@ -46,7 +56,6 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     for (const line of problems) console.log(annotate("error", line));
   }
   if (problems.length > 0) {
-    markRefused(configDir);
     throw new Error(`ward-a11y cannot start:\n${problems.map((line) => `  - ${line}`).join("\n")}`);
   }
 }

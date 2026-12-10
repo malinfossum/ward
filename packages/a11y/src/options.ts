@@ -58,6 +58,11 @@ export function validateOptions(options: A11yOptions): void {
   if (languages.length === 0) stop("languages needs at least one language.");
   const listed = new Set<string>();
   for (const [lang, { routes }] of languages) {
+    if (!/^[a-z]{2,3}$/i.test(lang)) {
+      stop(
+        `the language key "${lang}" is not a language code. A language key is the primary subtag only, for example nb, not nb-NO.`,
+      );
+    }
     if (routes.length === 0) stop(`the language "${lang}" has no routes.`);
     const seen = new Set<string>();
     for (const route of routes) {

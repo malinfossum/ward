@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { buildProblems } from "../src/globalSetup.ts";
-import type { A11yOptions } from "../src/options.ts";
+import type { FullConfig } from "@playwright/test";
+import globalSetup, { buildProblems } from "../src/globalSetup.ts";
+import { type A11yOptions, setRunOptions } from "../src/options.ts";
+import { wasRefused } from "../src/records.ts";
 
 const options: A11yOptions = {
   build: "dist",
@@ -26,4 +31,19 @@ test("a page name with a line break cannot start a line in the refusal", () => {
     buildProblems({ ...options, build: "d\n::error::y" }, null).join("\n"),
     /^\s*::/m,
   );
+});
+
+test("a setup that fails for an unplanned reason leaves the refusal marker", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-a11y-setup-"));
+  try {
+    // The build names a file, so reading it as a folder throws and no planned refusal ran.
+    writeFileSync(join(dir, "dist"), "");
+    setRunOptions(options);
+    await assert.rejects(
+      globalSetup({ configFile: join(dir, "playwright.a11y.config.ts") } as FullConfig),
+    );
+    assert.equal(wasRefused(dir), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -105,3 +105,14 @@ test("options that cannot work are refused with the reason", () => {
     assert.throws(() => validateOptions(options(over)), message);
   }
 });
+
+test("a language key is the primary subtag only", () => {
+  const withKey = (key: string) => options({ languages: { [key]: { routes: ["/"] } } });
+  for (const key of ["", "en GB", "nb-NO"]) {
+    assert.throws(
+      () => validateOptions(withKey(key)),
+      new RegExp(`language key "${key}".*primary subtag only.*nb, not nb-NO`),
+    );
+  }
+  for (const key of ["nb", "en"]) assert.doesNotThrow(() => validateOptions(withKey(key)));
+});

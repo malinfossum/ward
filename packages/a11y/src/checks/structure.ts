@@ -24,7 +24,7 @@ export async function checkStructure(page: Page, ctx: CheckContext): Promise<Fin
       .filter(rendered)
       .map((el) => ({ level: Number(el.localName.slice(1)), target: selector(el) }));
     const live =
-      '[role="status"], [role="alert"], [role="log"], output, [aria-live="polite"], [aria-live="assertive"]';
+      '[role="status"], [role="alert"], output, [aria-live="polite"], [aria-live="assertive"]';
     const regions = [...document.querySelectorAll(live)]
       .filter((el) => el.getAttribute("aria-live") !== "off")
       .map((el) => {
@@ -53,8 +53,10 @@ export async function checkStructure(page: Page, ctx: CheckContext): Promise<Fin
 
   // The route's language is the primary subtag: nb accepts nb and nb-NO.
   const primary = (facts.lang ?? "").split("-")[0]?.toLowerCase() ?? "";
-  if (!facts.lang) {
+  if (facts.lang === null) {
     add("structure/lang", "html", "<html> has no lang attribute.");
+  } else if (facts.lang.trim() === "") {
+    add("structure/lang", "html", "<html> has an empty lang.");
   } else if (primary !== ctx.lang.toLowerCase()) {
     add(
       "structure/lang",

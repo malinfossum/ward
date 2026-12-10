@@ -120,3 +120,24 @@ test("every selector the package writes matches exactly its own element", async 
   });
   expect(wrong).toEqual([]);
 });
+
+test("an empty lang attribute is named as empty", async ({ page }) => {
+  await page.goto("/structure/lang/pass");
+  await page.evaluate(() => document.documentElement.setAttribute("lang", ""));
+  await installPageHelpers(page);
+  const findings = await checkStructure(page, ctx);
+  expect(findings.map((found) => found.rule)).toEqual(["structure/lang"]);
+  expect(findings[0]?.message).toContain("has an empty lang");
+});
+
+test("a log region with content at load is not a status region", async ({ page }) => {
+  await page.goto("/structure/live-regions/pass");
+  await page.evaluate(() => {
+    const log = document.createElement("div");
+    log.setAttribute("role", "log");
+    log.textContent = "12:00 Saved";
+    document.body.append(log);
+  });
+  await installPageHelpers(page);
+  expect(await checkStructure(page, ctx)).toEqual([]);
+});

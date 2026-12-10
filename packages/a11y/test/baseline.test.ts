@@ -49,6 +49,11 @@ test("from 14 days before the date the entry gets a warning, and not a day earli
   assert.equal(checkBaseline(file(entry({ expires: TODAY })), TODAY).warnings.length, 1);
 });
 
+test("a warning one day out says 1 day", () => {
+  const [warning] = checkBaseline(file(entry({ expires: "2026-12-04" })), TODAY).warnings;
+  assert.match(warning ?? "", /expires in 1 day \(2026-12-04\)/);
+});
+
 test("an expiry more than 90 days ahead is refused, 90 exactly is fine", () => {
   assert.deepEqual(checkBaseline(file(entry({ expires: "2027-03-03" })), TODAY).errors, []);
   const [error] = checkBaseline(file(entry({ expires: "2027-03-04" })), TODAY).errors;
