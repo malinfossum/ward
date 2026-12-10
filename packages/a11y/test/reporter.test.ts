@@ -58,7 +58,7 @@ test("on GitHub the reporter prints the list, one annotation per rule and the jo
     process.env.GITHUB_STEP_SUMMARY = summary;
     const reporter = new WardA11yReporter();
     reporter.onTestEnd({} as TestCase, attached);
-    reporter.onTestEnd({} as TestCase, result([]));
+    reporter.onTestEnd({} as TestCase, result([], "passed"));
     reporter.onEnd({ status: "failed" } as FullResult);
     const printed = log.mock.calls.map((call) => String(call.arguments[0])).join("\n");
     assert.match(printed, /ward-a11y findings/);
@@ -67,10 +67,10 @@ test("on GitHub the reporter prints the list, one annotation per rule and the jo
       readFileSync(summary, "utf8"),
       /\| \/about \| WCAG 3\.1\.1 \| structure\/lang \| 1 \|/,
     );
-    assert.doesNotMatch(readFileSync(summary, "utf8"), /failed outside the route reports/);
+    assert.doesNotMatch(readFileSync(summary, "utf8"), /not in this table/);
     // A run that failed in the setup or the teardown must not read as clean.
     new WardA11yReporter().onEnd({ status: "failed" } as FullResult);
-    assert.match(readFileSync(summary, "utf8"), /failed outside the route reports/);
+    assert.match(readFileSync(summary, "utf8"), /Some failures are not in this table\./);
   } finally {
     process.env = before;
     rmSync(dir, { recursive: true, force: true });
@@ -113,7 +113,29 @@ test("a setup refusal has no reports: the summary says the run failed outside th
   assert.doesNotMatch(text, /No findings\./);
   assert.match(text, /### ward-a11y/);
   assert.match(text, /The run failed\. See the log and the annotations\./);
-  assert.match(text, /The run failed outside the route reports\./);
+  assert.match(text, /Some failures are not in this table\. See the log and the annotations\./);
+});
+
+test("a failed test with no report beside a failed route adds the line to the table", (t) => {
+  t.mock.method(console, "log", () => {});
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd({} as TestCase, attached);
+    reporter.onTestEnd({} as TestCase, result([], "failed"));
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /\| \/about \| WCAG 3\.1\.1 \| structure\/lang \| 1 \|/);
+  assert.match(text, /Some failures are not in this table\./);
+});
+
+test("an error reported by Playwright adds the line even when every route failure is shown", (t) => {
+  t.mock.method(console, "log", () => {});
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd({} as TestCase, attached);
+    reporter.onError();
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /structure\/lang/);
+  assert.match(text, /Some failures are not in this table\./);
 });
 
 test("a route test that failed only on a multi-match is a route failure, not an outside one", (t) => {
@@ -125,7 +147,7 @@ test("a route test that failed only on a multi-match is a route failure, not an 
   });
   assert.doesNotMatch(text, /No findings\./);
   assert.match(text, /The run failed\. See the log and the annotations\./);
-  assert.doesNotMatch(text, /outside the route reports/);
+  assert.doesNotMatch(text, /not in this table/);
 });
 
 test("a green run with no findings still says so", (t) => {

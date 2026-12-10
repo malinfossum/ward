@@ -14,8 +14,12 @@ import {
 export default class WardA11yReporter implements Reporter {
   #reports: RouteReport[] = [];
   #routeFailed = false;
+  #unreported = false;
 
   onTestEnd(_test: TestCase, result: TestResult): void {
+    if (result.status !== "passed" && !result.attachments.some((a) => a.name === ATTACHMENT)) {
+      this.#unreported = true;
+    }
     for (const attachment of result.attachments) {
       if (attachment.name !== ATTACHMENT || !attachment.body) continue;
       // A route test that attached its report and did not pass failed on the
@@ -28,6 +32,11 @@ export default class WardA11yReporter implements Reporter {
         // A report that cannot be read is left out; the test's own error stands.
       }
     }
+  }
+
+  // Playwright reports errors in the global setup and teardown here.
+  onError(): void {
+    this.#unreported = true;
   }
 
   onEnd(result: FullResult): void {
@@ -45,8 +54,8 @@ export default class WardA11yReporter implements Reporter {
     if (red && text === summaryTable([])) {
       text = "### ward-a11y\n\nThe run failed. See the log and the annotations.\n";
     }
-    if (red && !this.#routeFailed) {
-      text += "\nThe run failed outside the route reports.\n";
+    if (red && (this.#unreported || !this.#routeFailed)) {
+      text += "\nSome failures are not in this table. See the log and the annotations.\n";
     }
     appendFileSync(path, text);
   }
