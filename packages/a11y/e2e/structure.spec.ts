@@ -31,6 +31,26 @@ for (const rule of RULES_HERE) {
   });
 }
 
+test("a hidden main that holds text still fails structure/main", async ({ page }) => {
+  await page.goto("/structure/main/pass");
+  await page.evaluate(() => {
+    document.querySelector("main")?.setAttribute("style", "display: none");
+  });
+  await installPageHelpers(page);
+  expect((await checkMain(page, ctx)).map((found) => found.rule)).toEqual(["structure/main"]);
+});
+
+test("a hidden empty main before a visible main with content passes", async ({ page }) => {
+  await page.goto("/structure/main/pass");
+  await page.evaluate(() => {
+    const hidden = document.createElement("main");
+    hidden.hidden = true;
+    document.body.prepend(hidden);
+  });
+  await installPageHelpers(page);
+  expect(await checkMain(page, ctx)).toEqual([]);
+});
+
 test("a missing lang attribute fails structure/lang on html", async ({ page }) => {
   await page.goto("/structure/lang/pass");
   await page.evaluate(() => document.documentElement.removeAttribute("lang"));

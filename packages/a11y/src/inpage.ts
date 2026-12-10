@@ -51,10 +51,14 @@ export async function installPageHelpers(page: Page): Promise<void> {
 // take focus by Tab right now. The count is a signal that the page has stopped
 // changing, not the keyboard walk.
 export function pageState(): { hasMain: boolean; stops: number } {
-  const main = document.querySelector("main");
+  // The first main that is rendered: a hidden one is not a landmark.
+  const main =
+    [...document.querySelectorAll("main")].find((el) =>
+      el.checkVisibility({ visibilityProperty: true }),
+    ) ?? null;
   const hasMain =
     main !== null &&
-    // biome-ignore lint/performance/useDomNodeTextContent: rendered text is the point, hidden text must not count
+    // biome-ignore lint/performance/useDomNodeTextContent: innerText is the text as rendered, and this main is known to be rendered
     (main.innerText.trim() !== "" ||
       main.querySelector("img, svg, video, canvas, input, button, select, textarea") !== null);
   let stops = 0;
