@@ -13,3 +13,15 @@ export function sameWhere(a: string, b: string): boolean {
   if (a.startsWith("/") && b.startsWith("/")) return normalizeRoute(a) === normalizeRoute(b);
   return a === b;
 }
+
+// The route a page URL stands for. A URL carries /søk as /s%C3%B8k, and a
+// route is written as the file name is, so the pathname is decoded first. A
+// pathname that does not decode (a stray %) is compared as it is.
+export function routeOfUrl(url: string): string {
+  const { pathname } = new URL(url);
+  try {
+    return normalizeRoute(decodeURIComponent(pathname));
+  } catch {
+    return normalizeRoute(pathname);
+  }
+}

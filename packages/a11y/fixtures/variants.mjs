@@ -95,12 +95,24 @@ export const VARIANTS = [
   },
   {
     name: "known-finding",
+    // Also holds a page with a non-ASCII name, whose URL is percent-encoded,
+    // and a 404.html that renders the not-found view and answers 404.
     files: {
       "site/about/index.html": SKIPPED_LEVEL,
       "a11y-baseline.json": baseline({ where: "/about/" }),
+      "playwright.a11y.config.ts": config({
+        ...BASE,
+        notFound: "#not-found",
+        languages: { ...BASE.languages, nb: { routes: ["/", "/about", "/søk", "/404"] } },
+      }),
+      "site/søk.html": page({ title: "Søk", body: "<main><h1>Søk</h1></main>" }),
+      "site/404.html": page({
+        title: "Fant ikke siden",
+        body: '<main><h1>Fant ikke siden</h1><p id="not-found">Siden finnes ikke.</p></main>',
+      }),
     },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b14 passed\b/],
   },
   {
     name: "theme-ignored",

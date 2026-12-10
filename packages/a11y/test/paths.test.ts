@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeRoute, sameWhere } from "../src/paths.ts";
+import { normalizeRoute, routeOfUrl, sameWhere } from "../src/paths.ts";
 
 test("one route written five ways is one route", () => {
   for (const form of ["/about", "/about/", "/about.html", "/about/index.html", "/about?x=1#top"]) {
@@ -23,4 +23,14 @@ test("two routes compare by their normal form, two scenario titles compare exact
   assert.equal(sameWhere("/about", "/contact"), false);
   assert.equal(sameWhere("saving a filter", "saving a filter"), true);
   assert.equal(sameWhere("saving a filter", "saving a filter/"), false);
+});
+
+test("a page URL turns into the route as it is written, decoded", () => {
+  assert.equal(routeOfUrl("http://localhost:4173/s%C3%B8k"), "/søk");
+  assert.equal(routeOfUrl("http://localhost:4173/om%20oss/"), "/om oss");
+  assert.equal(routeOfUrl("http://localhost:4173/about/index.html?x=1"), "/about");
+});
+
+test("a pathname that does not decode is compared as it is", () => {
+  assert.equal(routeOfUrl("http://localhost:4173/50%"), "/50%");
 });

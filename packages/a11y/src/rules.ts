@@ -91,3 +91,7 @@ export function oneLine(text: string): string {
   // starts with it is split here, whatever indent a caller adds.
   return flat.startsWith("::") ? `: :${flat.slice(2)}` : flat;
 }
+
+// Rules that need every route, so they are decided after the run and not by
+// one route test.
+export const WHOLE_RUN_RULES: readonly string[] = ["structure/title-duplicate"];

@@ -24,3 +24,19 @@ test("tab stops that change after the wait fail the route as suite/not-ready", a
     /suite\/not-ready: \/ had \d+ tab stops when its checks started and \d+ when they ended/,
   );
 });
+
+test("a ready selector that never appears fails the route as suite/not-ready", async ({ page }) => {
+  await page.goto("/");
+  await expect(waitUntilReady(page, "#never", "/", undefined, 300)).rejects.toThrow(
+    /suite\/not-ready: \/ never showed its ready selector \(#never\)/,
+  );
+});
+
+test("a ready selector that never appears on the not-found view fails as suite/not-found", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(waitUntilReady(page, "#never", "/", "main", 300)).rejects.toThrow(
+    /suite\/not-found: \/ rendered the not-found view \(main\)/,
+  );
+});

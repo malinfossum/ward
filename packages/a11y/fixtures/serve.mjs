@@ -30,13 +30,24 @@ const find = (path) =>
 
 createServer((request, response) => {
   const { pathname } = new URL(request.url ?? "/", "http://localhost");
-  const file = find(pathname);
+  // The file names are raw (/søk.html) and the request path is percent-encoded.
+  let path = pathname;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    // A stray % stays as it is and finds no file.
+  }
+  const file = find(path);
   if (!file) {
     response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     response.end("Not found");
     return;
   }
-  response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
+  // Some preview servers answer 404 for 404.html, so this one does too.
+  const status = file.endsWith("404.html") ? 404 : 200;
+  response.writeHead(status, {
+    "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+  });
   response.end(readFileSync(file));
 }).listen(Number(port), () => {
   console.log(`Serving ${base} on http://localhost:${port}`);

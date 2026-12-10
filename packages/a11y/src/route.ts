@@ -1,14 +1,14 @@
 import { dirname } from "node:path";
-import type { Page, TestInfo } from "@playwright/test";
+import { errors, type Page, type TestInfo } from "@playwright/test";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { installPageHelpers, pageState } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
-import { normalizeRoute, sameWhere } from "./paths.ts";
+import { normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, writeRecord } from "./records.ts";
 import { ATTACHMENT, failureMessage, type RouteReport } from "./report.ts";
-import { type Finding, RunError } from "./rules.ts";
+import { type Finding, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
 interface Check {
   name: string;
@@ -25,6 +25,19 @@ const CHECKS: Check[] = [{ name: "structure", everyTheme: false, run: checkStruc
 const READY_TIMEOUT = 15_000;
 const READY_GAP = 500;
 
+function notFoundError(route: string, selector: string): RunError {
+  return new RunError(
+    "suite/not-found",
+    `${route} rendered the not-found view (${selector}). The server answered 200, so the route is listed and does not exist.`,
+  );
+}
+
+// The rule ids a check group owns, by the group's name.
+const rulesOf = (group: string): string[] =>
+  Object.keys(RULES).filter(
+    (rule) => rule.startsWith(`${group}/`) && !WHOLE_RUN_RULES.includes(rule),
+  );
+
 // Written before the first load, so the page starts in the theme and the
 // language the project is for.
 export async function addStorage(page: Page, entries: [string, string][]): Promise<void> {
@@ -40,9 +53,29 @@ export async function addStorage(page: Page, entries: [string, string][]): Promi
 // Waits until the page has stopped changing, and returns how many tab stops
 // it has then. With a selector, that is when the selector is on the page.
 // Without one, main has content and two reads 500 ms apart count the same.
-export async function waitUntilReady(page: Page, selector?: string): Promise<number> {
+// A ready selector that never appears is one of two things: the route's
+// not-found view took the page, or the route is not ready. Both are run
+// errors, never Playwright's raw timeout.
+export async function waitUntilReady(
+  page: Page,
+  selector?: string,
+  route = "The route",
+  notFound?: string,
+  timeout = READY_TIMEOUT,
+): Promise<number> {
   if (selector) {
-    await page.locator(selector).first().waitFor({ state: "attached", timeout: READY_TIMEOUT });
+    try {
+      await page.locator(selector).first().waitFor({ state: "attached", timeout });
+    } catch (error) {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+      if (notFound && (await page.locator(notFound).count()) > 0) {
+        throw notFoundError(route, notFound);
+      }
+      throw new RunError(
+        "suite/not-ready",
+        `${route} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
+      );
+    }
     return (await page.evaluate(pageState)).stops;
   }
   const deadline = Date.now() + READY_TIMEOUT;
@@ -88,19 +121,29 @@ export async function runRoute(
   };
   // Left behind if anything below throws, so the teardown can tell a route
   // that failed from a route that never ran.
-  writeRecord(configDir, { ...blank, lang, title: "", matched: [], finished: false });
+  writeRecord(configDir, { ...blank, lang, title: "", matched: [], ran: [], finished: false });
 
   await addStorage(page, storageFor(options, meta.theme, lang));
   const response = await page.goto(route);
-  if (response?.status() !== 200) {
+  // The not-found page is a page of the build, listed like any other. It
+  // renders the not-found view by design, and some preview servers answer 404
+  // for it, so it alone may do both.
+  const isNotFoundPage = where === "/404";
+  const status = response?.status();
+  if (status !== 200 && !(isNotFoundPage && status === 404)) {
     throw new Error(
-      `ward-a11y: ${route} answered ${response?.status() ?? "nothing"}. A listed route must answer 200.`,
+      `ward-a11y: ${route} answered ${status ?? "nothing"}. A listed route must answer 200.`,
     );
   }
   // A client router redirects or renders its not-found view after the load
   // event, so the page settles before anything is read off it.
-  const stops = await waitUntilReady(page, readyFor(options, route));
-  const landed = normalizeRoute(new URL(page.url()).pathname);
+  const stops = await waitUntilReady(
+    page,
+    readyFor(options, route),
+    route,
+    isNotFoundPage ? undefined : options.notFound,
+  );
+  const landed = routeOfUrl(page.url());
   if (landed !== where) {
     throw new Error(
       `ward-a11y: ${route} ended on ${landed}. A listed route must stay on its own URL.`,
@@ -112,24 +155,24 @@ export async function runRoute(
       `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${route}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
     );
   }
-  if (options.notFound && (await page.locator(options.notFound).count()) > 0) {
-    throw new RunError(
-      "suite/not-found",
-      `${route} rendered the not-found view (${options.notFound}). The server answered 200, so the route is listed and does not exist.`,
-    );
+  if (!isNotFoundPage && options.notFound && (await page.locator(options.notFound).count()) > 0) {
+    throw notFoundError(route, options.notFound);
   }
 
   await installPageHelpers(page);
   const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary };
   const findings = await checkMain(page, ctx);
+  const ran = ["structure/main"];
   if (findings.length === 0) {
     for (const check of CHECKS) {
-      if (meta.primary || check.everyTheme) findings.push(...(await check.run(page, ctx)));
+      if (!meta.primary && !check.everyTheme) continue;
+      findings.push(...(await check.run(page, ctx)));
+      ran.push(...rulesOf(check.name));
     }
   }
   const title = await page.title();
   await assertStillReady(page, stops, route);
-  if (normalizeRoute(new URL(page.url()).pathname) !== where) {
+  if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${route} left its own URL while its checks ran.`);
   }
 
@@ -145,7 +188,7 @@ export async function runRoute(
     known,
     warnings: findings.filter((found) => found.label === "warning"),
   };
-  writeRecord(configDir, { ...report, lang, title, matched, finished: true });
+  writeRecord(configDir, { ...report, lang, title, matched, ran, finished: true });
   await testInfo.attach(ATTACHMENT, {
     body: JSON.stringify(report),
     contentType: "application/json",

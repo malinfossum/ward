@@ -10,6 +10,9 @@ export interface RunRecord extends RouteReport {
   title: string;
   // The keys of the baseline entries this test matched.
   matched: string[];
+  // The rule ids whose checks ran on this route. A route without a main skips
+  // every other check, so a baseline entry for a skipped rule is not stale.
+  ran: string[];
   // False from the moment the test starts until its findings are compared. A
   // route with no record never started; one left at false threw on the way.
   finished: boolean;

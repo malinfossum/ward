@@ -160,7 +160,9 @@ export default defineA11yConfig({
 - `build` is the folder of the production build. Every `.html` page in it must be listed as a route
   in some language, or the run fails: a new page cannot ship unchecked. `about/index.html` and
   `about.html` both map to `/about`, a trailing slash is ignored, and `404.html` is a page like any
-  other and is listed. Routes that exist only in the client router have no file, so listing those
+  other and is listed. It is the one route exempt from the `notFound` check, because it renders the
+  not-found view by design, and it may answer 404 as well as 200; it still gets every other check.
+  Routes that exist only in the client router have no file, so listing those
   is on me.
 - A route must answer 200 and stay on its own URL. A preview server that falls back to
   `index.html` answers 200 for a mistyped route too, so `notFound` (optional) names a selector that

@@ -3,7 +3,7 @@ import type { ExpectedRoute } from "./options.ts";
 import { sameWhere } from "./paths.ts";
 import type { RunRecord } from "./records.ts";
 import { labelText, plural } from "./report.ts";
-import { type Finding, finding, oneLine } from "./rules.ts";
+import { type Finding, finding, oneLine, WHOLE_RUN_RULES } from "./rules.ts";
 
 export interface WholeRunInput {
   // Every route in every project, from the config.
@@ -89,7 +89,19 @@ export function wholeRun({ expected, records, entries, ci }: WholeRunInput): {
       `${found.where}: ${labelText(found)}  ${found.rule}  ${oneLine(found.message)} Fix: ${found.help}`,
     );
   }
-  for (const entry of staleEntries(entries, matched)) {
+  // An entry for a rule that never ran on its route is not stale: the route
+  // had no main, so its other checks were skipped. Whole-run rules are decided
+  // above and stay as they are.
+  // An entry for a route nobody ran stays checkable: its route is gone.
+  const skipped = (entry: BaselineEntry): boolean => {
+    if (WHOLE_RUN_RULES.includes(entry.rule)) return false;
+    const runs = records.filter((run) => sameWhere(run.where, entry.where));
+    return runs.length > 0 && !runs.some((run) => run.ran.includes(entry.rule));
+  };
+  for (const entry of staleEntries(
+    entries.filter((entry) => !skipped(entry)),
+    matched,
+  )) {
     errors.push(
       `The baseline entry ${oneLine(`${entry.where} ${entry.rule} ${entry.target}`)} matches no finding. The defect is fixed, so the entry goes.`,
     );

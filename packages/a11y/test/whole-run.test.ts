@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { type BaselineEntry, entryKey } from "../src/baseline.ts";
 import type { ExpectedRoute } from "../src/options.ts";
 import type { RunRecord } from "../src/records.ts";
+import { RULES } from "../src/rules.ts";
 import { duplicateTitles, wholeRun } from "../src/wholeRun.ts";
 
 const record = (over: Partial<RunRecord> = {}): RunRecord => ({
@@ -14,6 +15,7 @@ const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   known: [],
   warnings: [],
   matched: [],
+  ran: Object.keys(RULES),
   finished: true,
   ...over,
 });
@@ -135,4 +137,23 @@ test("a title with a line break cannot start a line in the teardown's error", ()
   const twoRoutes = expected.slice(0, 2);
   const { errors } = wholeRun({ expected: twoRoutes, records, entries: [], ci: true });
   assert.doesNotMatch(errors.slice(0, 2).join("\n"), /^\s*::/m);
+});
+
+test("an entry for a rule that was skipped on its route is not stale", () => {
+  const records = complete.map((run) =>
+    run.where === "/about" ? { ...run, ran: ["structure/main"] } : run,
+  );
+  const skipped = entry({ rule: "structure/heading-order", target: "body > main > h3" });
+  assert.deepEqual(wholeRun({ expected, records, entries: [skipped], ci: true }).errors, []);
+});
+
+test("an entry for a route that no test ran is still stale", () => {
+  const { errors } = wholeRun({
+    expected,
+    records: complete,
+    entries: [entry({ where: "/gone" })],
+    ci: true,
+  });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /\/gone structure\/one-h1 html matches no finding/);
 });
