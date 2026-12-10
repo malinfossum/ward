@@ -55,6 +55,14 @@ function install(npmCli, work, pristine, base) {
   // resolve fresh here. No install script runs, mine or anyone else's.
   const flags = ["--no-audit", "--no-fund", "--ignore-scripts"];
   must(run([npmCli, "install", ...flags], { cwd: base }), "npm install");
+
+  // The declarations a repo gets are the built ones, so they are checked from here.
+  const installed = join(base, "node_modules", "@malinfossum", "ward-a11y");
+  for (const file of ["dist/index.js", "dist/index.d.ts", "LICENSE", "README.md"]) {
+    if (!existsSync(join(installed, file))) throw new Error(`The tarball has no ${file}`);
+  }
+  const tsc = join(base, "node_modules", "typescript", "bin", "tsc");
+  must(run([tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: base }), "The consumer's typecheck");
 }
 
 // Back to the fixture as it is in the repo, keeping what npm installed.
@@ -88,6 +96,17 @@ function runVariant(variant, work, pristine, base) {
   const config = variant.config ?? "playwright.a11y.config.ts";
   const result = run([cli, "test", "-c", config, ...(variant.args ?? [])], { cwd: base, env });
   const output = `${result.stdout}\n${result.stderr}`;
+
+  // Ward's own gate uploads what a run wrote next to package.json. The
+  // consumer lives in a temp folder, so one run's report is copied back
+  // (both folders are ignored by git and by Biome).
+  if (variant.name === "seeded-defect") {
+    for (const folder of ["a11y-report", "a11y-results"]) {
+      if (existsSync(join(base, folder))) {
+        cpSync(join(base, folder), join(root, folder), { recursive: true });
+      }
+    }
+  }
 
   const problems = [];
   if (result.status !== variant.exit) {

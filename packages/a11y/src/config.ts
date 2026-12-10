@@ -36,7 +36,11 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
     fullyParallel: true,
     globalSetup: sibling("globalSetup"),
     globalTeardown: sibling("globalTeardown"),
-    reporter: [["list"], ["html", { outputFolder: "a11y-report", open: "never" }]],
+    reporter: [
+      ["list"],
+      [sibling("reporter")],
+      ["html", { outputFolder: "a11y-report", open: "never" }],
+    ],
     webServer: { command: "npm run preview", url: PREVIEW_URL, reuseExistingServer: false },
     use: {
       baseURL: PREVIEW_URL,

@@ -44,10 +44,12 @@ test("the package fills in the rest: folders, the preview server, Chromium, redu
   assert.equal(config.use?.channel, undefined);
   assert.equal(config.use?.reducedMotion, "reduce");
   assert.deepEqual(config.use?.launchOptions?.args, ["--disable-lcd-text"]);
-  assert.deepEqual(config.reporter, [
-    ["list"],
-    ["html", { outputFolder: "a11y-report", open: "never" }],
-  ]);
+  const reporters = config.reporter as unknown as [string, unknown?][];
+  assert.deepEqual(
+    reporters.map(([name]) => (name.endsWith("reporter.ts") ? "ward-a11y" : name)),
+    ["list", "ward-a11y", "html"],
+  );
+  assert.deepEqual(reporters[2]?.[1], { outputFolder: "a11y-report", open: "never" });
 });
 
 test("with CI set a test.only fails the run, and on my machine it does not", () => {

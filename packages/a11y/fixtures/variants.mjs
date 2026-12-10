@@ -77,16 +77,21 @@ defineSuite((title, body) => ${call}(title, body));
 `;
 
 export const VARIANTS = [
-  { name: "clean", exit: 0, output: [/\b10 passed\b/] },
+  { name: "clean", exit: 0, output: [/\b10 passed\b/], summary: [/No findings\./] },
   {
     name: "seeded-defect",
     files: { "site/about/index.html": SKIPPED_LEVEL },
+    env: { GITHUB_ACTIONS: "true" },
     exit: 1,
     output: [
       /\/about \(dark-nb\): 1 finding not in the baseline/,
       /house rule {2}structure\/heading-order {2}body > main > h3/,
       /"reason": ""/,
+      /^ward-a11y findings$/m,
+      /^::error title=ward-a11y structure\/heading-order::house rule: 1 finding on 1 route\./m,
     ],
+    exists: ["a11y-report/index.html"],
+    summary: [/\| \/about \| house rule \| structure\/heading-order \| 1 \|/],
   },
   {
     name: "known-finding",
