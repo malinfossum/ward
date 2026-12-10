@@ -63,6 +63,10 @@ export function validateOptions(options: A11yOptions): void {
         `the language key "${lang}" is not a language code. A language key is the primary subtag only, for example nb, not nb-NO.`,
       );
     }
+    const twin = languages.find(
+      ([other]) => other !== lang && other.toLowerCase() === lang.toLowerCase(),
+    );
+    if (twin) stop(`the language keys "${lang}" and "${twin[0]}" are the same language.`);
     if (routes.length === 0) stop(`the language "${lang}" has no routes.`);
     const seen = new Set<string>();
     for (const route of routes) {

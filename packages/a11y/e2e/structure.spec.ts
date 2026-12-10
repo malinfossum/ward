@@ -141,3 +141,27 @@ test("a log region with content at load is not a status region", async ({ page }
   await installPageHelpers(page);
   expect(await checkStructure(page, ctx)).toEqual([]);
 });
+
+test("live regions that are not rendered do not count", async ({ page }) => {
+  await page.goto("/structure/live-regions/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<dialog><div role="status">Lagret</div></dialog><div hidden><div role="alert">Feil</div></div>',
+    );
+  });
+  await installPageHelpers(page);
+  expect(await checkStructure(page, ctx)).toEqual([]);
+});
+
+test("a log with aria-live is not a status region", async ({ page }) => {
+  await page.goto("/structure/live-regions/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<ol role="log" aria-live="polite"><li>12:00 Saved</li></ol>',
+    );
+  });
+  await installPageHelpers(page);
+  expect(await checkStructure(page, ctx)).toEqual([]);
+});

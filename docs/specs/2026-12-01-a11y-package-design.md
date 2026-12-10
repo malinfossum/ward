@@ -615,7 +615,7 @@ only, and the docs say so.
 ## Changes to Ward's core
 
 - `ci.yml`, node job: one `actions/upload-artifact` step after the contract, when `a11y` is not
-  `off` and the job was not cancelled. The job's steps run at the repo root, so it uploads
+  `off` and the job was not canceled. The job's steps run at the repo root, so it uploads
   `<node>/a11y-report/` and `<node>/a11y-results/`, where `<node>` is the caller's `node` input. It
   ignores missing files and keeps them 14 days.
 - `tools/drift.mjs`: `a11y-baseline.json`, `playwright.a11y.config.*` and

@@ -40,3 +40,22 @@ test("a ready selector that never appears on the not-found view fails as suite/n
     /suite\/not-found: \/ rendered the not-found view \(main\)/,
   );
 });
+
+test("a route with a ready selector is not told to add one", async ({ page }) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  await expect(assertStillReady(page, stops, "/", true)).rejects.toThrow(
+    /appeared before the page finished changing, so it needs a selector that appears later/,
+  );
+  await expect(assertStillReady(page, stops, "/", false)).rejects.toThrow(/Add a ready selector/);
+});
+
+test("without a selector the wait honors its timeout argument", async ({ page }) => {
+  await page.goto("/structure/main/fail");
+  const started = Date.now();
+  await waitUntilReady(page, undefined, "/", undefined, 600);
+  expect(Date.now() - started).toBeLessThan(5000);
+});

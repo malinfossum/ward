@@ -116,3 +116,8 @@ test("a language key is the primary subtag only", () => {
   }
   for (const key of ["nb", "en"]) assert.doesNotThrow(() => validateOptions(withKey(key)));
 });
+
+test("two language keys that differ only in case are refused, naming both", () => {
+  const same = options({ languages: { nb: { routes: ["/"] }, NB: { routes: ["/no"] } } });
+  assert.throws(() => validateOptions(same), /language keys "nb" and "NB" are the same language/);
+});

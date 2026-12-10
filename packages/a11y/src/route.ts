@@ -78,7 +78,7 @@ export async function waitUntilReady(
     }
     return (await page.evaluate(pageState)).stops;
   }
-  const deadline = Date.now() + READY_TIMEOUT;
+  const deadline = Date.now() + timeout;
   let previous = -1;
   while (Date.now() < deadline) {
     const { hasMain, stops } = await page.evaluate(pageState);
@@ -93,12 +93,20 @@ export async function waitUntilReady(
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
 // counted once more when the checks are done.
-export async function assertStillReady(page: Page, stops: number, route: string): Promise<void> {
+export async function assertStillReady(
+  page: Page,
+  stops: number,
+  route: string,
+  hasReady = false,
+): Promise<void> {
   const now = (await page.evaluate(pageState)).stops;
   if (now === stops) return;
+  const advice = hasReady
+    ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
+    : "Add a ready selector for this route in playwright.a11y.config.ts.";
   throw new RunError(
     "suite/not-ready",
-    `${route} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. Add a ready selector for this route in playwright.a11y.config.ts.`,
+    `${route} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. ${advice}`,
   );
 }
 
@@ -171,7 +179,7 @@ export async function runRoute(
     }
   }
   const title = await page.title();
-  await assertStillReady(page, stops, route);
+  await assertStillReady(page, stops, route, readyFor(options, route) !== undefined);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${route} left its own URL while its checks ran.`);
   }

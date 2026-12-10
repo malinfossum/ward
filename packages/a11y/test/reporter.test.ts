@@ -32,18 +32,32 @@ const attached = result([
   attach(report),
 ]);
 
+const ENV_KEYS = ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"] as const;
+
+function saveEnv(): Record<string, string | undefined> {
+  return Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+}
+
+function restoreEnv(before: Record<string, string | undefined>): void {
+  for (const key of ENV_KEYS) {
+    const value = before[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
 // Runs a reporter with GitHub's summary file pointing at a temp folder and
 // returns what it wrote there.
 function summaryOf(run: (reporter: WardA11yReporter) => void): string {
   const dir = mkdtempSync(join(tmpdir(), "ward-a11y-reporter-"));
   const summary = join(dir, "summary.md");
-  const before = { ...process.env };
+  const before = saveEnv();
   try {
     process.env.GITHUB_STEP_SUMMARY = summary;
     run(new WardA11yReporter());
     return readFileSync(summary, "utf8");
   } finally {
-    process.env = before;
+    restoreEnv(before);
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -51,7 +65,7 @@ function summaryOf(run: (reporter: WardA11yReporter) => void): string {
 test("on GitHub the reporter prints the list, one annotation per rule and the job summary", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ward-a11y-reporter-"));
   const summary = join(dir, "summary.md");
-  const before = { ...process.env };
+  const before = saveEnv();
   const log = t.mock.method(console, "log", () => {});
   try {
     process.env.GITHUB_ACTIONS = "true";
@@ -76,13 +90,13 @@ test("on GitHub the reporter prints the list, one annotation per rule and the jo
     );
     assert.doesNotMatch(readFileSync(summary, "utf8"), /Some failures are not in this table\./);
   } finally {
-    process.env = before;
+    restoreEnv(before);
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("on my machine it prints the list and nothing else, and a clean run prints nothing", (t) => {
-  const before = { ...process.env };
+  const before = saveEnv();
   const log = t.mock.method(console, "log", () => {});
   try {
     delete process.env.GITHUB_ACTIONS;
@@ -98,7 +112,7 @@ test("on my machine it prints the list and nothing else, and a clean run prints 
     new WardA11yReporter().onEnd({ status: "passed" } as FullResult);
     assert.equal(log.mock.callCount(), 0);
   } finally {
-    process.env = before;
+    restoreEnv(before);
   }
 });
 

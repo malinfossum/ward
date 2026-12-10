@@ -3,7 +3,7 @@
 // that list and never part of a file path.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 
 const [root = ".", port = "4173"] = process.argv.slice(2);
 const base = resolve(root);
@@ -44,7 +44,7 @@ createServer((request, response) => {
     return;
   }
   // Some preview servers answer 404 for 404.html, so this one does too.
-  const status = file.endsWith("404.html") ? 404 : 200;
+  const status = basename(file) === "404.html" ? 404 : 200;
   response.writeHead(status, {
     "content-type": TYPES[extname(file)] ?? "application/octet-stream",
   });
