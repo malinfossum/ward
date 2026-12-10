@@ -41,3 +41,20 @@ test("no fixture folder is left behind for a rule that is gone", () => {
     }
   }
 });
+
+// Every guard outside the rule list has a case that must go red: the file
+// that holds it and a text that file must contain.
+const GUARDS: Record<string, [file: string, text: string]> = {
+  "the theme not following": ["fixtures/variants.mjs", 'name: "theme-ignored"'],
+  "suite/not-found": ["fixtures/variants.mjs", 'name: "not-found"'],
+  "suite/not-ready": ["e2e/ready.spec.ts", "suite\\/not-ready"],
+  "the fixture under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config"'],
+  "the suite under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config-suite"'],
+  "structure/main skipping the other checks": ["fixtures/variants.mjs", 'name: "main-missing"'],
+};
+
+test("every guard outside the rule list has its red case", () => {
+  for (const [guard, [file, text]] of Object.entries(GUARDS)) {
+    assert.ok(readFileSync(join(packageRoot, file), "utf8").includes(text), `${guard}: ${file}`);
+  }
+});

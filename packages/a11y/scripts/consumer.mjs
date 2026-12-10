@@ -1,0 +1,146 @@
+// The consumer fixture: packs the package, installs the tarball into a copy
+// of fixtures/consumer outside the repo, and runs every variant in
+// fixtures/variants.mjs. Names given on the command line run only those.
+//   npm run test:a11y
+//   npm run test:a11y -- clean seeded-defect
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { VARIANTS } from "../fixtures/variants.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Node runs npm's and Playwright's own entry files, so no shell is involved.
+const run = (args, options) => spawnSync(process.execPath, args, { encoding: "utf8", ...options });
+
+function must(result, what) {
+  if (result.status === 0) return;
+  throw new Error(`${what} failed:\n${result.stdout}\n${result.stderr}`);
+}
+
+const KEEP = new Set(["node_modules", "package.json", "package-lock.json"]);
+const wanted = process.argv.slice(2);
+const variants = wanted.length ? VARIANTS.filter((v) => wanted.includes(v.name)) : VARIANTS;
+let failed = variants.length === 0 ? 1 : 0;
+
+function install(npmCli, work, pristine, base) {
+  must(run([npmCli, "pack", "--pack-destination", work], { cwd: root }), "npm pack");
+  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
+  const own = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).devDependencies;
+
+  cpSync(join(root, "fixtures", "consumer"), pristine, { recursive: true });
+  cpSync(join(root, "fixtures", "serve.mjs"), join(pristine, "serve.mjs"));
+  cpSync(pristine, base, { recursive: true });
+
+  const pkg = JSON.parse(readFileSync(join(base, "package.json"), "utf8"));
+  pkg.devDependencies = {
+    "@malinfossum/ward-a11y": `file:../${tarball}`,
+    "@playwright/test": own["@playwright/test"],
+    "@types/node": own["@types/node"],
+    typescript: own.typescript,
+  };
+  writeFileSync(join(base, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
+  // No lockfile can hold the tarball's changing hash, so transitive ranges
+  // resolve fresh here. No install script runs, mine or anyone else's.
+  const flags = ["--no-audit", "--no-fund", "--ignore-scripts"];
+  must(run([npmCli, "install", ...flags], { cwd: base }), "npm install");
+}
+
+// Back to the fixture as it is in the repo, keeping what npm installed.
+function reset(pristine, base) {
+  for (const name of readdirSync(base)) {
+    if (!KEEP.has(name)) rmSync(join(base, name), { recursive: true, force: true });
+  }
+  cpSync(pristine, base, {
+    recursive: true,
+    filter: (source) => source !== join(pristine, "package.json"),
+  });
+}
+
+function runVariant(variant, work, pristine, base) {
+  reset(pristine, base);
+  for (const path of variant.remove ?? [])
+    rmSync(join(base, path), { recursive: true, force: true });
+  for (const [path, text] of Object.entries(variant.files ?? {})) {
+    mkdirSync(dirname(join(base, path)), { recursive: true });
+    writeFileSync(join(base, path), text);
+  }
+
+  // The run sees CI and GitHub only when the variant asks for them.
+  const env = { ...process.env, FORCE_COLOR: "0" };
+  for (const name of ["CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"]) delete env[name];
+  Object.assign(env, variant.env);
+  const summary = join(work, `${variant.name}-summary.md`);
+  if (variant.summary) env.GITHUB_STEP_SUMMARY = summary;
+
+  const cli = join(base, "node_modules", "@playwright", "test", "cli.js");
+  const config = variant.config ?? "playwright.a11y.config.ts";
+  const result = run([cli, "test", "-c", config, ...(variant.args ?? [])], { cwd: base, env });
+  const output = `${result.stdout}\n${result.stderr}`;
+
+  const problems = [];
+  if (result.status !== variant.exit) {
+    problems.push(`exit code ${result.status}, expected ${variant.exit}`);
+  }
+  for (const pattern of variant.output ?? []) {
+    if (!pattern.test(output)) problems.push(`the output lacks ${pattern}`);
+  }
+  for (const pattern of variant.absent ?? []) {
+    if (pattern.test(output)) problems.push(`the output holds ${pattern}`);
+  }
+  for (const path of variant.exists ?? []) {
+    if (!existsSync(join(base, path))) problems.push(`${path} was not written`);
+  }
+  if (variant.summary) {
+    const text = existsSync(summary) ? readFileSync(summary, "utf8") : "";
+    for (const pattern of variant.summary) {
+      if (!pattern.test(text)) problems.push(`the job summary lacks ${pattern}`);
+    }
+  }
+
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}`);
+  if (problems.length === 0) return;
+  failed++;
+  for (const problem of problems) console.log(`     ${problem}`);
+  // The child's output may hold workflow commands; a space in front keeps
+  // GitHub from reading them as mine.
+  const tail = output.split("\n").slice(-60);
+  console.log(tail.map((line) => `     | ${line}`).join("\n"));
+}
+
+function main() {
+  const npmCli = process.env.npm_execpath;
+  if (!npmCli) throw new Error("Run this through npm: npm run test:a11y");
+  const work = mkdtempSync(join(tmpdir(), "ward-a11y-"));
+  const pristine = join(work, "pristine");
+  const base = join(work, "consumer");
+  try {
+    install(npmCli, work, pristine, base);
+    for (const variant of variants) runVariant(variant, work, pristine, base);
+  } finally {
+    if (!process.env.KEEP_WORK) rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// A helper that throws ends the run with its message, not a stack trace.
+try {
+  main();
+  console.log(
+    failed ? `${failed} of ${variants.length} variants failed` : `${variants.length} variants ok`,
+  );
+  process.exitCode = failed ? 1 : 0;
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

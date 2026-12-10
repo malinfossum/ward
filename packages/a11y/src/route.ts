@@ -1,0 +1,154 @@
+import { dirname } from "node:path";
+import type { Page, TestInfo } from "@playwright/test";
+import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
+import { checkMain, checkStructure } from "./checks/structure.ts";
+import type { CheckContext } from "./checks/types.ts";
+import { installPageHelpers, pageState } from "./inpage.ts";
+import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
+import { normalizeRoute, sameWhere } from "./paths.ts";
+import { readBaselineText, writeRecord } from "./records.ts";
+import { ATTACHMENT, failureMessage, type RouteReport } from "./report.ts";
+import { type Finding, RunError } from "./rules.ts";
+
+interface Check {
+  name: string;
+  // False for a group that runs in the primary theme only.
+  everyTheme: boolean;
+  run(page: Page, ctx: CheckContext): Promise<Finding[]>;
+}
+
+// The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
+// goes first when it lands, because a screenshot with animations disabled
+// changes what getAnimations() returns.
+const CHECKS: Check[] = [{ name: "structure", everyTheme: false, run: checkStructure }];
+
+const READY_TIMEOUT = 15_000;
+const READY_GAP = 500;
+
+// Written before the first load, so the page starts in the theme and the
+// language the project is for.
+export async function addStorage(page: Page, entries: [string, string][]): Promise<void> {
+  await page.addInitScript((pairs) => {
+    try {
+      for (const [key, value] of pairs) localStorage.setItem(key, value);
+    } catch {
+      // about:blank has no storage; the real page comes next.
+    }
+  }, entries);
+}
+
+// Waits until the page has stopped changing, and returns how many tab stops
+// it has then. With a selector, that is when the selector is on the page.
+// Without one, main has content and two reads 500 ms apart count the same.
+export async function waitUntilReady(page: Page, selector?: string): Promise<number> {
+  if (selector) {
+    await page.locator(selector).first().waitFor({ state: "attached", timeout: READY_TIMEOUT });
+    return (await page.evaluate(pageState)).stops;
+  }
+  const deadline = Date.now() + READY_TIMEOUT;
+  let previous = -1;
+  while (Date.now() < deadline) {
+    const { hasMain, stops } = await page.evaluate(pageState);
+    if (hasMain && stops === previous) return stops;
+    previous = hasMain ? stops : -1;
+    await page.waitForTimeout(READY_GAP);
+  }
+  // A page that never renders a main falls through to structure/main.
+  return (await page.evaluate(pageState)).stops;
+}
+
+// One Varde route showed 23 tab stops when it hydrated and 118 once its data
+// arrived, and two reads during that fetch both said 23. So the stops are
+// counted once more when the checks are done.
+export async function assertStillReady(page: Page, stops: number, route: string): Promise<void> {
+  const now = (await page.evaluate(pageState)).stops;
+  if (now === stops) return;
+  throw new RunError(
+    "suite/not-ready",
+    `${route} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. Add a ready selector for this route in playwright.a11y.config.ts.`,
+  );
+}
+
+export async function runRoute(
+  page: Page,
+  testInfo: TestInfo,
+  lang: string,
+  route: string,
+): Promise<void> {
+  const options = getRunOptions();
+  const meta = metaOf(testInfo.project);
+  const where = normalizeRoute(route);
+  const configDir = dirname(testInfo.config.configFile ?? "");
+  const blank: RouteReport = {
+    project: testInfo.project.name,
+    where,
+    failing: [],
+    known: [],
+    warnings: [],
+  };
+  // Left behind if anything below throws, so the teardown can tell a route
+  // that failed from a route that never ran.
+  writeRecord(configDir, { ...blank, lang, title: "", matched: [], finished: false });
+
+  await addStorage(page, storageFor(options, meta.theme, lang));
+  const response = await page.goto(route);
+  if (response?.status() !== 200) {
+    throw new Error(
+      `ward-a11y: ${route} answered ${response?.status() ?? "nothing"}. A listed route must answer 200.`,
+    );
+  }
+  // A client router redirects or renders its not-found view after the load
+  // event, so the page settles before anything is read off it.
+  const stops = await waitUntilReady(page, readyFor(options, route));
+  const landed = normalizeRoute(new URL(page.url()).pathname);
+  if (landed !== where) {
+    throw new Error(
+      `ward-a11y: ${route} ended on ${landed}. A listed route must stay on its own URL.`,
+    );
+  }
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
+  if (theme !== meta.theme) {
+    throw new Error(
+      `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${route}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
+    );
+  }
+  if (options.notFound && (await page.locator(options.notFound).count()) > 0) {
+    throw new RunError(
+      "suite/not-found",
+      `${route} rendered the not-found view (${options.notFound}). The server answered 200, so the route is listed and does not exist.`,
+    );
+  }
+
+  await installPageHelpers(page);
+  const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary };
+  const findings = await checkMain(page, ctx);
+  if (findings.length === 0) {
+    for (const check of CHECKS) {
+      if (meta.primary || check.everyTheme) findings.push(...(await check.run(page, ctx)));
+    }
+  }
+  const title = await page.title();
+  await assertStillReady(page, stops, route);
+  if (normalizeRoute(new URL(page.url()).pathname) !== where) {
+    throw new Error(`ward-a11y: ${route} left its own URL while its checks ran.`);
+  }
+
+  // The setup has already refused a baseline file with errors; here it is only read.
+  const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
+  const mine = entries.filter((entry) => sameWhere(entry.where, where));
+  // matchFindings counts every finding it gets toward a double match, so it
+  // only ever sees the findings of this one project and route.
+  const { unlisted, known, multi, matched } = matchFindings(findings, mine);
+  const report: RouteReport = {
+    ...blank,
+    failing: unlisted,
+    known,
+    warnings: findings.filter((found) => found.label === "warning"),
+  };
+  writeRecord(configDir, { ...report, lang, title, matched, finished: true });
+  await testInfo.attach(ATTACHMENT, {
+    body: JSON.stringify(report),
+    contentType: "application/json",
+  });
+  if (unlisted.length > 0 || multi.length > 0) throw new Error(failureMessage(report, multi));
+}
