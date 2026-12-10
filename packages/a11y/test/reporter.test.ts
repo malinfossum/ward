@@ -70,7 +70,11 @@ test("on GitHub the reporter prints the list, one annotation per rule and the jo
     assert.doesNotMatch(readFileSync(summary, "utf8"), /not in this table/);
     // A run that failed in the setup or the teardown must not read as clean.
     new WardA11yReporter().onEnd({ status: "failed" } as FullResult);
-    assert.match(readFileSync(summary, "utf8"), /Some failures are not in this table\./);
+    assert.match(
+      readFileSync(summary, "utf8"),
+      /The run failed\. See the log and the annotations\./,
+    );
+    assert.doesNotMatch(readFileSync(summary, "utf8"), /Some failures are not in this table\./);
   } finally {
     process.env = before;
     rmSync(dir, { recursive: true, force: true });
@@ -113,7 +117,7 @@ test("a setup refusal has no reports: the summary says the run failed outside th
   assert.doesNotMatch(text, /No findings\./);
   assert.match(text, /### ward-a11y/);
   assert.match(text, /The run failed\. See the log and the annotations\./);
-  assert.match(text, /Some failures are not in this table\. See the log and the annotations\./);
+  assert.doesNotMatch(text, /Some failures are not in this table\./);
 });
 
 test("a failed test with no report beside a failed route adds the line to the table", (t) => {
@@ -159,4 +163,15 @@ test("a green run with no findings still says so", (t) => {
   });
   assert.match(text, /No findings\./);
   assert.doesNotMatch(text, /The run failed/);
+});
+
+test("a skipped test without a report is not an outside failure", (t) => {
+  t.mock.method(console, "log", () => {});
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd({} as TestCase, result([], "skipped"));
+    reporter.onTestEnd({} as TestCase, attached);
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /structure\/lang/);
+  assert.doesNotMatch(text, /not in this table/);
 });

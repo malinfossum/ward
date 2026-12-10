@@ -17,7 +17,8 @@ export default class WardA11yReporter implements Reporter {
   #unreported = false;
 
   onTestEnd(_test: TestCase, result: TestResult): void {
-    if (result.status !== "passed" && !result.attachments.some((a) => a.name === ATTACHMENT)) {
+    const failed = ["failed", "timedOut", "interrupted"].includes(result.status);
+    if (failed && !result.attachments.some((a) => a.name === ATTACHMENT)) {
       this.#unreported = true;
     }
     for (const attachment of result.attachments) {
@@ -51,10 +52,13 @@ export default class WardA11yReporter implements Reporter {
     let text = summaryTable(this.#reports);
     // A red run never says "No findings.": the failure may be one the reports
     // do not show, such as a refusal in the setup or the teardown.
+    let replaced = false;
     if (red && text === summaryTable([])) {
       text = "### ward-a11y\n\nThe run failed. See the log and the annotations.\n";
+      replaced = true;
     }
-    if (red && (this.#unreported || !this.#routeFailed)) {
+    // The replacement already points at the log, so it needs no second line.
+    if (red && !replaced && (this.#unreported || !this.#routeFailed)) {
       text += "\nSome failures are not in this table. See the log and the annotations.\n";
     }
     appendFileSync(path, text);
