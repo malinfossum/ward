@@ -1,0 +1,97 @@
+export type Label = "wcag" | "house" | "warning";
+
+export interface Finding {
+  label: Label;
+  rule: string;
+  criterion?: string;
+  where: string;
+  target: string;
+  message: string;
+  help: string;
+}
+
+interface RuleDef {
+  label: Label;
+  criterion?: string;
+  title: string;
+}
+
+// Rule ids are part of the contract: every baseline entry in every repo names
+// one. A renamed id is a major version.
+export const RULES = {
+  "structure/main": { label: "house", title: "The page has a main landmark with content" },
+  "structure/lang": {
+    label: "wcag",
+    criterion: "3.1.1",
+    title: "The page says which language it is in, and it is the right one",
+  },
+  "structure/title-empty": { label: "wcag", criterion: "2.4.2", title: "The page has a title" },
+  "structure/title-duplicate": { label: "house", title: "No two routes share a title" },
+  "structure/one-h1": { label: "house", title: "The page has exactly one h1" },
+  "structure/heading-order": { label: "house", title: "No heading level is skipped" },
+  "structure/live-regions": {
+    label: "house",
+    title: "At most one status region and one alert region, both empty at load",
+  },
+} as const satisfies Record<string, RuleDef>;
+
+export type RuleId = keyof typeof RULES;
+
+// The run could not check the page properly. These are errors, not findings,
+// and cannot be listed in the baseline.
+export const RUN_ERRORS = ["suite/not-found", "suite/not-ready"] as const;
+export type RunErrorId = (typeof RUN_ERRORS)[number];
+
+export class RunError extends Error {
+  readonly rule: RunErrorId;
+
+  constructor(rule: RunErrorId, message: string) {
+    super(`${rule}: ${message}`);
+    this.name = "RunError";
+    this.rule = rule;
+  }
+}
+
+const HELP_BASE = "https://github.com/malinfossum/ward/blob/main/packages/a11y/docs/rules.md";
+
+// The anchor GitHub gives a heading that is the rule id: the slash drops out.
+export function helpFor(rule: string): string {
+  return `${HELP_BASE}#${rule.replaceAll("/", "")}`;
+}
+
+export function finding(rule: RuleId, where: string, target: string, message: string): Finding {
+  const def: RuleDef = RULES[rule];
+  return {
+    label: def.label,
+    rule,
+    ...(def.criterion ? { criterion: def.criterion } : {}),
+    where,
+    target,
+    message,
+    help: helpFor(rule),
+  };
+}
+
+export function canBaseline(rule: string): boolean {
+  if (!Object.hasOwn(RULES, rule)) return false;
+  // Read through RuleDef: no rule in this plan is a warning yet, and the
+  // narrow type would call the comparison impossible.
+  const def: RuleDef = RULES[rule as RuleId];
+  return def.label !== "warning";
+}
+
+export const plural = (count: number, word: string): string =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+// Text from the page under test, or from a file a pull request controls, goes
+// to the terminal on one line: a line that starts with :: is a workflow command.
+export function oneLine(text: string): string {
+  const flat = text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trimStart();
+  // The runner trims leading whitespace before it looks for ::, so text that
+  // starts with it is split here, whatever indent a caller adds.
+  return flat.startsWith("::") ? `: :${flat.slice(2)}` : flat;
+}
+
+// Rules that need every route, so they are decided after the run and not by
+// one route test.
+export const WHOLE_RUN_RULES: readonly string[] = ["structure/title-duplicate"];

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Late</title>
+  </head>
+  <body>
+    <main></main>
+    <script>
+      const main = document.querySelector("main");
+      setTimeout(() => {
+        main.innerHTML = "<h1>Sent innhold</h1><p>Tekst.</p>";
+      }, 300);
+      setTimeout(() => {
+        main.insertAdjacentHTML("beforeend", '<a id="late-link" href="/">En</a> <a href="/">To</a>');
+      }, 600);
+    </script>
+  </body>
+</html>

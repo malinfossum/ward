@@ -1,0 +1,261 @@
+// Each variant is the consumer fixture with a few files changed, the exit code
+// the run must end with and what its output must hold. scripts/consumer.mjs
+// runs them one after another.
+
+const THEME =
+  '<script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "dark";</script>';
+
+export const page = ({
+  lang = "nb",
+  title = "Om",
+  body = "<main><h1>Om</h1><p>Tekst.</p></main>",
+  head = THEME,
+} = {}) =>
+  `<!doctype html>
+<html lang="${lang}">
+  <head>
+    <meta charset="utf-8">
+    <title>${title}</title>
+    ${head}
+  </head>
+  <body>
+    ${body}
+    <div role="status"></div>
+  </body>
+</html>
+`;
+
+const config = (options) =>
+  `import { defineA11yConfig } from "@malinfossum/ward-a11y";
+
+export default defineA11yConfig(${JSON.stringify(options, null, 2)});
+`;
+
+const BASE = {
+  build: "site",
+  themes: ["dark", "light"],
+  languages: {
+    nb: { routes: ["/", "/about"] },
+    en: { routes: ["/en/", "/en/about"] },
+  },
+};
+
+const SKIPPED_LEVEL = page({ body: "<main><h1>Om</h1><h3>Hopper over h2</h3></main>" });
+
+const FOREIGN =
+  'import { defineConfig } from "@playwright/test";\n\nexport default defineConfig({ testDir: "e2e/a11y" });\n';
+
+// A page that reads its language from localStorage, the way the web-react-ts
+// scaffold does.
+const stored = (title) =>
+  page({
+    title,
+    head: `${THEME}<script>{ const lang = localStorage.getItem("lang") ?? "nb"; document.documentElement.lang = lang; document.title = "${title} " + lang; }</script>`,
+  });
+
+const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+const baseline = (over = {}) =>
+  JSON.stringify({
+    entries: [
+      {
+        where: "/about",
+        rule: "structure/heading-order",
+        target: "body > main > h3",
+        reason: "Fixture",
+        issue: "https://github.com/malinfossum/ward/issues/1",
+        expires: day(30),
+        ...over,
+      },
+    ],
+  });
+
+const suite = (call) =>
+  `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) => ${call}(title, body));
+`;
+
+export const VARIANTS = [
+  { name: "clean", exit: 0, output: [/\b10 passed\b/], summary: [/No findings\./] },
+  {
+    name: "seeded-defect",
+    files: { "site/about/index.html": SKIPPED_LEVEL },
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}structure\/heading-order {2}body > main > h3/,
+      /"reason": ""/,
+      /^ward-a11y findings$/m,
+      /^::error title=ward-a11y structure\/heading-order::house rule: 1 finding on 1 route\./m,
+    ],
+    exists: ["a11y-report/index.html"],
+    summary: [/\| \/about \| house rule \| structure\/heading-order \| 1 \|/],
+  },
+  {
+    name: "known-finding",
+    // Also holds a page with a non-ASCII name, whose URL is percent-encoded,
+    // and a 404.html that renders the not-found view and answers 404.
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "a11y-baseline.json": baseline({ where: "/about/" }),
+      "playwright.a11y.config.ts": config({
+        ...BASE,
+        notFound: "#not-found",
+        languages: {
+          nb: { routes: ["/", "/about", "/søk", "/404"] },
+          en: { routes: ["/en/", "/en/about", "/en/404"] },
+        },
+      }),
+      "site/søk.html": page({ title: "Søk", body: "<main><h1>Søk</h1></main>" }),
+      "site/en/404.html": page({
+        lang: "en",
+        title: "Page not found",
+        body: '<main><h1>Page not found</h1><p id="not-found">No such page.</p></main>',
+      }),
+      "site/404.html": page({
+        title: "Fant ikke siden",
+        body: '<main><h1>Fant ikke siden</h1><p id="not-found">Siden finnes ikke.</p></main>',
+      }),
+    },
+    exit: 0,
+    output: [/\b16 passed\b/],
+  },
+  {
+    name: "theme-ignored",
+    files: { "site/index.html": page({ title: "Forside", head: "" }) },
+    exit: 1,
+    output: [/<html data-theme> is null/, /localStorage/],
+  },
+  {
+    name: "not-found",
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, notFound: "#not-found" }),
+      // The not-found view arrives after the load event, as a client router's does.
+      "site/about/index.html": page({
+        body: `<main><h1>Om</h1></main><script>setTimeout(() => { document.querySelector("main").insertAdjacentHTML("beforeend", '<p id="not-found">Fant ikke siden</p>'); }, 300);</script>`,
+      }),
+    },
+    exit: 1,
+    output: [/suite\/not-found/],
+  },
+  {
+    // Only the scenario loads, so the throw comes from the a11y fixture.
+    name: "foreign-config",
+    files: { "playwright.foreign.config.ts": FOREIGN },
+    config: "playwright.foreign.config.ts",
+    args: ["lang.spec"],
+    exit: 1,
+    output: [/defineA11yConfig\(\) did not make/],
+  },
+  {
+    // The suite file loads too, so the throw comes from defineSuite().
+    name: "foreign-config-suite",
+    files: { "playwright.foreign.config.ts": FOREIGN },
+    config: "playwright.foreign.config.ts",
+    exit: 1,
+    output: [/defineA11yConfig\(\) did not make/],
+  },
+  {
+    name: "main-missing",
+    files: {
+      "site/about/index.html": page({ body: "<div><h1>Om</h1><h3>Hopper over h2</h3></div>" }),
+    },
+    exit: 1,
+    output: [/house rule {2}structure\/main {2}main/],
+    absent: [/structure\/heading-order/],
+  },
+  {
+    name: "storage-language",
+    remove: ["site/en"],
+    files: {
+      "playwright.a11y.config.ts": config({
+        ...BASE,
+        languages: {
+          nb: { routes: ["/", "/about"], storage: { lang: "nb" } },
+          en: { routes: ["/", "/about"], storage: { lang: "en" } },
+        },
+      }),
+      "site/index.html": stored("Forside"),
+      "site/about/index.html": stored("Om"),
+      "e2e/a11y/lang.spec.ts": `import { expect, test } from "@malinfossum/ward-a11y";
+
+test("the about page says which language it is in", async ({ page, a11y }) => {
+  await page.goto(a11y.route({ nb: "/about", en: "/about" }));
+  await expect(page.locator("html")).toHaveAttribute("lang", a11y.lang);
+});
+`,
+    },
+    exit: 0,
+    output: [/\b10 passed\b/],
+  },
+  {
+    name: "stale-entry",
+    files: { "a11y-baseline.json": baseline() },
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /whole-run checks failed/,
+      /\/about structure\/heading-order body > main > h3 matches no finding/,
+      /^::error::The baseline entry/m,
+    ],
+  },
+  {
+    name: "expired-entry",
+    files: { "a11y-baseline.json": baseline({ expires: day(-1) }) },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/ward-a11y cannot start/, /expired on \d{4}-\d{2}-\d{2}/],
+    absent: [/\d+ passed/, /This run is incomplete/, /whole-run checks skipped/],
+  },
+  {
+    name: "unlisted-page",
+    files: { "site/extra.html": page({ title: "Extra" }) },
+    exit: 1,
+    output: [/\/extra is in site and no language lists it/],
+    absent: [/\d+ passed/],
+  },
+  {
+    name: "duplicate-title",
+    files: {
+      "site/en/about.html": page({ lang: "en", title: "Om", body: "<main><h1>About</h1></main>" }),
+    },
+    exit: 1,
+    output: [/house rule {2}structure\/title-duplicate/, /"Om" is also the title of/],
+  },
+  {
+    name: "suite-emptied",
+    files: { "e2e/a11y/suite.spec.ts": "// The suite file with its call removed.\n" },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 0 of 8 route tests ran/],
+  },
+  {
+    name: "suite-skipped",
+    files: { "e2e/a11y/suite.spec.ts": suite("test.skip") },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 0 of 8 route tests ran/],
+  },
+  {
+    name: "filtered-ci",
+    args: ["--project", "dark-nb"],
+    env: { CI: "1" },
+    exit: 1,
+    output: [/This run is incomplete: 2 of 8 route tests ran/],
+  },
+  {
+    name: "only-ci",
+    files: { "e2e/a11y/suite.spec.ts": suite("test.only") },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/forbid-only|\.only/i],
+  },
+  {
+    name: "filtered-local",
+    args: ["--project", "dark-nb"],
+    exit: 0,
+    output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
+  },
+];

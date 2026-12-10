@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { canBaseline, finding, oneLine, RULES, RUN_ERRORS, RunError } from "../src/rules.ts";
+
+test("a WCAG finding carries its criterion and a house rule carries none", () => {
+  const lang = finding("structure/lang", "/about", "html", "No lang.");
+  assert.deepEqual(lang, {
+    label: "wcag",
+    rule: "structure/lang",
+    criterion: "3.1.1",
+    where: "/about",
+    target: "html",
+    message: "No lang.",
+    help: "https://github.com/malinfossum/ward/blob/main/packages/a11y/docs/rules.md#structurelang",
+  });
+  const h1 = finding("structure/one-h1", "/", "html", "No h1.");
+  assert.equal(h1.label, "house");
+  assert.equal("criterion" in h1, false);
+});
+
+test("every WCAG rule names a criterion and no other rule does", () => {
+  for (const [id, rule] of Object.entries(RULES)) {
+    assert.equal("criterion" in rule, rule.label === "wcag", id);
+    assert.match(id, /^[a-z]+\/[a-z0-9-]+$/, id);
+  }
+});
+
+test("only WCAG and house rules can be listed in the baseline", () => {
+  assert.equal(canBaseline("structure/lang"), true);
+  assert.equal(canBaseline("structure/one-h1"), true);
+  assert.equal(canBaseline("suite/not-found"), false);
+  assert.equal(canBaseline("structure/renamed"), false);
+  assert.equal(canBaseline("toString"), false);
+});
+
+test("a run error names its rule in the message", () => {
+  const error = new RunError("suite/not-ready", "the page changed");
+  assert.equal(error.rule, "suite/not-ready");
+  assert.equal(error.message, "suite/not-ready: the page changed");
+  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready"]);
+});
+
+test("oneLine never returns text that starts with a workflow command", () => {
+  assert.equal(oneLine("::error::x"), ": :error::x");
+  assert.equal(oneLine("\n::error::x"), ": :error::x");
+  assert.equal(oneLine("  \r\n  ::error::x"), ": :error::x");
+  assert.equal(oneLine("a ::error::x"), "a ::error::x");
+  assert.equal(oneLine(": ::x"), ": ::x");
+});
+
+test("oneLine folds every kind of line break into one space", () => {
+  assert.equal(oneLine("a\r\n::error::b\n\nc d"), "a ::error::b c d");
+});
+
+test("the duplicate-title rule is a house rule that can be listed", () => {
+  assert.equal(RULES["structure/title-duplicate"].label, "house");
+  assert.equal(canBaseline("structure/title-duplicate"), true);
+});

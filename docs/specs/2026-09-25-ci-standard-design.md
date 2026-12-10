@@ -353,44 +353,14 @@ as already decided. Other private repos and forks are not covered. Deploy workfl
 
 ## Accessibility module
 
-Runs inside the `node` module's `test:a11y` step, through `@malinfossum/ward-a11y`. Automated checks catch
-a minority of accessibility defects; a manual NVDA pass with workbench's live-region sandbox stays part
-of every release checklist.
+Replaced on 01.12.2026 by [`2026-12-01-a11y-package-design.md`](2026-12-01-a11y-package-design.md).
+The package described here never shipped, and research and six spikes changed most of the design:
+my own observer records announcements in place of the Guidepup virtual screen reader, visible focus
+is measured in pixels, and known findings live in a baseline file so a repo on the package runs
+`strict` from day one.
 
-**Page audit** (`auditPage(page)`), run for every route in both themes and both languages:
-
-- axe with WCAG 2.2 AA tags;
-- reflow: no horizontal scroll at 320 CSS px;
-- target size: standalone controls ≥ 44 × 44 px, my design system's size. Links inside running text are
-  exempt, as WCAG 2.5.8 allows. The report names a target under the 24 × 24 px AA minimum as a WCAG
-  failure and one between 24 and 44 px as a house-rule failure;
-- visible focus: every focusable element's computed style differs in some property between focused
-  and unfocused, not only `outline` or `box-shadow`; and the focused element is not hidden behind
-  sticky or fixed content (WCAG 2.4.11), checked with `document.elementFromPoint` at the element's
-  centre;
-- failure messages: each form or async action under test surfaces its error in a live region, in the
-  current language;
-- language: after the language switch, `<html lang>` matches the language switched to (Plan 4 scope);
-- forced colors: the visible-focus check runs a second time with `forced-colors: active` emulated
-  (Plan 4 scope);
-- reduced motion: with `prefers-reduced-motion: reduce` emulated, `document.getAnimations()` returns no
-  running animation (Plan 4 scope).
-
-**Live regions** — the audit plus two helpers:
-
-| Practice | Check | Result |
-|---|---|---|
-| Valid `aria-live`, `aria-atomic`, `aria-busy`, `aria-relevant`, live roles | axe | fail |
-| Insert regions into the DOM early | Regions recorded at load; a MutationObserver flags any added afterwards | fail |
-| Limit the number of regions | More than 2 per view (one `status`, one `alert`); `<output>` has an implicit `status` role, so it counts as the view's `status` region (Plan 4 scope) | fail |
-| Avoid rich and interactive content | Focusable or interactive descendant inside a region | fail |
-| Clear between updates; insert updates at once | `expectAnnouncement(page, action, text)` records spoken output with `@guidepup/virtual-screen-reader`: the same action twice announces twice, one action announces once | fail |
-| Keep content clear and succinct | Announcement over 150 characters | warn |
-| Prefer robust solutions | Bare `aria-live` where `role="status"`, `role="alert"` or `<output>` fits | warn |
-
-**Modes:** `strict` fails the gate, `warn` reports as annotations. The mode applies to `test:a11y`
-only; functional `test:e2e` fails the gate in every mode. New repos start `strict`; existing repos start
-`warn` and move to `strict` one by one as they come clean.
+One thing from this section still holds: the `a11y` mode applies to `test:a11y` only, and functional
+`test:e2e` fails the gate in every mode.
 
 **WPF:** spike first — Axe.Windows (last release 2024-11) scanning a WPF window on `windows-latest`. If
 it works, it joins the `dotnet` module; if not, the fallback is UI Automation tests asserting
@@ -420,7 +390,7 @@ switch to the Ward caller, and the forwarder is removed. The weekly audit needs 
 Administration (read) on all my repositories and nothing else. It is not named
 `PROFILE_README_TOKEN` as first planned: that name holds a write token on profile-dashboard, and
 sharing it invited setting the wrong one. Spindle's `commit-identity.yml` is
-retired in favour of the `identity` module, which allows `dependabot[bot]`.
+retired in favor of the `identity` module, which allows `dependabot[bot]`.
 
 ## Testing Ward itself
 
@@ -456,8 +426,8 @@ Can every part of the circle be tested? Yes, with one link that sits outside Git
    watchdog, and the `/morning` outside watchdog. Exit: audit runs from Ward and reports every repo.
 3. `ward` skill + `apply.mjs`, and the loadout pre-push hook. Exit: applied to one web repo and one C#
    repo end to end.
-4. `ward-a11y` package and live-region checks; Guidepup spike in Playwright without a CDN script tag.
-   Exit: each live-region rule has a failing fixture that fails and a clean one that passes.
+4. `ward-a11y` package, designed in `2026-12-01-a11y-package-design.md` and built from its own plan.
+   Exit: every check has a fixture page that fails and a clean one that passes.
 5. `v1.0.0`, then Ward's own auto-merge job on the released SHA and the canary on `@v1`; then roll out to
    every public repo in `warn`, then scaffolds. Gate: one observed auto-merge and one observed refusal on
    Ward before any other repo gets auto-merge. Exit: audit shows zero repos missing the baseline.
@@ -503,8 +473,6 @@ Can every part of the circle be tested? Yes, with one link that sits outside Git
 
 ## Open risks
 
-- Guidepup in Playwright is documented only via a CDN script tag; the spike must load it from
-  `node_modules`.
 - Axe.Windows activity is low; the WPF path may end on the UI Automation fallback.
 - The ruleset's "require code scanning results" rule was not in the 2026-09-25 verification pass;
   confirm it is free on public repos before step 1 relies on it. On Ward itself it is not applied
