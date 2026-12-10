@@ -40,6 +40,15 @@ jobs:
       dotnet: fixtures/dotnet-ef
       dotnet-ef-project: fixtures/dotnet-ef/src/Fixture.Data
 
+  # The accessibility package goes through the same gate as any repo that
+  # uses it: its fixture suite is test:e2e, and test:a11y is a small site that
+  # installs the packed tarball and must pass, fail and fail again.
+  ward-a11y:
+    uses: ./.github/workflows/ci.yml
+    with:
+      node: packages/a11y
+      a11y: strict
+
   fixtures:
     runs-on: ubuntu-latest
     timeout-minutes: 30

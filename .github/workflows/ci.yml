@@ -127,6 +127,31 @@ jobs:
           A11Y: ${{ inputs.a11y }}
           NODE_DIR: ${{ inputs.node }}
         run: node "$RUNNER_TEMP/ward/tools/node-contract.mjs" "$NODE_DIR"
+      # The folder may hold a slash, which an artifact name may not, and two
+      # callers in one run need two names.
+      - name: Name the accessibility artifact after the folder
+        id: a11y-artifact
+        if: ${{ !cancelled() && inputs.a11y != 'off' }}
+        env:
+          NODE_DIR: ${{ inputs.node }}
+        run: |
+          name="${NODE_DIR//[^A-Za-z0-9_-]/-}"
+          if [ "$NODE_DIR" = "." ]; then name=root; fi
+          echo "name=a11y-report-$name" >> "$GITHUB_OUTPUT"
+      # Anyone signed in to GitHub can download an artifact of a public repo,
+      # so scenarios use test data only.
+      - name: Keep the accessibility report
+        if: ${{ !cancelled() && inputs.a11y != 'off' }}
+        # A failed upload (a name clash, a full quota) must not turn a caller red.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.a11y-artifact.outputs.name }}
+          path: |
+            ${{ inputs.node }}/a11y-report/
+            ${{ inputs.node }}/a11y-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   dotnet:
     if: inputs.dotnet != ''

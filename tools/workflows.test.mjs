@@ -228,7 +228,7 @@ test("the canary calls the published @v1 for the good fixtures and the v1 tag's 
 test("every node fixture a Ward caller names has a package-lock.json", () => {
   let checked = 0;
   for (const file of [".github/workflows/canary.yml", ".github/workflows/ward.yml"]) {
-    for (const match of readWorkflow(file).matchAll(/^\s+node: (fixtures\/\S+)$/gm)) {
+    for (const match of readWorkflow(file).matchAll(/^\s+node: ((?:fixtures|packages)\/\S+)$/gm)) {
       checked++;
       assert.ok(
         existsSync(join(match[1], "package-lock.json")),
@@ -237,6 +237,34 @@ test("every node fixture a Ward caller names has a package-lock.json", () => {
     }
   }
   assert.ok(checked > 0, "no fixture node input found");
+});
+
+test("the node job keeps the accessibility report whenever a11y is on, even after a failure", () => {
+  const node = jobsOf(".github/workflows/ci.yml").find((job) => job.name === "node");
+  assert.ok(node, "no node job in ci.yml");
+  const upload = node.body.slice(node.body.indexOf("- name: Keep the accessibility report"));
+  assert.match(upload, /if: \$\{\{ !cancelled\(\) && inputs\.a11y != 'off' \}\}/);
+  assert.match(upload, /uses: actions\/upload-artifact@[0-9a-f]{40} # v\d/);
+  assert.match(upload, /name: \$\{\{ steps\.a11y-artifact\.outputs\.name \}\}/);
+  assert.match(upload, /\$\{\{ inputs\.node \}\}\/a11y-report\//);
+  assert.match(upload, /\$\{\{ inputs\.node \}\}\/a11y-results\//);
+  assert.match(upload, /if-no-files-found: ignore/);
+  assert.match(upload, /retention-days: 14/);
+  assert.match(upload, /continue-on-error: true/);
+  // The repo root is "." and a name that ends in a dot does not survive a download on Windows.
+  assert.match(node.body, /if \[ "\$NODE_DIR" = "\." \]; then name=root; fi/);
+  // The contract step comes first, so the upload sees what it wrote.
+  assert.ok(
+    node.body.indexOf("npm script contract") < node.body.indexOf("Keep the accessibility report"),
+  );
+});
+
+test("Ward runs the accessibility package through its own gate in strict", () => {
+  const job = jobsOf(".github/workflows/ward.yml").find((item) => item.name === "ward-a11y");
+  assert.ok(job, "no ward-a11y job in ward.yml");
+  assert.match(job.body, /uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.match(job.body, /node: packages\/a11y/);
+  assert.match(job.body, /a11y: strict/);
 });
 
 test("the gate fails on a failed or cancelled module and lets a skipped one through", () => {

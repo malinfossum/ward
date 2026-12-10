@@ -11,6 +11,10 @@ export const GUARDED = [
   /(^|\/)biome\.jsonc?$/,
   /(^|\/)global\.json$/,
   /(^|\/)dotnet-tools\.json$/,
+  // What the accessibility package checks, and what it lets through.
+  /(^|\/)a11y-baseline\.json$/,
+  /(^|\/)playwright\.a11y\.config\.[cm]?[jt]s$/,
+  /(^|\/)e2e\/a11y\/suite\.spec\.ts$/,
 ];
 
 export function guardedChanges(files) {

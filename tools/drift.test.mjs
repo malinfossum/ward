@@ -12,10 +12,19 @@ test("files that decide what Ward checks are found at any depth", () => {
     "global.json",
     "api/.config/dotnet-tools.json",
     "dotnet-tools.json",
+    "a11y-baseline.json",
+    "web/a11y-baseline.json",
+    "playwright.a11y.config.ts",
+    "web/playwright.a11y.config.mjs",
+    "e2e/a11y/suite.spec.ts",
+    "web/e2e/a11y/suite.spec.ts",
     "src/app.js",
     "README.md",
+    "e2e/a11y/filter.spec.ts",
+    "playwright.config.ts",
+    "docs/a11y-baseline.json.md",
   ];
-  assert.deepEqual(guardedChanges(files), files.slice(0, 7));
+  assert.deepEqual(guardedChanges(files), files.slice(0, 13));
 });
 
 test("a changed npm script counts as a change to the checks", () => {
