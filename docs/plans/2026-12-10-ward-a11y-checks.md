@@ -48,7 +48,7 @@ Mine, for every task (unchanged from Plan 1 unless marked new):
 - `packages/a11y/package.json` keeps `"private": true`. Nothing is published, tagged, released or merged here.
 - Every dependency is pinned to an exact version. Install nothing this plan does not name.
 - The package's source is erasable TypeScript only (no `enum`, no parameter properties, no namespaces), and relative imports end in `.ts`.
-- Scripts start processes as argument arrays, never shell strings. A failing script sets `process.exitCode = 1`. The one exception is Playwright's `webServer.command`, which Playwright runs through a shell; Task 4 says what may go into it.
+- Scripts start processes as argument arrays, never shell strings. A failing script sets `process.exitCode = 1`. Two exceptions, both in Task 4: Playwright's `webServer.command`, which Playwright runs through a shell (Task 4 says what may go into it), and `src/preview.ts`, which starts the constant string `npm run preview` with `shell: true` (no arguments, nothing from config or the page, so nothing to quote).
 - The Bash tool collapses a doubled backslash and eats backticks in heredocs, `node -e` and `sed` replacements. Write every file that holds a regular expression or a backslash with the Write or Edit tool.
 - An invisible character is written as its escape, never as the character itself. After any task that touches `src/rules.ts`, `src/baseline.ts`, `src/inpage.ts` or a test that holds such a character, run `LC_ALL=C.UTF-8 grep -rnP "[\x{FEFF}\x{2028}\x{2029}\x{00A0}]" packages/a11y/src packages/a11y/test packages/a11y/e2e` and expect no output. Without `LC_ALL=C.UTF-8`, Git Bash's grep exits 2 with "character value too large", which reads like "no output".
 - Biome formats at 100 columns. After writing code, run `npx biome check --write <the files you touched>` in `packages/a11y`, then `npm run lint` there.
@@ -79,8 +79,10 @@ Each line is an input the spec implies but does not spell out as a test, with th
 
 - `main` is at `588766c` (ward#78 merged). Package: 108 unit tests, 33 fixture-suite tests, `18 variants ok`. Root `npm test`: 343 pass. `ward-a11y / gate` is a required check on `main`.
 - npm, read today: `axe-core` 4.14.1 (24.11.2026, canaries only since), `@axe-core/playwright` 4.14.1, `@playwright/test` 1.65.2 (1.66.0 is in beta, not released). Local Node 26.12.1.
-- `@axe-core/playwright`'s README documents `new AxeBuilder({ page })`, `withTags(string | string[])`, `disableRules(string | string[])`, `include(selector)`, `exclude(selector)` and `analyze()`. It does **not** document an `axeSource` option on the Playwright builder (the WebdriverJS builder documents it as a second argument). Task 5 Step 1 reads `node_modules/@axe-core/playwright/dist/index.d.mts` after the install and stops if `axeSource` is not a constructor option.
-- Playwright docs (1.65): `testInfo.status` is "available after the test has finished in `test.afterEach()` hook and fixtures"; automatic test fixtures are set up before and torn down after every test, and a fixture written as `[fn, { auto: true }]` runs without being listed. `locator.filter({ visible: true })` exists since 1.51. `webServer.cwd` defaults to the config file's folder, and `webServer.stderr` is piped by default. The docs do not say whether `webServer` starts before `globalSetup`; Task 4 proves it.
+- `@axe-core/playwright`'s README documents `new AxeBuilder({ page })`, `withTags(string | string[])`, `disableRules(string | string[])`, `include(selector)`, `exclude(selector)` and `analyze()`. It does **not** document an `axeSource` option on the Playwright builder (the WebdriverJS builder documents it as a second argument), but the published types do: `dist/index.d.mts` at 4.14.1 has `axeSource?: string` in `AxePlaywrightParams`. Task 5 Step 1 still reads `node_modules/@axe-core/playwright/dist/index.d.mts` after the install and stops if `axeSource` is not a constructor option.
+- Playwright docs (1.65): `testInfo.status` is "available after the test has finished in `test.afterEach()` hook and fixtures"; automatic test fixtures are set up before and torn down after every test, and a fixture written as `[fn, { auto: true }]` runs without being listed. `locator.filter({ visible: true })` exists since 1.51. `webServer.cwd` defaults to the config file's folder, and `webServer.stderr` is piped by default. The docs do not say whether `webServer` starts before `globalSetup`; a probe while writing showed it does, and Task 4 Step 1 proves it again.
+- Probes while writing (Chromium under Playwright 1.65.2): a fixture's teardown sees `testInfo.status` as `passed` after the test caught its own error (Task 3); a constructable style sheet applies under `default-src 'self'` while inline `style` attributes do not (Task 10); `.sr-only` text reports as visible to Playwright, so the detector needs its own exemption (Task 9); `-webkit-line-clamp` reads back as `"2"` from `getComputedStyle` (Task 9).
+- Not run while writing: auto mode refused to execute axe-core, so `getRules()` in Node and axe under a strict CSP are proof steps in Task 5, each with a stop.
 - From the spikes (spec, research memory): Chromium stops no animation by itself under reduced motion; `document.getAnimations()` misses shadow roots, which need `shadowRoot.getAnimations()`; a screenshot with `animations: "disabled"` changes what `getAnimations()` returns.
 
 ## My calls while writing (tell me on review)
@@ -94,7 +96,10 @@ Each line is an input the spec implies but does not spell out as a test, with th
 7. **`layout/target-44` measures the control or its label, whichever is larger.** "The element the pointer hits" in the spec reads to me as the thing that activates the control, and a click on a `<label>` activates its input. A checkbox of 16 px inside a 44 px label passes.
 8. **`layout/text-spacing` runs at 1280 px only**, the width every other check uses. Reflow already covers 320 px, and the two at once would double-report one narrow column.
 9. **`forms/autocomplete` reads every `email`, `tel` and `password` input in the document, rendered or not**, on every page, not only on pages with a `<form>`. My React pages often have inputs with no form element, and an attribute is there or it is not, whether the step is showing.
-10. **The missing-build refusal runs inside the web server command**: `defineA11yConfig()` starts `npm run preview` through a small script of the package that checks the build folder first. Only if Task 4 proves that Playwright starts the web server before the global setup.
+10. **The missing-build refusal runs inside the web server command**: `defineA11yConfig()` starts `npm run preview` through a small script of the package that checks the build folder first. A probe while writing showed Playwright 1.65.2 starts the web server before the global setup, so the setup's refusal never gets the chance to print; Task 4 Step 1 proves it again before anything rests on it. The script starts `npm run preview` with `shell: true`, a second exception to the argument-array rule (Global Constraints).
+11. **Reflow counts clipping only when it is new at 320 px against 1280 px.** A box that clips at every width is a design choice (a teaser that fades out), not something the narrow screen lost. Your call: the spec says "no content clipped" and does not compare widths.
+12. **An off-canvas menu hidden only by `transform` counts as an overflow root.** I left it as written; Varde's menu will show whether it needs an exemption, and Plan 5 is where Varde comes in.
+13. **Task 2 edits a comment in `.github/workflows/ward.yml`** ("its 18 variants" becomes "every variant"), the one change outside `packages/a11y`. Comment only; drop the step if you'd rather keep the count.
 
 ## File map
 
@@ -106,7 +111,7 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | `src/report.ts`, `src/route.ts`, `src/globalTeardown.ts`, `src/config.ts` | 1, 2, 3, 5 | the carry fixes; `CHECKS` gains each group |
 | `src/inpage.ts` | 2, 9 | `[role="main"]`, escaped tag names; the clipping detector |
 | `src/guard.ts`, `src/fixture.ts`, `src/records.ts`, `src/wholeRun.ts` | 3 | the auto fixture, the record fields, the teardown errors |
-| `src/preview.ts` | 4 | checks the build folder, then runs `npm run preview` |
+| `src/preview.ts`, `src/pages.ts`, `src/globalSetup.ts` | 4 | checks the build folder, then runs `npm run preview`; one refusal sentence for both |
 | `src/checks/axe.ts`, `src/axeRules.ts` | 5, 6 | the axe pass and the rule-id snapshot |
 | `src/checks/motion.ts` | 7 | `motion/reduced`, `motion/long` |
 | `src/checks/forms.ts` | 8 | `forms/autocomplete`, `forms/paste-blocked` |
@@ -134,15 +139,18 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | 10 | Layout: text spacing |
 | 11 | Layout: targets, zoom and text overlap; the responsive consumer variant |
 
-Each task's interfaces are in its own **Interfaces** block. Names a later task relies on:
+Each task's interfaces are in its own **Interfaces** block, which is the source of truth. Names a later task or a later plan relies on:
 
 - `isCI(env?: NodeJS.ProcessEnv): boolean` in `src/options.ts` (Task 1). Unset, empty, `0` and `false` (any case) are not CI.
-- `RouteReport.doubled: string[]` in `src/report.ts` (Task 1): one line per baseline entry that matched more than one finding, already through `oneLine`.
-- `RunRecord.guarded: boolean`, `RunRecord.threw: boolean`, `RunRecord.status?: string` in `src/records.ts` (Task 3).
+- `RouteReport.doubled: string[]` and `describeEntry(entry)` in `src/report.ts` (Task 1): one line per baseline entry that matched more than one finding, already through `oneLine`.
+- `showsNotFound(page, selector)` and `readPage(page, fn)` in `src/route.ts` (Task 2). `readPage` runs `fn` again on the new page when a navigation destroys the context, three tries in all.
+- `RecordAt`, `enterGuard`, `isGuarded`, `registerRecord`, `leaveGuard` in `src/guard.ts`; `RunRecord.guarded: boolean`, `RunRecord.threw: boolean`, `RunRecord.status?: string` and `updateRecord(configDir, project, where, change)` in `src/records.ts`; `guardErrors(records)` in `src/wholeRun.ts`, run first in `wholeRun()`; the auto fixture `wardA11yGuard` on the package's `test` (Task 3). Plan 4's scenario records sit under the same guard.
+- `missingBuild(build)` in `src/pages.ts`, `previewCommand(build, node?, script?)` in `src/config.ts`, and the script `src/preview.ts` (Task 4).
+- `AXE_RULES` in `src/axeRules.ts`; `checkAxe(page: Page, ctx: CheckContext, scope?: { include?: string; source?: string }): Promise<Finding[]>` in `src/checks/axe.ts`, which Plan 4's `audit()` and `auditDialog()` reuse with `include` (Task 5).
 - `Check` in `src/route.ts` gains `rules?: () => readonly string[]`, the rule ids the group ran, used instead of `rulesOf(name)` when present (Task 6).
-- `PageHelpers` in `src/inpage.ts` gains `visuallyHidden(el: Element): boolean` and `clippedNow(): Clip[]` with `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }` (Task 9).
-- `src/checks/layout.ts` exports `VIEWPORT = { width: 1280, height: 720 }`, `NARROW = { width: 320, height: 720 }`, `ZOOM = { width: 640, height: 360 }`, `atViewport<T>(page, size, fn: () => Promise<T>): Promise<T>` (resizes, waits two frames, runs, puts 1280 × 720 back in a `finally`) and `undersizedTargets(page: Page): Promise<Array<{ target: string; width: number; height: number }>>` at the current viewport, which Plan 4's `audit()` reuses (Tasks 9 and 11).
-- `checkAxe(page: Page, ctx: CheckContext, scope?: { include?: string; source?: string }): Promise<Finding[]>` in `src/checks/axe.ts` (Task 5), which Plan 4's `audit()` and `auditDialog()` reuse with `include`.
+- `nextFrames(page): Promise<void>` in `src/inpage.ts`, two animation frames (Task 7). Every later wait for the page to settle uses it.
+- `PageHelpers` in `src/inpage.ts` gains `visuallyHidden(el)`, `clippedNow(): Clip[]` and `overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean }`, with `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }` and `interface OverflowRoot { target: string; excepted: boolean }` (Task 9).
+- `src/checks/layout.ts` exports `Size`, `VIEWPORT` (1280 × 720), `NARROW` (320 × 720), `ZOOM` (640 × 360), `settle` (Task 7's `nextFrames` under that name), `atViewport<T>(page, size, run: () => Promise<T>): Promise<T>` (resizes, settles, runs, puts 1280 × 720 back in a `finally`), `NarrowFacts`, `newlyClipped`, `reflowFindings` (Task 9); `SPACING_CSS`, `withTextSpacing`, `spacingFindings` (Task 10); `Target`, `Overlap`, `undersizedTargets(page): Promise<Target[]>` at the current viewport, which Plan 4's `audit()` reuses, `targetFindings`, `zoomFindings`, `overlapFindings` (Task 11). The `Reasons` collector, `LOSS` and `lost` stay private to the file.
 
 ---
 
@@ -3679,12 +3687,18 @@ with:
 // getAnimations() returns.
 ```
 
-Add the motion entry as the **first** element of the `CHECKS` array. Every element Task 6 left there (structure, then axe) stays exactly as it is, after it:
+Add the motion entry as the **first** element of the `CHECKS` array. The structure and axe entries stay exactly as Task 6 wrote them, so the whole array reads:
 
 ```ts
 const CHECKS: Check[] = [
   { name: "motion", everyTheme: false, run: checkMotion },
-  // ...structure and axe, unchanged from Task 6
+  { name: "structure", everyTheme: false, run: checkStructure },
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: () => AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
 ];
 ```
 
@@ -4017,7 +4031,7 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
         "forms/autocomplete",
         ctx.where,
         target,
-        `This ${type} field has no autocomplete attribute. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in.`,
+        `This ${type} field has no autocomplete attribute. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
       ),
     ),
     ...facts.blocked.map((target) =>
@@ -4025,7 +4039,7 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
         "forms/paste-blocked",
         ctx.where,
         target,
-        "This password field cancels a paste, so a password manager or a pasted password cannot fill it.",
+        "This password field cancels a paste, so a password manager or a pasted password cannot fill it. Close to WCAG 3.3.8, which fails a paste block only on a sign-in step with no other method.",
       ),
     ),
   ];
@@ -4047,11 +4061,18 @@ In `packages/a11y/src/route.ts`, add the import next to the other check imports:
 import { checkForms } from "./checks/forms.ts";
 ```
 
-Add the forms entry as the **last** element of `CHECKS`. Every element before it (motion, structure and axe, as Task 7 left them) stays exactly as it is:
+Add the forms entry as the **last** element of `CHECKS`. The motion, structure and axe entries stay exactly as Task 7 left them, so the whole array reads:
 
 ```ts
 const CHECKS: Check[] = [
-  // ...motion, structure and axe, unchanged from Task 7
+  { name: "motion", everyTheme: false, run: checkMotion },
+  { name: "structure", everyTheme: false, run: checkStructure },
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: () => AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
   { name: "forms", everyTheme: false, run: checkForms },
 ];
 ```
@@ -4100,9 +4121,9 @@ Form controls (`input`, `select`, `textarea`), `iframe` and the inside of an `sv
 - Test: `packages/a11y/test/layout.test.ts` (new), `packages/a11y/e2e/layout.spec.ts` (new)
 
 **Interfaces:**
-- Consumes: `finding`, `Finding`, `RuleId` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers`, `pageState`, `PageHelpers` from `src/inpage.ts`; `Check` and `CHECKS` in `src/route.ts` as Tasks 5 to 8 left them.
+- Consumes: `finding`, `Finding`, `RuleId` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers`, `pageState`, `PageHelpers` and `nextFrames` (Task 7) from `src/inpage.ts`; `Check` and `CHECKS` in `src/route.ts` as Tasks 5 to 8 left them.
 - Produces, from `src/inpage.ts`: `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }`, `interface OverflowRoot { target: string; excepted: boolean }`, and on `PageHelpers`: `visuallyHidden(el: Element): boolean`, `clippedNow(): Clip[]`, `overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean }`. **`overflowRoots` and `OverflowRoot` are new against the skeleton's Interfaces list**: passing the right edge is not clipping, and the reflow rule needs both.
-- Produces, from `src/checks/layout.ts`: `type Size = { width: number; height: number }`, `VIEWPORT: Size` (1280 × 720), `NARROW: Size` (320 × 720), `ZOOM: Size` (640 × 360), `settle(page: Page): Promise<void>` (two animation frames), `atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T>`, `interface NarrowFacts { clips: Clip[]; roots: OverflowRoot[]; pageScroll: boolean }`, `newlyClipped(before: Clip[], after: Clip[], counts: (clip: Clip) => boolean): Clip[]`, `reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[]`, `checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]>`. Tasks 10 and 11 add to `checkLayout`; Plan 3 uses `atViewport` and `NARROW` for its walk at 320 px.
+- Produces, from `src/checks/layout.ts`: `type Size = { width: number; height: number }`, `VIEWPORT: Size` (1280 × 720), `NARROW: Size` (320 × 720), `ZOOM: Size` (640 × 360), `settle(page: Page): Promise<void>` (Task 7's `nextFrames`, re-exported under this name, not a second copy), `atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T>`, `interface NarrowFacts { clips: Clip[]; roots: OverflowRoot[]; pageScroll: boolean }`, `newlyClipped(before: Clip[], after: Clip[], counts: (clip: Clip) => boolean): Clip[]`, `reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[]`, `checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]>`. Tasks 10 and 11 add to `checkLayout`; Plan 3 uses `atViewport` and `NARROW` for its walk at 320 px.
 - `checkLayout` needs `installPageHelpers(page)` to have run on the current document, as `checkStructure` does.
 
 - [ ] **Step 1: Write the failing unit tests**
@@ -4617,7 +4638,7 @@ A form control is never read by `clippedNow`, because a text field scrolls its o
 
 ```ts
 import type { Page } from "@playwright/test";
-import type { Clip, OverflowRoot } from "../inpage.ts";
+import { type Clip, nextFrames, type OverflowRoot } from "../inpage.ts";
 import { type Finding, finding, type RuleId } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -4632,14 +4653,8 @@ export const ZOOM: Size = { width: 640, height: 360 };
 
 // Two animation frames: after a resize or a new style sheet, the layout,
 // the media queries and a resize handler that re-renders have all run.
-export async function settle(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => done()));
-      }),
-  );
-}
+// Task 7's nextFrames under the name the layout checks read best with.
+export const settle = nextFrames;
 
 // Runs at another size and always puts the page back. The route test counts
 // its tab stops once more after the checks, and a page left at 320 px counts
@@ -4761,19 +4776,40 @@ In `packages/a11y/src/route.ts`, add the import next to the other check imports:
 import { checkLayout } from "./checks/layout.ts";
 ```
 
-and insert the layout entry into `CHECKS` after the axe entry and before the forms entry. After Tasks 5 to 8 the array holds motion, structure, axe and forms; only the layout line below is new, and the other four lines stay exactly as those tasks wrote them:
+and insert the layout entry into `CHECKS` after the axe entry and before the forms entry. After Tasks 5 to 8 the array holds motion, structure, axe and forms; only the layout entry is new, and the other four stay exactly as those tasks wrote them, so the whole array reads:
 
 ```ts
 const CHECKS: Check[] = [
   { name: "motion", everyTheme: false, run: checkMotion },
   { name: "structure", everyTheme: false, run: checkStructure },
-  // the axe entry, as Task 6 wrote it
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: () => AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
   { name: "layout", everyTheme: false, run: checkLayout },
-  // the forms entry, as Task 8 wrote it
+  { name: "forms", everyTheme: false, run: checkForms },
 ];
 ```
 
-Update the comment above `CHECKS` to say that Plan 3 puts the keyboard walk between axe and layout, and that layout changes the viewport and puts it back before the route counts its tab stops again.
+Replace the comment above `CHECKS` (as Task 7 left it):
+
+```ts
+// The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
+// goes first, because a screenshot with animations disabled changes what
+// getAnimations() returns.
+```
+
+with:
+
+```ts
+// The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
+// goes first, because a screenshot with animations disabled changes what
+// getAnimations() returns. Plan 3 puts the keyboard walk between axe and
+// layout. Layout resizes the page and puts 1280 x 720 back before the route
+// test counts its tab stops again.
+```
 
 In `packages/a11y/src/config.ts`, import `VIEWPORT` and use it, so the size the route test runs at and the size the layout checks return to have one source:
 
@@ -4826,7 +4862,7 @@ It runs at 1280 px only (my call 8 in the plan header). The sheet uses a `*` sel
 
 **Interfaces:**
 - Consumes, from Task 9: `Clip` from `src/inpage.ts`; `newlyClipped`, `settle`, `atViewport`, `NARROW`, `reflowFindings`, the `Reasons` collector and `checkLayout` in `src/checks/layout.ts`; `globalThis.__wardA11y.clippedNow()`.
-- Produces, from `src/checks/layout.ts`: `SPACING_CSS: string`, `withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T>` (adds the sheet, waits two frames, runs, removes the sheet and waits two frames in a `finally`), `spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[]`, and a `LOSS` table of reasons that Task 11's zoom check reuses.
+- Produces, from `src/checks/layout.ts`: `SPACING_CSS: string`, `withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T>` (adds the sheet, waits two frames, runs, removes the sheet and waits two frames in a `finally`), `spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[]`, and, module-private, a `LOSS` table of reasons and the predicate `lost(clip: Clip): boolean` (every kind but `scroll`), which Task 11's zoom check reuses in the same file.
 
 - [ ] **Step 1: Write the failing unit tests**
 
