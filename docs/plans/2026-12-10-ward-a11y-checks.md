@@ -4076,7 +4076,1700 @@ git commit -m "Add the form checks: autocomplete on personal fields, and paste a
 
 ---
 
-<!-- TASKS 9-11 -->
+### Task 9: Layout: the clipping detector and reflow at 320 px
+
+The first layout rules, and the two in-page helpers every later layout rule reads: one that lists what is clipped right now, and one that finds the elements that push past the right edge of the viewport. `layout/reflow` is the WCAG 1.4.10 failure. `layout/reflow-excepted` is the warning for content WCAG lets scroll in two dimensions, because the package cannot judge whether that table or image needs its width.
+
+How it decides, and what I confirmed by running Chromium 159 headless through the package's Playwright 1.65.2 on 10.12.2026:
+
+- **Clipped** means an element whose `overflow-x` is not `visible` and whose `scrollWidth` is more than 1 px past its `clientWidth`, or the same on the y axis with `scrollHeight` and `clientHeight`. Confirmed: a 100 px box of nowrap text reads `scrollWidth` 305 and `clientWidth` 100 for `overflow: hidden`, `overflow: clip`, `overflow-x: clip` and `overflow: auto` alike. `text-overflow: ellipsis` reads the same 305 / 100, so the kind comes from the computed `textOverflow`. A `-webkit-line-clamp: 2` box reports `webkitLineClamp` `"2"`, `scrollHeight` 90 and `clientHeight` 36; the unprefixed `line-clamp` does nothing on its own in this Chromium. A 20 px tall `overflow: hidden` box holding three lines reads 54 / 20.
+- **Visually hidden** is the `.sr-only` pattern: a box of at most 1 × 1 px that hides its overflow, `clip: rect(0px, 0px, 0px, 0px)` or `clip-path: inset(50%)`, on the element or an ancestor. Confirmed: both common `.sr-only` forms report `checkVisibility()` true and `scrollWidth` 184 against `clientWidth` 1, so without this exemption every skip link and every hidden label would count as clipped.
+- **Passing the right edge**: an element whose box ends more than 1 px past `document.documentElement.clientWidth`, and whose parent's box does not (an overflow root, so one wide container is one finding and not one per descendant). Text that spills out of a box that stays inside (a long URL in a paragraph) is caught by the box's `scrollWidth`, at the deepest element that spills. Confirmed at 320 px: a paragraph holding an unbreakable URL is the only root, a 600 px wide box is the only root even with `body { overflow-x: hidden }` (the case the spec says `scrollWidth <= clientWidth` alone misses), and a six-column nowrap table directly in `main` gives the table as the only root.
+- **Newly clipped at 320 px**: a clip counts for reflow only when the same element was not clipped the same way at 1280 px. Clipping that is there at every width is a design choice (a teaser that fades out), not something narrowing the screen lost. Ellipsis and line clamp are on the allowlist here and never count for reflow.
+- **Excepted**: the element is, or sits inside, a data `table`, `img`, `svg`, `video`, `canvas`, `pre` or `role="toolbar"`; or it is a sideways scroller whose panels each fit 320 px; or every box that passes its edge is or holds one of those. Confirmed: a table in an `overflow-x: auto` wrapper gives the wrapper as a clip of kind `scroll` with `excepted` true and no root.
+- **Back to 1280 × 720.** `page.setViewportSize()` fires `resize`, and after two animation frames `innerWidth`, `document.documentElement.clientWidth` and `matchMedia("(min-width: 768px)")` all read the new size, both on the way down to 320 and back up. `atViewport()` therefore waits two frames after every resize, including the one in its `finally`.
+- Headless Chromium hides scrollbars, so `clientWidth` is 320 at a 320 px viewport.
+
+Form controls (`input`, `select`, `textarea`), `iframe` and the inside of an `svg` are not read by the clip detector: a text field scrolls its own value by design, and an `svg` is an excepted kind as a whole.
+
+**Files:**
+- Modify: `packages/a11y/src/inpage.ts` (two types, three helpers in `pageHelpers()`)
+- Create: `packages/a11y/src/checks/layout.ts`
+- Modify: `packages/a11y/src/rules.ts` (two rules), `packages/a11y/src/route.ts` (`CHECKS`), `packages/a11y/src/config.ts` (the viewport from `VIEWPORT`)
+- Create: `packages/a11y/fixtures/site/layout/reflow/fail.html`, `pass.html`; `packages/a11y/fixtures/site/layout/reflow-excepted/fail.html`, `pass.html`; `packages/a11y/fixtures/site/responsive.html`
+- Test: `packages/a11y/test/layout.test.ts` (new), `packages/a11y/e2e/layout.spec.ts` (new)
+
+**Interfaces:**
+- Consumes: `finding`, `Finding`, `RuleId` from `src/rules.ts`; `CheckContext` from `src/checks/types.ts`; `installPageHelpers`, `pageState`, `PageHelpers` from `src/inpage.ts`; `Check` and `CHECKS` in `src/route.ts` as Tasks 5 to 8 left them.
+- Produces, from `src/inpage.ts`: `interface Clip { target: string; axis: "x" | "y"; kind: "hidden" | "scroll" | "ellipsis" | "clamp"; excepted: boolean }`, `interface OverflowRoot { target: string; excepted: boolean }`, and on `PageHelpers`: `visuallyHidden(el: Element): boolean`, `clippedNow(): Clip[]`, `overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean }`. **`overflowRoots` and `OverflowRoot` are new against the skeleton's Interfaces list**: passing the right edge is not clipping, and the reflow rule needs both.
+- Produces, from `src/checks/layout.ts`: `type Size = { width: number; height: number }`, `VIEWPORT: Size` (1280 × 720), `NARROW: Size` (320 × 720), `ZOOM: Size` (640 × 360), `settle(page: Page): Promise<void>` (two animation frames), `atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T>`, `interface NarrowFacts { clips: Clip[]; roots: OverflowRoot[]; pageScroll: boolean }`, `newlyClipped(before: Clip[], after: Clip[], counts: (clip: Clip) => boolean): Clip[]`, `reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[]`, `checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]>`. Tasks 10 and 11 add to `checkLayout`; Plan 3 uses `atViewport` and `NARROW` for its walk at 320 px.
+- `checkLayout` needs `installPageHelpers(page)` to have run on the current document, as `checkStructure` does.
+
+- [ ] **Step 1: Write the failing unit tests**
+
+`packages/a11y/test/layout.test.ts`:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { newlyClipped, reflowFindings } from "../src/checks/layout.ts";
+import type { Clip } from "../src/inpage.ts";
+
+const clip = (over: Partial<Clip> = {}): Clip => ({
+  target: "#box",
+  axis: "x",
+  kind: "hidden",
+  excepted: false,
+  ...over,
+});
+
+const none = { clips: [], roots: [], pageScroll: false };
+
+test("newlyClipped keeps only what the second read clips and the first did not", () => {
+  const before = [clip({ target: "#old" })];
+  const after = [clip({ target: "#old" }), clip({ target: "#new" }), clip({ axis: "y" })];
+  assert.deepEqual(
+    newlyClipped(before, after, () => true).map((found) => `${found.axis} ${found.target}`),
+    ["x #new", "y #box"],
+  );
+});
+
+test("an element clipped at 320 px and at 1280 px is not a reflow finding", () => {
+  const wide = [clip()];
+  assert.deepEqual(reflowFindings("/", { ...none, clips: [clip()] }, wide), []);
+});
+
+test("an element that clips and passes the edge at 320 px is one finding", () => {
+  const narrow = {
+    clips: [clip(), clip({ axis: "y" })],
+    roots: [{ target: "#box", excepted: false }],
+    pageScroll: true,
+  };
+  const findings = reflowFindings("/", narrow, []);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]?.rule, "layout/reflow");
+  assert.equal(findings[0]?.label, "wcag");
+  assert.equal(findings[0]?.criterion, "1.4.10");
+  assert.match(findings[0]?.message ?? "", /passes the right edge/);
+  assert.match(findings[0]?.message ?? "", /cuts off its content sideways/);
+  assert.match(findings[0]?.message ?? "", /cuts off its content at the bottom/);
+});
+
+test("excepted content is a reflow-excepted warning, and ellipsis or clamp never count", () => {
+  const narrow = {
+    clips: [
+      clip({ target: "#wrap", kind: "scroll", excepted: true }),
+      clip({ target: "#name", kind: "ellipsis" }),
+      clip({ target: "#teaser", axis: "y", kind: "clamp" }),
+    ],
+    roots: [],
+    pageScroll: false,
+  };
+  const findings = reflowFindings("/", narrow, []);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/reflow-excepted", "warning", "#wrap"]],
+  );
+});
+
+test("a page that scrolls sideways with no element to blame is a finding on html", () => {
+  const findings = reflowFindings("/", { ...none, pageScroll: true }, []);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.target]),
+    [["layout/reflow", "html"]],
+  );
+});
+
+test("a page that scrolls sideways only because of excepted content gets the warning alone", () => {
+  const narrow = { clips: [], roots: [{ target: "#t", excepted: true }], pageScroll: true };
+  assert.deepEqual(
+    reflowFindings("/", narrow, []).map((found) => [found.rule, found.target]),
+    [["layout/reflow-excepted", "#t"]],
+  );
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see them fail**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`
+Expected: FAIL, the module `../src/checks/layout.ts` is not found.
+
+- [ ] **Step 3: Write the fixture pages**
+
+Each failing page has one defect and is clean otherwise. Every page has a `lang`, a title, a `main` with an `h1`, no link and no button, so no other layout rule can fire on it.
+
+`packages/a11y/fixtures/site/layout/reflow/fail.html` (a URL that cannot break):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Reflow, fail</title></head>
+  <body>
+    <main>
+      <h1>Reflow</h1>
+      <p id="long">Se https://example.com/en/veldig/lang/adresse/uten/mellomrom/som/ikke/kan/brytes/noe/sted</p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/reflow/pass.html` (the same text, allowed to break, and a visually hidden line that is far wider than 320 px):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Reflow, pass</title>
+    <style>
+      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Reflow</h1>
+      <p style="overflow-wrap: anywhere">Se https://example.com/en/veldig/lang/adresse/uten/mellomrom/som/ikke/kan/brytes/noe/sted</p>
+      <p class="sr-only">Skjult tekst som er mye lengre enn tre hundre og tjue piksler i bredden</p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/reflow-excepted/fail.html` (a data table wider than 320 px, straight in `main`):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Reflow excepted, fail</title>
+    <style>th, td { white-space: nowrap; padding: 0 16px; }</style>
+  </head>
+  <body>
+    <main>
+      <h1>Kommuner</h1>
+      <table id="kommuner">
+        <tr><th>Kommune</th><th>Innbyggere</th><th>Areal</th><th>Fylke</th><th>Nummer</th><th>Senter</th></tr>
+        <tr><td>Hamar</td><td>32000</td><td>351</td><td>Innlandet</td><td>3403</td><td>Hamar sentrum</td></tr>
+      </table>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/reflow-excepted/pass.html` (a table that fits):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Reflow excepted, pass</title></head>
+  <body>
+    <main>
+      <h1>Kommuner</h1>
+      <table>
+        <tr><th>Kommune</th><th>Nummer</th></tr>
+        <tr><td>Hamar</td><td>3403</td></tr>
+      </table>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/responsive.html` (not a rule page: a header that swaps its links for a menu button below 768 px, re-rendered by a `matchMedia` listener, as a React header does):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Responsive</title>
+    <style>
+      header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <main><h1>Responsive</h1><p>Tekst.</p></main>
+    <script>
+      const wide = matchMedia("(min-width: 768px)");
+      const draw = () => {
+        document.querySelector("#top").innerHTML = wide.matches
+          ? '<a href="/">Forside</a> <a href="/responsive">Responsive</a> <a href="/layout/reflow/pass">Reflow</a>'
+          : '<button type="button">Meny</button>';
+      };
+      wide.addEventListener("change", draw);
+      draw();
+    </script>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the failing fixture-suite tests**
+
+`packages/a11y/e2e/layout.spec.ts`:
+
+```ts
+import { expect, type Page, test } from "@playwright/test";
+import { checkLayout, VIEWPORT } from "../src/checks/layout.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers, pageState } from "../src/inpage.ts";
+import type { Finding } from "../src/rules.ts";
+
+const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
+
+async function findingsOn(page: Page, path: string): Promise<Finding[]> {
+  await page.goto(path);
+  await installPageHelpers(page);
+  return checkLayout(page, ctx);
+}
+
+async function rulesOn(page: Page, path: string): Promise<string[]> {
+  return [...new Set((await findingsOn(page, path)).map((found) => found.rule))];
+}
+
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/fail`)).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("a long URL is one reflow finding on its paragraph", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/reflow/fail");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow", "#long"],
+  ]);
+  expect(findings[0]?.message).toContain("passes the right edge");
+});
+
+test("a page that hides its sideways overflow on body still fails layout/reflow", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.addStyleTag({ content: "body { overflow-x: hidden; }" });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<div id="wide" style="width: 600px">Bred boks</div>');
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow", "#wide"],
+  ]);
+});
+
+test("a table in a sideways scroller is a warning, a paragraph in one fails", async ({ page }) => {
+  await page.goto("/layout/reflow-excepted/pass");
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<div id="table-wrap" style="overflow-x: auto"><table><tr>${'<td style="white-space: nowrap">Innlandet fylkeskommune</td>'.repeat(4)}</tr></table></div>
+       <div id="text-wrap" style="overflow-x: auto"><p style="white-space: nowrap">Denne setningen er altfor lang til en smal skjerm.</p></div>`,
+    );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["layout/reflow", "wcag", "#text-wrap"],
+    ["layout/reflow-excepted", "warning", "#table-wrap"],
+  ]);
+});
+
+test("after the layout checks the page is back at 1280 x 720 with the same tab stops", async ({
+  page,
+}) => {
+  await page.goto("/responsive");
+  await installPageHelpers(page);
+  const before = await page.evaluate(pageState);
+  await checkLayout(page, ctx);
+  expect(page.viewportSize()).toEqual(VIEWPORT);
+  expect(await page.evaluate(() => innerWidth)).toBe(VIEWPORT.width);
+  expect(await page.evaluate(pageState)).toEqual(before);
+});
+```
+
+`page.addStyleTag` is fine in the fixture suite: the fixture pages carry no Content-Security-Policy. The checks themselves never add a `<style>` element.
+
+- [ ] **Step 5: Run the fixture suite to see the new tests fail**
+
+Run in `packages/a11y`: `npx playwright test e2e/layout.spec.ts`
+Expected: FAIL, every test: `../src/checks/layout.ts` does not exist yet.
+
+- [ ] **Step 6: Add the two rules**
+
+In `packages/a11y/src/rules.ts`, add these two entries at the end of `RULES`, after the last entry the earlier tasks left there:
+
+```ts
+  "layout/reflow": {
+    label: "wcag",
+    criterion: "1.4.10",
+    title: "Content reflows at 320 px without scrolling sideways or being cut off",
+  },
+  "layout/reflow-excepted": {
+    label: "warning",
+    title: "Content that may need two dimensions scrolls sideways or is cut off at 320 px",
+  },
+```
+
+- [ ] **Step 7: Add the helpers that run inside the page**
+
+In `packages/a11y/src/inpage.ts`, replace the `PageHelpers` interface:
+
+```ts
+export interface PageHelpers {
+  selector(el: Element): string;
+  rendered(el: Element): boolean;
+}
+```
+
+with:
+
+```ts
+// An element that cuts off or scrolls its content, on one axis.
+export interface Clip {
+  target: string;
+  axis: "x" | "y";
+  // hidden: cut off. scroll: reachable by scrolling inside the element.
+  // ellipsis and clamp: cut off on purpose, with a visible sign.
+  kind: "hidden" | "scroll" | "ellipsis" | "clamp";
+  // Inside, or caused only by, content WCAG 1.4.10 lets need two dimensions.
+  excepted: boolean;
+}
+
+// An element that passes the right edge of the viewport while its parent does not.
+export interface OverflowRoot {
+  target: string;
+  excepted: boolean;
+}
+
+export interface PageHelpers {
+  selector(el: Element): string;
+  rendered(el: Element): boolean;
+  visuallyHidden(el: Element): boolean;
+  clippedNow(): Clip[];
+  overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean };
+}
+```
+
+Then replace the end of `pageHelpers()`:
+
+```ts
+  function rendered(el: Element): boolean {
+    return el.checkVisibility({ visibilityProperty: true });
+  }
+
+  return { selector, rendered };
+}
+```
+
+with:
+
+```ts
+  function rendered(el: Element): boolean {
+    return el.checkVisibility({ visibilityProperty: true });
+  }
+
+  // The .sr-only pattern, on the element or an ancestor: a box of at most
+  // 1 x 1 px that hides its overflow, or a clip that shows nothing. A screen
+  // reader reads it and the eye is not meant to see it, so it is neither a
+  // target nor lost content.
+  function visuallyHidden(el: Element): boolean {
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
+        return true;
+      }
+      const box = node.getBoundingClientRect();
+      const hides = style.overflowX !== "visible" || style.overflowY !== "visible";
+      if (box.width <= 1 && box.height <= 1 && hides) return true;
+    }
+    return false;
+  }
+
+  // WCAG 1.4.10 excepts content that needs two dimensions. A finding caused
+  // only by one of these is a warning: I cannot tell whether it needs the width.
+  const EXCEPTED =
+    'table:not([role="presentation"]):not([role="none"]), img, svg, video, canvas, pre, [role="toolbar"]';
+  const NARROWEST = 320;
+  // A text field scrolls its own value, and an svg is excepted as a whole.
+  const UNREAD = "input, select, textarea, iframe, option";
+
+  const insideSvg = (el: Element): boolean => el.localName !== "svg" && el.closest("svg") !== null;
+  const unread = (el: Element): boolean => el.matches(UNREAD) || insideSvg(el);
+
+  // How wide an element's content is: its box, or what spills out of it.
+  function extent(el: Element): number {
+    const box = el.getBoundingClientRect();
+    return getComputedStyle(el).overflowX === "visible"
+      ? Math.max(box.width, el.scrollWidth)
+      : box.width;
+  }
+
+  function exceptedX(el: Element, kind: Clip["kind"]): boolean {
+    if (el.closest(EXCEPTED) !== null) return true;
+    const panels = [...el.children].filter(rendered);
+    // A sideways scroller whose panels each fit the narrowest screen.
+    if (
+      kind === "scroll" &&
+      panels.length > 0 &&
+      panels.every((panel) => extent(panel) <= NARROWEST + 0.5)
+    ) {
+      return true;
+    }
+    const right = el.getBoundingClientRect().right + 1;
+    const past = [...el.querySelectorAll("*")].filter(
+      (inner) => rendered(inner) && inner.getBoundingClientRect().right > right,
+    );
+    // Text that spills leaves no box past the edge, so it is never excepted.
+    return (
+      past.length > 0 &&
+      past.every(
+        (inner) =>
+          inner.closest(EXCEPTED) !== null ||
+          past.some((other) => other !== inner && inner.contains(other) && other.closest(EXCEPTED) !== null),
+      )
+    );
+  }
+
+  // Every element that cuts off or scrolls its content right now. The checks
+  // compare two reads, so what counts as lost is decided there.
+  function clippedNow(): Clip[] {
+    const out: Clip[] = [];
+    for (const el of document.querySelectorAll("body *")) {
+      const style = getComputedStyle(el);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      if (unread(el) || !rendered(el) || visuallyHidden(el)) continue;
+      const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
+      if (style.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1) {
+        const kind: Clip["kind"] =
+          style.textOverflow === "ellipsis" ? "ellipsis" : scrolls(style.overflowX) ? "scroll" : "hidden";
+        out.push({ target: selector(el), axis: "x", kind, excepted: exceptedX(el, kind) });
+      }
+      if (style.overflowY !== "visible" && el.scrollHeight > el.clientHeight + 1) {
+        const clamp = style.webkitLineClamp;
+        const kind: Clip["kind"] =
+          clamp !== "" && clamp !== "none" ? "clamp" : scrolls(style.overflowY) ? "scroll" : "hidden";
+        out.push({ target: selector(el), axis: "y", kind, excepted: el.closest(EXCEPTED) !== null });
+      }
+    }
+    return out;
+  }
+
+  // The elements that push past the right edge of the viewport: a box that
+  // passes it while its parent's box does not, or the deepest element whose
+  // text spills past it. Content inside an element that clips or scrolls
+  // sideways is that element's finding, from clippedNow(). Overflow on body
+  // and html clips the viewport itself, which is what this looks for.
+  function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
+    const edge = document.documentElement.clientWidth + 1;
+    const passes = (el: Element): boolean => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.right > edge;
+    };
+    // A text field's value scrolls inside it, so a field only counts by its box.
+    const spills = (el: Element): boolean =>
+      !el.matches(UNREAD) &&
+      getComputedStyle(el).overflowX === "visible" &&
+      el.getBoundingClientRect().left + el.scrollWidth > edge;
+    const insideClipper = (el: Element): boolean => {
+      for (
+        let up = el.parentElement;
+        up && up !== document.body && up !== document.documentElement;
+        up = up.parentElement
+      ) {
+        if (getComputedStyle(up).overflowX !== "visible") return true;
+      }
+      return false;
+    };
+    const roots: OverflowRoot[] = [];
+    for (const el of document.querySelectorAll("body *")) {
+      if (!passes(el) && !spills(el)) continue;
+      if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
+      const parent = el.parentElement;
+      const boxRoot = passes(el) && !(parent !== null && parent !== document.body && passes(parent));
+      const spillRoot =
+        !passes(el) &&
+        ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child)));
+      if (!boxRoot && !spillRoot) continue;
+      const excepted =
+        el.closest(EXCEPTED) !== null || [...el.querySelectorAll(EXCEPTED)].some(passes);
+      roots.push({ target: selector(el), excepted });
+    }
+    const root = document.documentElement;
+    return { roots, pageScroll: root.scrollWidth > root.clientWidth + 1 };
+  }
+
+  return { selector, rendered, visuallyHidden, clippedNow, overflowRoots };
+}
+```
+
+A form control is never read by `clippedNow`, because a text field scrolls its own value. `overflowRoots` still finds a control whose box is wider than the screen; it only ignores what scrolls inside one.
+
+- [ ] **Step 8: Write the layout module**
+
+`packages/a11y/src/checks/layout.ts`:
+
+```ts
+import type { Page } from "@playwright/test";
+import type { Clip, OverflowRoot } from "../inpage.ts";
+import { type Finding, finding, type RuleId } from "../rules.ts";
+import type { CheckContext } from "./types.ts";
+
+export type Size = { width: number; height: number };
+
+// The size every route test runs at. The layout checks leave the page here.
+export const VIEWPORT: Size = { width: 1280, height: 720 };
+// The width WCAG 1.4.10 names: 1280 px at 400 % zoom.
+export const NARROW: Size = { width: 320, height: 720 };
+// 1280 x 720 at 200 % zoom.
+export const ZOOM: Size = { width: 640, height: 360 };
+
+// Two animation frames: after a resize or a new style sheet, the layout,
+// the media queries and a resize handler that re-renders have all run.
+export async function settle(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
+}
+
+// Runs at another size and always puts the page back. The route test counts
+// its tab stops once more after the checks, and a page left at 320 px counts
+// different ones.
+export async function atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T> {
+  await page.setViewportSize(size);
+  await settle(page);
+  try {
+    return await run();
+  } finally {
+    await page.setViewportSize(VIEWPORT);
+    await settle(page);
+  }
+}
+
+export interface NarrowFacts {
+  clips: Clip[];
+  roots: OverflowRoot[];
+  pageScroll: boolean;
+}
+
+const clipKey = (clip: Clip): string => `${clip.axis}\n${clip.target}`;
+
+// What the second read clips that the first did not, by element and axis.
+export function newlyClipped(
+  before: Clip[],
+  after: Clip[],
+  counts: (clip: Clip) => boolean,
+): Clip[] {
+  const seen = new Set(before.map(clipKey));
+  return after.filter((clip) => counts(clip) && !seen.has(clipKey(clip)));
+}
+
+// Collects reasons per rule and element, so one element is one finding.
+class Reasons {
+  readonly #byKey = new Map<string, { rule: RuleId; target: string; reasons: string[] }>();
+
+  add(rule: RuleId, target: string, reason: string): void {
+    const key = `${rule}\n${target}`;
+    const entry = this.#byKey.get(key) ?? { rule, target, reasons: [] };
+    this.#byKey.set(key, entry);
+    if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
+  }
+
+  findings(where: string, message: (rule: RuleId, reasons: string[]) => string): Finding[] {
+    return [...this.#byKey.values()]
+      .sort((a, b) => a.rule.localeCompare(b.rule) || a.target.localeCompare(b.target))
+      .map((entry) => finding(entry.rule, where, entry.target, message(entry.rule, entry.reasons)));
+  }
+
+  get size(): number {
+    return this.#byKey.size;
+  }
+}
+
+const EXCEPTED_NOTE =
+  " It is, or holds, a table, an image, a code block, a toolbar or a row of panels, which WCAG 1.4.10 lets scroll in two dimensions. Check that it needs the width.";
+
+// At 320 px, what passes the right edge and what is cut off or scrolls
+// sideways that was not at 1280 px. Ellipsis and line clamp are cut off on
+// purpose and never count here.
+const reflowLoss = (clip: Clip): boolean =>
+  clip.axis === "x" ? clip.kind === "hidden" || clip.kind === "scroll" : clip.kind === "hidden";
+
+const CLIP_REASON: Record<string, string> = {
+  "x hidden": "cuts off its content sideways",
+  "x scroll": "scrolls its content sideways",
+  "y hidden": "cuts off its content at the bottom",
+};
+
+export function reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[] {
+  const reasons = new Reasons();
+  const ruleFor = (excepted: boolean): RuleId =>
+    excepted ? "layout/reflow-excepted" : "layout/reflow";
+  for (const root of narrow.roots) {
+    reasons.add(ruleFor(root.excepted), root.target, "passes the right edge of the screen");
+  }
+  for (const clip of newlyClipped(wide, narrow.clips, reflowLoss)) {
+    reasons.add(ruleFor(clip.excepted), clip.target, CLIP_REASON[`${clip.axis} ${clip.kind}`] ?? "");
+  }
+  if (narrow.pageScroll && reasons.size === 0) {
+    reasons.add("layout/reflow", "html", "scrolls sideways");
+  }
+  return reasons.findings(where, (rule, list) => {
+    const subject = list.includes("scrolls sideways") && list.length === 1 ? "the page" : "this element";
+    const text = `At 320 px ${subject} ${list.join(" and ")}.`;
+    return rule === "layout/reflow-excepted" ? `${text}${EXCEPTED_NOTE}` : text;
+  });
+}
+
+// Runs in the primary theme only. Each read waits for the page to settle;
+// the page is back at 1280 x 720 when this returns.
+export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const wide = await page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const narrow = await atViewport(page, NARROW, () =>
+    page.evaluate(() => {
+      const helpers = globalThis.__wardA11y;
+      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+    }),
+  );
+  return reflowFindings(ctx.where, narrow, wide);
+}
+```
+
+The html fallback's reason is `"scrolls sideways"`, and the message turns it into "At 320 px the page scrolls sideways." Every other message starts "At 320 px this element".
+
+`#byKey` is an ES private field, which is erasable TypeScript and allowed by the global constraints. If Biome or `tsc` objects to the `class`, replace `Reasons` with a `Map` and two plain functions; the behavior stays.
+
+- [ ] **Step 9: Run both test files to see them pass**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
+Expected: PASS, 6 unit tests and 8 fixture-suite tests.
+
+- [ ] **Step 10: Put layout into the route test**
+
+In `packages/a11y/src/route.ts`, add the import next to the other check imports:
+
+```ts
+import { checkLayout } from "./checks/layout.ts";
+```
+
+and insert the layout entry into `CHECKS` after the axe entry and before the forms entry. After Tasks 5 to 8 the array holds motion, structure, axe and forms; only the layout line below is new, and the other four lines stay exactly as those tasks wrote them:
+
+```ts
+const CHECKS: Check[] = [
+  { name: "motion", everyTheme: false, run: checkMotion },
+  { name: "structure", everyTheme: false, run: checkStructure },
+  // the axe entry, as Task 6 wrote it
+  { name: "layout", everyTheme: false, run: checkLayout },
+  // the forms entry, as Task 8 wrote it
+];
+```
+
+Update the comment above `CHECKS` to say that Plan 3 puts the keyboard walk between axe and layout, and that layout changes the viewport and puts it back before the route counts its tab stops again.
+
+In `packages/a11y/src/config.ts`, import `VIEWPORT` and use it, so the size the route test runs at and the size the layout checks return to have one source:
+
+```ts
+import { VIEWPORT } from "./checks/layout.ts";
+```
+
+```ts
+      viewport: VIEWPORT,
+```
+
+replacing `viewport: { width: 1280, height: 720 },`. Add a comment line above it: `// The layout checks resize the page and always put it back to this size.`
+
+- [ ] **Step 11: Run everything**
+
+Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/checks/layout.ts src/rules.ts src/route.ts src/config.ts test/layout.test.ts e2e/layout.spec.ts`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count + 6 and all pass, the meta-test included (both new rules have both pages and are named in `e2e/layout.spec.ts`). `npm run test:e2e` is the previous count + 8, all pass. `npm run test:a11y` ends with the same `N variants ok` as before this task: the consumer pages hold no wide content.
+
+Then run the invisible-character check from the global constraints (this task touched `src/inpage.ts` and `src/rules.ts`) and expect no output.
+
+In the Ward root: `npm run lint && npm test`, both green and unchanged.
+
+If a failing page reports a second rule, fix the page, not the check: a failing page has one defect. If `fixtures/site/responsive.html` shows different tab stops after the checks, the fix is in `atViewport`'s wait, never in the test.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add packages/a11y/src/inpage.ts packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/src/route.ts packages/a11y/src/config.ts packages/a11y/test/layout.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout packages/a11y/fixtures/site/responsive.html
+git commit -m "Add the clipping detector and the reflow check at 320 px"
+```
+
+---
+
+### Task 10: Layout: text spacing
+
+WCAG 1.4.12 asks that no content is lost when a person sets line height to 1.5, letter spacing to 0.12 em, word spacing to 0.16 em and the space after a paragraph to 2 em. The check reads the clipping detector from Task 9 once without those values and once with them, and fails only what is newly cut off: that is what the criterion is about, and a box that was clipped on purpose before stays out of it. Text that starts to end in an ellipsis or at its line clamp under the override counts, because the allowlist would otherwise let it through. Scrolling loses nothing and never counts here.
+
+What I confirmed by running Chromium 159 headless through the package's Playwright 1.65.2 on 10.12.2026:
+
+- **A strict Content-Security-Policy does not stop it.** Under `<meta http-equiv="Content-Security-Policy" content="default-src 'self'">` the page's own inline `style` attributes are ignored, as CSP says they must be. A constructable `CSSStyleSheet` added to `document.adoptedStyleSheets` from `page.evaluate` still applies: a paragraph's letter spacing went from `normal` to `1.92px`, its bottom margin to `32px` and its line height to `24px`. The package never adds a `<style>` element, so there is nothing for the policy to block. A fixture page proves it (Review Focus 4); its own styles come from a same-origin `.css` file, which the policy allows.
+- **The override clips what it should.** A box of `height: 20px; line-height: 20px; overflow: hidden` holding one line reads `scrollHeight` 20 and `clientHeight` 20 before, and 24 and 20 with the override. A 130 px nowrap ellipsis box holding "Lagre filteret ditt" fits before (the text is 109 px) and overflows after (151 px).
+- **Removing the sheet puts the page back.** After the sheet is filtered out of `adoptedStyleSheets`, every measurement reads what it did before.
+
+It runs at 1280 px only (my call 8 in the plan header). The sheet uses a `*` selector with `!important`, so an author rule with `!important` and a higher specificity, or an inline `style` attribute with `!important`, still wins. That is the same limit the WCAG text-spacing bookmarklet has, and a page that forces its own spacing that hard is rare in my repos.
+
+**Files:**
+- Modify: `packages/a11y/src/checks/layout.ts` (the override, `spacingFindings`, `checkLayout`), `packages/a11y/src/rules.ts` (one rule)
+- Create: `packages/a11y/fixtures/site/layout/text-spacing/fail.html`, `pass.html`, `csp.html`, `csp.css`
+- Test: `packages/a11y/test/layout.test.ts`, `packages/a11y/e2e/layout.spec.ts`
+
+**Interfaces:**
+- Consumes, from Task 9: `Clip` from `src/inpage.ts`; `newlyClipped`, `settle`, `atViewport`, `NARROW`, `reflowFindings`, the `Reasons` collector and `checkLayout` in `src/checks/layout.ts`; `globalThis.__wardA11y.clippedNow()`.
+- Produces, from `src/checks/layout.ts`: `SPACING_CSS: string`, `withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T>` (adds the sheet, waits two frames, runs, removes the sheet and waits two frames in a `finally`), `spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[]`, and a `LOSS` table of reasons that Task 11's zoom check reuses.
+
+- [ ] **Step 1: Write the failing unit tests**
+
+In `packages/a11y/test/layout.test.ts`, replace the import line
+
+```ts
+import { newlyClipped, reflowFindings } from "../src/checks/layout.ts";
+```
+
+with
+
+```ts
+import { newlyClipped, reflowFindings, spacingFindings } from "../src/checks/layout.ts";
+```
+
+and add at the end of the file:
+
+```ts
+test("text spacing fails what the override newly cuts off, once per element", () => {
+  const before = [clip({ target: "#teaser", axis: "y", kind: "clamp" })];
+  const after = [
+    clip({ target: "#teaser", axis: "y", kind: "clamp" }),
+    clip({ target: "#line" }),
+    clip({ target: "#line", axis: "y" }),
+  ];
+  const findings = spacingFindings("/", before, after);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.criterion, found.target]),
+    [["layout/text-spacing", "wcag", "1.4.12", "#line"]],
+  );
+  assert.match(findings[0]?.message ?? "", /cuts off its text sideways and cuts off its text at the bottom/);
+});
+
+test("text that starts to end in an ellipsis under the override counts", () => {
+  const findings = spacingFindings("/", [], [clip({ target: "#name", kind: "ellipsis" })]);
+  assert.deepEqual(
+    findings.map((found) => found.target),
+    ["#name"],
+  );
+  assert.match(findings[0]?.message ?? "", /ends its text in an ellipsis/);
+});
+
+test("content that only starts to scroll under the override is not lost", () => {
+  assert.deepEqual(spacingFindings("/", [], [clip({ kind: "scroll" })]), []);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see them fail**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`
+Expected: FAIL, `spacingFindings` is not exported by `../src/checks/layout.ts`.
+
+- [ ] **Step 3: Write the fixture pages**
+
+`packages/a11y/fixtures/site/layout/text-spacing/fail.html` (a box sized to exactly one line):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Text spacing, fail</title></head>
+  <body>
+    <main>
+      <h1>Tekstavstand</h1>
+      <div id="line" style="height: 20px; line-height: 20px; overflow: hidden">Én linje tekst</div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/text-spacing/pass.html` (the same box, allowed to grow):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Text spacing, pass</title></head>
+  <body>
+    <main>
+      <h1>Tekstavstand</h1>
+      <div id="line" style="min-height: 20px; line-height: 20px">Én linje tekst</div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/text-spacing/csp.html` (the failing box under a strict policy; its style comes from a file, because the policy blocks inline styles):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+    <title>Text spacing, strict policy</title>
+    <link rel="stylesheet" href="/layout/text-spacing/csp.css">
+  </head>
+  <body>
+    <main>
+      <h1>Tekstavstand</h1>
+      <div id="line">Én linje tekst</div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/text-spacing/csp.css`:
+
+```css
+#line {
+  height: 20px;
+  line-height: 20px;
+  overflow: hidden;
+}
+```
+
+The meta-test reads the folder names under `fixtures/site/layout/`, not the files in them, so `csp.html` and `csp.css` next to the rule's two pages are allowed.
+
+- [ ] **Step 4: Write the failing fixture-suite tests**
+
+In `packages/a11y/e2e/layout.spec.ts`, replace
+
+```ts
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted"];
+```
+
+with
+
+```ts
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted", "layout/text-spacing"];
+```
+
+and add at the end of the file:
+
+```ts
+test("text spacing is checked under a strict Content-Security-Policy", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/text-spacing/csp");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#line"],
+  ]);
+});
+
+test("a name that starts to end in an ellipsis under text spacing fails", async ({ page }) => {
+  await page.goto("/layout/text-spacing/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="name" style="width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Lagre filteret ditt</div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#name"],
+  ]);
+  expect(findings[0]?.message).toContain("ellipsis");
+});
+
+test("the text spacing sheet is gone after the checks", async ({ page }) => {
+  await page.goto("/layout/text-spacing/pass");
+  await installPageHelpers(page);
+  await checkLayout(page, ctx);
+  const after = await page.evaluate(() => [
+    document.adoptedStyleSheets.length,
+    getComputedStyle(document.querySelector("#line") ?? document.body).letterSpacing,
+  ]);
+  expect(after).toEqual([0, "normal"]);
+});
+```
+
+- [ ] **Step 5: Run the fixture suite to see the new tests fail**
+
+Run in `packages/a11y`: `npx playwright test e2e/layout.spec.ts`
+Expected: the Task 9 tests pass; `layout/text-spacing: the failing page fails with exactly this rule`, the strict-policy test and the ellipsis test FAIL with an empty list where a finding was expected. The passing-page test and the sheet test pass already, because nothing adds a sheet yet.
+
+- [ ] **Step 6: Add the rule**
+
+In `packages/a11y/src/rules.ts`, add after `"layout/reflow-excepted"`:
+
+```ts
+  "layout/text-spacing": {
+    label: "wcag",
+    criterion: "1.4.12",
+    title: "No content is cut off with the WCAG text spacing applied",
+  },
+```
+
+- [ ] **Step 7: Add the override and the findings**
+
+In `packages/a11y/src/checks/layout.ts`, add after `reflowFindings`:
+
+```ts
+// The WCAG 1.4.12 values, all at once, over every author rule that is not
+// itself !important with a higher specificity.
+export const SPACING_CSS =
+  "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }";
+
+// Where the sheet waits in the page between adding and removing it.
+const SHEET = "__wardA11ySpacing";
+
+// A constructable sheet, never a <style> element: a strict
+// Content-Security-Policy blocks inline styles and allows this.
+export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T> {
+  await page.evaluate(
+    ([css, key]) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      Reflect.set(globalThis, key, sheet);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    },
+    [SPACING_CSS, SHEET] as const,
+  );
+  await settle(page);
+  try {
+    return await run();
+  } finally {
+    await page.evaluate((key) => {
+      const sheet: unknown = Reflect.get(globalThis, key);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((own) => own !== sheet);
+      Reflect.deleteProperty(globalThis, key);
+    }, SHEET);
+    await settle(page);
+  }
+}
+
+// How content is lost, by axis and kind. Scrolling loses nothing.
+const LOSS: Record<string, string> = {
+  "x hidden": "cuts off its text sideways",
+  "y hidden": "cuts off its text at the bottom",
+  "x ellipsis": "ends its text in an ellipsis",
+  "y clamp": "cuts its text off at its line clamp",
+};
+
+const lost = (clip: Clip): boolean => clip.kind !== "scroll";
+
+export function spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[] {
+  const reasons = new Reasons();
+  for (const clip of newlyClipped(before, after, lost)) {
+    reasons.add("layout/text-spacing", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
+  }
+  return reasons.findings(
+    where,
+    (_rule, list) =>
+      `With the WCAG text spacing applied (line height 1.5, letter spacing 0.12 em, word spacing 0.16 em, 2 em after a paragraph), this element ${list.join(" and ")}. It did not before.`,
+  );
+}
+```
+
+Then replace `checkLayout`:
+
+```ts
+export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const wide = await page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const narrow = await atViewport(page, NARROW, () =>
+    page.evaluate(() => {
+      const helpers = globalThis.__wardA11y;
+      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+    }),
+  );
+  return reflowFindings(ctx.where, narrow, wide);
+}
+```
+
+with:
+
+```ts
+export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const read = (): Promise<Clip[]> => page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const wide = await read();
+  const spaced = await withTextSpacing(page, read);
+  const narrow = await atViewport(page, NARROW, () =>
+    page.evaluate(() => {
+      const helpers = globalThis.__wardA11y;
+      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+    }),
+  );
+  return [...reflowFindings(ctx.where, narrow, wide), ...spacingFindings(ctx.where, wide, spaced)];
+}
+```
+
+- [ ] **Step 8: Run both test files to see them pass**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
+Expected: PASS, the unit file has 9 tests and the layout spec 13.
+
+- [ ] **Step 9: Run everything**
+
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts e2e/layout.spec.ts`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e`
+Expected: `npm test` is the previous count + 3, all pass, the meta-test included. `npm run test:e2e` is the previous count + 5, all pass. `npm run test:a11y` is not needed: this task touches nothing outside `src/checks/` and `src/rules.ts`, and the consumer pages hold no fixed-height text.
+
+Then run the invisible-character check from the global constraints (this task touched `src/rules.ts`) and expect no output.
+
+In the Ward root: `npm run lint && npm test`, both green and unchanged.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/test/layout.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout/text-spacing
+git commit -m "Add the text spacing check, which fails only what the WCAG override newly cuts off"
+```
+
+---
+
+### Task 11: Layout: targets, zoom and text overlap
+
+The last three layout rules, and the consumer variant that proves the layout checks leave a responsive page as they found it.
+
+- `layout/target-44` (house rule): a standalone target under 44 × 44 px at 320 px or at 1280 px. My CSS is mobile-first, so a control can be 44 px wide on a desktop and 32 px on a phone, where a finger uses it. One element is one finding, and its message names each width it failed at with the size there (Review Focus 2). The size is the control's box or its label's box, whichever is larger, because a click on a `<label>` activates its control (my call 7 in the plan header). Links in running text are exempt, and so is visually hidden content such as a skip link that only shows on focus (Review Focus 3).
+- `layout/zoom-200` (warning): content that is cut off at 640 × 360 and is not at 1280 × 720. It resizes the same page and does not open a second context with `deviceScaleFactor: 2` (my call 6). It uses Task 9's detector and Task 10's idea of loss: cut off, ellipsis or clamp, never scrolling.
+- `layout/text-overlap` (warning): text of two different elements overlapping by more than 2 px both ways, at 320 px and at 1280 px, one finding per element.
+
+What I confirmed by running Chromium 159 headless through the package's Playwright 1.65.2 on 10.12.2026:
+
+- A `<button>` styled `width: 32px; height: 32px; padding: 0` measures 32 × 32. A checkbox measures 13 × 13, its `labels` list holds its wrapping label, and that label as `display: block; min-height: 44px` measures the full line by 44, so the checkbox passes by its label. A link inside a sentence computes `display: inline`; a link alone in a paragraph is also `inline` and measures 24 × 17, so the running-text test has to look at the text around the link, not at its display.
+- A box of `height: 50vh; overflow: hidden` holding a 250 px tall block reads `scrollHeight` 250 and `clientHeight` 180 at 640 × 360, and 360 / 360 at both 320 × 720 and 1280 × 720. So the zoom page fails only the zoom rule.
+- Text boxes from `Range.getClientRects()` on each text node: an absolutely positioned span laid over its paragraph's text is found at both widths, and a page with a heading that wraps, an inline link, bold text and a list gives no pair.
+
+The overlap search sorts every line box by its top and compares each box only with the boxes still open at that height, so a long page costs about one comparison per box on the same line band, not every box against every other. It reads at most 5,000 text boxes.
+
+**Files:**
+- Modify: `packages/a11y/src/checks/layout.ts` (targets, overlaps, zoom, the final `checkLayout`), `packages/a11y/src/rules.ts` (three rules), `packages/a11y/test/meta.test.ts` (one guard)
+- Create: `packages/a11y/fixtures/site/layout/target-44/fail.html`, `pass.html`; `.../layout/zoom-200/fail.html`, `pass.html`; `.../layout/text-overlap/fail.html`, `pass.html`
+- Modify: `packages/a11y/fixtures/consumer/site/index.html`, `packages/a11y/fixtures/consumer/site/en/index.html` (their one link becomes a 44 px target), `packages/a11y/fixtures/variants.mjs` (the `responsive-header` variant)
+- Test: `packages/a11y/test/layout.test.ts`, `packages/a11y/e2e/layout.spec.ts`
+
+**Interfaces:**
+- Consumes, from Tasks 9 and 10: `Clip`, `installPageHelpers` and `globalThis.__wardA11y` (`selector`, `rendered`, `visuallyHidden`, `clippedNow`, `overflowRoots`) from `src/inpage.ts`; `atViewport`, `NARROW`, `ZOOM`, `newlyClipped`, `reflowFindings`, `withTextSpacing`, `spacingFindings`, `LOSS`, `lost` and the `Reasons` collector in `src/checks/layout.ts`.
+- Produces, from `src/checks/layout.ts`: `interface Target { target: string; width: number; height: number }` (sizes rounded to whole px), `interface Overlap { target: string; other: string }`, `undersizedTargets(page: Page): Promise<Target[]>` (installs the page helpers itself and measures at the current viewport; Plan 4's `audit()` calls it), `targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[]`, `zoomFindings(where: string, wide: Clip[], zoomed: Clip[]): Finding[]`, `overlapFindings(where: string, narrow: Overlap[], wide: Overlap[]): Finding[]`, and `checkLayout` running all six layout rules.
+- The order inside `checkLayout`: clips at 1280 px, clips under text spacing, targets and overlaps at 1280 px, then at 320 px the clips, overflow roots, targets and overlaps, then the clips at 640 × 360. Each resize goes through `atViewport`, so the page ends at 1280 × 720.
+
+- [ ] **Step 1: Write the failing unit tests**
+
+In `packages/a11y/test/layout.test.ts`, replace the import line
+
+```ts
+import { newlyClipped, reflowFindings, spacingFindings } from "../src/checks/layout.ts";
+```
+
+with
+
+```ts
+import {
+  newlyClipped,
+  overlapFindings,
+  reflowFindings,
+  spacingFindings,
+  targetFindings,
+  zoomFindings,
+} from "../src/checks/layout.ts";
+```
+
+and add at the end of the file:
+
+```ts
+test("a target too small at both widths is one finding that names both sizes", () => {
+  const findings = targetFindings(
+    "/",
+    [{ target: "#add", width: 32, height: 32 }],
+    [{ target: "#add", width: 32, height: 32 }],
+  );
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/target-44", "house", "#add"]],
+  );
+  assert.match(
+    findings[0]?.message ?? "",
+    /32 × 32 px at 320 px and 32 × 32 px at 1280 px\. A standalone target is at least 44 × 44 px\./,
+  );
+});
+
+test("a target too small at 320 px only names 320 px only", () => {
+  const findings = targetFindings("/", [{ target: "#grow", width: 32, height: 32 }], []);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0]?.message ?? "", /at 320 px\./);
+  assert.doesNotMatch(findings[0]?.message ?? "", /1280/);
+});
+
+test("zoom warns about what is newly cut off at 640 x 360, never about scrolling", () => {
+  const wide = [clip({ target: "#teaser", axis: "y" })];
+  const zoomed = [
+    clip({ target: "#teaser", axis: "y" }),
+    clip({ target: "#box", axis: "y" }),
+    clip({ target: "#list", axis: "y", kind: "scroll" }),
+  ];
+  const findings = zoomFindings("/", wide, zoomed);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/zoom-200", "warning", "#box"]],
+  );
+  assert.match(findings[0]?.message ?? "", /At 640 × 360/);
+});
+
+test("overlapping text is one finding per element, naming the other and both widths", () => {
+  const pair = { target: "#s", other: "#p" };
+  const findings = overlapFindings("/", [pair], [pair]);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/text-overlap", "warning", "#s"]],
+  );
+  assert.equal(findings[0]?.message, "Its text overlaps the text of #p at 320 px and 1280 px.");
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see them fail**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`
+Expected: FAIL, `targetFindings`, `zoomFindings` and `overlapFindings` are not exported by `../src/checks/layout.ts`.
+
+- [ ] **Step 3: Write the fixture pages**
+
+Each failing page has one defect. The pages that hold no target hold no link and no button, and the target page's passing version holds every kind of target that must pass.
+
+`packages/a11y/fixtures/site/layout/target-44/fail.html` (a 32 px button at every width):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Target 44, fail</title></head>
+  <body>
+    <main>
+      <h1>Mål</h1>
+      <button id="add" type="button" aria-label="Legg til" style="width: 32px; height: 32px; padding: 0">+</button>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/target-44/pass.html` (a 44 px button, a 13 px checkbox in a 44 px label, a link in a sentence, and a skip link that is visually hidden until it takes focus):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Target 44, pass</title>
+    <style>
+      .skip { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+      .skip:focus { position: static; width: auto; height: auto; margin: 0; clip: auto; }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Hopp til innhold</a>
+    <main id="main">
+      <h1>Mål</h1>
+      <button type="button" style="min-width: 44px; min-height: 44px">Lagre</button>
+      <label style="display: block; min-height: 44px"><input type="checkbox"> Husk meg</label>
+      <p>Les <a href="/">vilkårene</a> før du går videre.</p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/zoom-200/fail.html` (a box that is half the screen tall and cuts off what it holds):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Zoom 200, fail</title></head>
+  <body>
+    <main>
+      <h1>Zoom</h1>
+      <div id="box" style="height: 50vh; overflow: hidden">
+        <div style="height: 250px">Tekst i en boks</div>
+      </div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/zoom-200/pass.html` (the same box, allowed to grow):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Zoom 200, pass</title></head>
+  <body>
+    <main>
+      <h1>Zoom</h1>
+      <div id="box" style="min-height: 50vh">
+        <div style="height: 250px">Tekst i en boks</div>
+      </div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/text-overlap/fail.html` (a span laid over its paragraph's text):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Text overlap, fail</title></head>
+  <body>
+    <main>
+      <h1>Overlapp</h1>
+      <p id="under" style="position: relative">Første tekst<span id="over" style="position: absolute; left: 0; top: 0">Andre tekst</span></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/layout/text-overlap/pass.html` (a heading that wraps at 320 px, bold text and a list, all in normal flow):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Text overlap, pass</title></head>
+  <body>
+    <main>
+      <h1 style="font-size: 2rem">Overskrift på to linjer som brytes på smal skjerm</h1>
+      <p>Avsnitt med <strong>uthevet</strong> tekst.</p>
+      <ul><li>En</li><li>To</li></ul>
+    </main>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the failing fixture-suite tests**
+
+In `packages/a11y/e2e/layout.spec.ts`, replace the import line
+
+```ts
+import { checkLayout, VIEWPORT } from "../src/checks/layout.ts";
+```
+
+with
+
+```ts
+import { checkLayout, undersizedTargets, VIEWPORT } from "../src/checks/layout.ts";
+```
+
+replace
+
+```ts
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted", "layout/text-spacing"];
+```
+
+with
+
+```ts
+const RULES_HERE = [
+  "layout/reflow",
+  "layout/reflow-excepted",
+  "layout/text-spacing",
+  "layout/target-44",
+  "layout/zoom-200",
+  "layout/text-overlap",
+];
+```
+
+and add at the end of the file:
+
+```ts
+test("a 32 px button is one target finding that names both widths", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/target-44/fail");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/target-44", "#add"],
+  ]);
+  expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
+});
+
+test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {
+  await page.goto("/layout/target-44/pass");
+  await page.addStyleTag({
+    content:
+      "#grow { width: 32px; height: 32px; padding: 0; } @media (min-width: 768px) { #grow { width: 44px; height: 44px; } }",
+  });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<button id="grow" type="button" aria-label="Mer">+</button>');
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/target-44", "#grow"],
+  ]);
+  expect(findings[0]?.message).toContain("at 320 px.");
+  expect(findings[0]?.message).not.toContain("1280");
+});
+
+test("a skip link, a link in a sentence and a checkbox in a 44 px label are not undersized", async ({
+  page,
+}) => {
+  await page.goto("/layout/target-44/pass");
+  expect(await undersizedTargets(page)).toEqual([]);
+});
+
+test("overlapping text names the other element and both widths", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/text-overlap/fail");
+  expect(findings.map((found) => [found.rule, found.target, found.message])).toEqual([
+    ["layout/text-overlap", "#over", "Its text overlaps the text of #under at 320 px and 1280 px."],
+  ]);
+});
+```
+
+- [ ] **Step 5: Run the fixture suite to see the new tests fail**
+
+Run in `packages/a11y`: `npx playwright test e2e/layout.spec.ts`
+Expected: FAIL. The import of `undersizedTargets` fails, so the whole file does not load. That is the red for this step; Task 9's and Task 10's tests come back in Step 8.
+
+- [ ] **Step 6: Add the three rules**
+
+In `packages/a11y/src/rules.ts`, add after `"layout/text-spacing"`:
+
+```ts
+  "layout/target-44": {
+    label: "house",
+    title: "Every standalone target is at least 44 by 44 px at 320 px and at 1280 px",
+  },
+  "layout/zoom-200": {
+    label: "warning",
+    title: "No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom",
+  },
+  "layout/text-overlap": { label: "warning", title: "No two pieces of text overlap" },
+```
+
+- [ ] **Step 7: Measure targets and overlaps, warn on zoom, and run all six rules**
+
+In `packages/a11y/src/checks/layout.ts`, replace the import
+
+```ts
+import type { Clip, OverflowRoot } from "../inpage.ts";
+```
+
+with
+
+```ts
+import { type Clip, installPageHelpers, type OverflowRoot } from "../inpage.ts";
+```
+
+Add after `spacingFindings`:
+
+```ts
+export interface Target {
+  target: string;
+  width: number;
+  height: number;
+}
+
+export interface Overlap {
+  target: string;
+  other: string;
+}
+
+// Runs inside the page, through page.evaluate, so it uses nothing from
+// outside its own braces. The standalone targets under 44 x 44 px at the
+// current viewport.
+function measureTargets(): Target[] {
+  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  const TARGETS =
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
+  const words = (el: Element | null): string =>
+    (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  // A link in running text: shown inline, in a block that holds more text
+  // than the link. A link alone in a paragraph is a standalone target.
+  const inRunningText = (el: Element): boolean => {
+    if (getComputedStyle(el).display !== "inline") return false;
+    let block = el.parentElement;
+    while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
+    return words(block).length > words(el).length;
+  };
+  // A click on a label activates its control, so the larger box counts.
+  const boxOf = (el: Element): DOMRect => {
+    let best = el.getBoundingClientRect();
+    for (const label of (el as Partial<HTMLInputElement>).labels ?? []) {
+      const box = label.getBoundingClientRect();
+      if (box.width * box.height > best.width * best.height) best = box;
+    }
+    return best;
+  };
+  const out: Target[] = [];
+  for (const el of document.querySelectorAll(TARGETS)) {
+    if (!rendered(el) || visuallyHidden(el) || el.matches(":disabled")) continue;
+    if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
+    const box = boxOf(el);
+    if (box.width === 0 || box.height === 0) continue;
+    const width = Math.round(box.width);
+    const height = Math.round(box.height);
+    if (width >= 44 && height >= 44) continue;
+    out.push({ target: selector(el), width, height });
+  }
+  return out;
+}
+
+// Runs inside the page. Text of two different elements whose line boxes
+// overlap by more than 2 px both ways, once per element.
+function findOverlaps(): Overlap[] {
+  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  // Enough for a long page; past it the rest is not read.
+  const LIMIT = 5000;
+  const boxes: Array<{ owner: Element; left: number; top: number; right: number; bottom: number }> =
+    [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node && boxes.length < LIMIT; node = walker.nextNode()) {
+    const owner = node.parentElement;
+    if (!owner || (node.textContent ?? "").trim() === "") continue;
+    if (!rendered(owner) || visuallyHidden(owner)) continue;
+    range.selectNodeContents(node);
+    for (const box of range.getClientRects()) {
+      if (box.width > 0 && box.height > 0) {
+        boxes.push({ owner, left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+      }
+    }
+  }
+  // Top to bottom, each box against the boxes still open at its top only.
+  boxes.sort((a, b) => a.top - b.top);
+  const found = new Map<string, Overlap>();
+  let open: typeof boxes = [];
+  for (const box of boxes) {
+    open = open.filter((other) => other.bottom > box.top + 2);
+    for (const other of open) {
+      if (other.owner === box.owner) continue;
+      const across = Math.min(other.right, box.right) - Math.max(other.left, box.left);
+      const down = Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top);
+      if (across <= 2 || down <= 2) continue;
+      // The element later in the document is the finding; the message names the other.
+      const follows = other.owner.compareDocumentPosition(box.owner) & Node.DOCUMENT_POSITION_FOLLOWING;
+      const later = follows ? box.owner : other.owner;
+      const earlier = follows ? other.owner : box.owner;
+      const target = selector(later);
+      if (!found.has(target)) found.set(target, { target, other: selector(earlier) });
+    }
+    open.push(box);
+  }
+  return [...found.values()];
+}
+
+// The targets under 44 x 44 px at the size the page is now. Plan 4's
+// audit() measures a scenario's state with it.
+export async function undersizedTargets(page: Page): Promise<Target[]> {
+  await installPageHelpers(page);
+  return page.evaluate(measureTargets);
+}
+
+// What two widths found, by element, in the order the widths are given.
+function perElement<T extends { target: string }>(
+  found: Array<[width: string, items: T[]]>,
+): Array<{ target: string; seen: Array<[string, T]> }> {
+  const byTarget = new Map<string, Array<[string, T]>>();
+  for (const [width, items] of found) {
+    for (const item of items) {
+      const seen = byTarget.get(item.target) ?? [];
+      byTarget.set(item.target, seen);
+      seen.push([width, item]);
+    }
+  }
+  return [...byTarget]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([target, seen]) => ({ target, seen }));
+}
+
+export function targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[] {
+  return perElement([
+    ["320 px", narrow],
+    ["1280 px", wide],
+  ]).map(({ target, seen }) => {
+    const sizes = seen.map(([width, size]) => `${size.width} × ${size.height} px at ${width}`);
+    return finding(
+      "layout/target-44",
+      where,
+      target,
+      `It measures ${sizes.join(" and ")}. A standalone target is at least 44 × 44 px.`,
+    );
+  });
+}
+
+export function zoomFindings(where: string, wide: Clip[], zoomed: Clip[]): Finding[] {
+  const reasons = new Reasons();
+  for (const clip of newlyClipped(wide, zoomed, lost)) {
+    reasons.add("layout/zoom-200", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
+  }
+  return reasons.findings(
+    where,
+    (_rule, list) =>
+      `At 640 × 360, the size of a 1280 × 720 screen at 200 % zoom, this element ${list.join(" and ")}. It does not at 1280 × 720.`,
+  );
+}
+
+export function overlapFindings(where: string, narrow: Overlap[], wide: Overlap[]): Finding[] {
+  return perElement([
+    ["320 px", narrow],
+    ["1280 px", wide],
+  ]).map(({ target, seen }) => {
+    const others = [...new Set(seen.map(([, pair]) => pair.other))].join(", ");
+    const widths = seen.map(([width]) => width).join(" and ");
+    return finding(
+      "layout/text-overlap",
+      where,
+      target,
+      `Its text overlaps the text of ${others} at ${widths}.`,
+    );
+  });
+}
+```
+
+Then replace `checkLayout` (as Task 10 left it) with:
+
+```ts
+// Runs in the primary theme only. Each read waits for the page to settle;
+// the page is back at 1280 x 720, with no extra style sheet, when this returns.
+export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const read = (): Promise<Clip[]> => page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const wide = await read();
+  const spaced = await withTextSpacing(page, read);
+  const wideTargets = await page.evaluate(measureTargets);
+  const wideOverlaps = await page.evaluate(findOverlaps);
+  const narrow = await atViewport(page, NARROW, async () => ({
+    facts: await page.evaluate(() => {
+      const helpers = globalThis.__wardA11y;
+      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+    }),
+    targets: await page.evaluate(measureTargets),
+    overlaps: await page.evaluate(findOverlaps),
+  }));
+  const zoomed = await atViewport(page, ZOOM, read);
+  return [
+    ...reflowFindings(ctx.where, narrow.facts, wide),
+    ...spacingFindings(ctx.where, wide, spaced),
+    ...targetFindings(ctx.where, narrow.targets, wideTargets),
+    ...zoomFindings(ctx.where, wide, zoomed),
+    ...overlapFindings(ctx.where, narrow.overlaps, wideOverlaps),
+  ];
+}
+```
+
+`measureTargets` and `findOverlaps` are handed to `page.evaluate` as functions, which Playwright sends as their source text. The `Target` and `Overlap` annotations inside them are erased by the TypeScript transform before that, as the annotations in `pageHelpers()` are. Neither function may call anything from the module, including `LOSS`, `perElement` or each other.
+
+- [ ] **Step 8: Run both test files to see them pass**
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`, then `npx playwright test e2e/layout.spec.ts`
+Expected: PASS, the unit file has 13 tests and the layout spec 23.
+
+- [ ] **Step 9: Make the consumer pages' links real targets, and see the consumer go red first**
+
+The consumer's two home pages each hold one link alone in a paragraph. That is a standalone target of 24 × 17 px, so with this task in place the `clean` variant must fail. Prove it, then fix the pages:
+
+Run in `packages/a11y`: `npm run test:a11y -- clean`
+Expected: `FAIL clean`, exit code 1, and the output tail holds `house rule  layout/target-44  body > main > p > a`.
+
+In `packages/a11y/fixtures/consumer/site/index.html`, replace
+
+```html
+    <main><h1>Forside</h1><p><a href="/about">Om</a></p></main>
+```
+
+with
+
+```html
+    <main><h1>Forside</h1><p><a href="/about" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Om</a></p></main>
+```
+
+In `packages/a11y/fixtures/consumer/site/en/index.html`, replace
+
+```html
+    <main><h1>Home</h1><p><a href="/en/about">About</a></p></main>
+```
+
+with
+
+```html
+    <main><h1>Home</h1><p><a href="/en/about" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">About</a></p></main>
+```
+
+If an earlier task in this plan changed either line, apply the same `style` to the link in the line as it stands and keep the rest of that task's change.
+
+- [ ] **Step 10: Add the responsive consumer variant**
+
+In `packages/a11y/fixtures/variants.mjs`, add after the `stored` function:
+
+```js
+// A header that swaps its links for a menu button below 768 px, re-rendered
+// by a matchMedia listener the way a React header is. The layout checks
+// resize the page; if they did not put it back at 1280 x 720, the route
+// would count a different number of tab stops at the end and fail as
+// suite/not-ready.
+const RESPONSIVE = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const wide = matchMedia("(min-width: 768px)");
+      const draw = () => {
+        document.querySelector("#top").innerHTML = wide.matches
+          ? '<a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      wide.addEventListener("change", draw);
+      draw();
+    </script>`,
+});
+```
+
+and add this entry at the end of `VARIANTS`:
+
+```js
+  {
+    name: "responsive-header",
+    files: { "site/index.html": RESPONSIVE },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/],
+  },
+```
+
+In `packages/a11y/test/meta.test.ts`, add one line to `GUARDS`, after the `"a test.only with CI set"` entry:
+
+```ts
+  "the layout checks leaving the page at another size": [
+    "fixtures/variants.mjs",
+    'name: "responsive-header"',
+  ],
+```
+
+- [ ] **Step 11: Prove the variant guards the restore**
+
+Run in `packages/a11y`: `npm run test:a11y -- clean responsive-header`
+Expected: `ok   clean`, `ok   responsive-header`, `2 variants ok`.
+
+Then break the restore on purpose: in `src/checks/layout.ts`, comment out the two lines inside `atViewport`'s `finally` (`await page.setViewportSize(VIEWPORT);` and the `settle` after it), and run `npm run test:a11y -- responsive-header` again.
+Expected: `FAIL responsive-header`, exit code 1, and the output tail holds `suite/not-ready: / had 3 tab stops when its checks started and 1 when they ended`.
+
+Put the two lines back and run `npm run test:a11y -- responsive-header` once more: `ok`. `git diff packages/a11y/src/checks/layout.ts` after this step shows only this task's changes.
+
+- [ ] **Step 12: Run everything**
+
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts src/rules.ts test/layout.test.ts test/meta.test.ts e2e/layout.spec.ts fixtures/variants.mjs`, then `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count + 4, all pass, the meta-test included (three new rules with both pages, one new guard). `npm run test:e2e` is the previous count + 10, all pass. `npm run test:a11y` ends with one more variant than before this task, all ok.
+
+Then run the invisible-character check from the global constraints (this task touched `src/rules.ts`) and expect no output. The `×` in the messages is U+00D7, a visible character, and the check does not look for it.
+
+In the Ward root: `npm run lint && npm test`, both green and unchanged.
+
+If a failing page reports a second rule, fix the page, not the check. If `responsive-header` fails with `suite/not-ready` while `atViewport` is intact, the wait after the resize is too short for the page's own listener: that is a finding to report with the output, not a test to loosen.
+
+- [ ] **Step 13: Commit**
+
+```bash
+git add packages/a11y/src/checks/layout.ts packages/a11y/src/rules.ts packages/a11y/test/layout.test.ts packages/a11y/test/meta.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/fixtures/site/layout/target-44 packages/a11y/fixtures/site/layout/zoom-200 packages/a11y/fixtures/site/layout/text-overlap packages/a11y/fixtures/consumer/site/index.html packages/a11y/fixtures/consumer/site/en/index.html packages/a11y/fixtures/variants.mjs
+git commit -m "Add the 44 px target, zoom and text overlap checks, and prove the layout checks put a responsive page back"
+```
 
 ---
 
