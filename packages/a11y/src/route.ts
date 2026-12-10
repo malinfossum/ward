@@ -5,10 +5,10 @@ import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { installPageHelpers, pageState } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
-import { normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
+import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, writeRecord } from "./records.ts";
 import { ATTACHMENT, failureMessage, type RouteReport } from "./report.ts";
-import { type Finding, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
+import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
 interface Check {
   name: string;
@@ -28,7 +28,7 @@ const READY_GAP = 500;
 function notFoundError(route: string, selector: string): RunError {
   return new RunError(
     "suite/not-found",
-    `${route} rendered the not-found view (${selector}). The server answered 200, so the route is listed and does not exist.`,
+    `${oneLine(route)} rendered the not-found view (${selector}). The server answered 200, so the route is listed and does not exist.`,
   );
 }
 
@@ -73,7 +73,7 @@ export async function waitUntilReady(
       }
       throw new RunError(
         "suite/not-ready",
-        `${route} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
+        `${oneLine(route)} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
       );
     }
     return (await page.evaluate(pageState)).stops;
@@ -106,7 +106,7 @@ export async function assertStillReady(
     : "Add a ready selector for this route in playwright.a11y.config.ts.";
   throw new RunError(
     "suite/not-ready",
-    `${route} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. ${advice}`,
+    `${oneLine(route)} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. ${advice}`,
   );
 }
 
@@ -117,6 +117,7 @@ export async function runRoute(
   route: string,
 ): Promise<void> {
   const options = getRunOptions();
+  const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
   const where = normalizeRoute(route);
   const configDir = dirname(testInfo.config.configFile ?? "");
@@ -136,11 +137,11 @@ export async function runRoute(
   // The not-found page is a page of the build, listed like any other. It
   // renders the not-found view by design, and some preview servers answer 404
   // for it, so it alone may do both.
-  const isNotFoundPage = where === "/404";
+  const notFoundPage = isNotFoundPage(route);
   const status = response?.status();
-  if (status !== 200 && !(isNotFoundPage && status === 404)) {
+  if (status !== 200 && !(notFoundPage && status === 404)) {
     throw new Error(
-      `ward-a11y: ${route} answered ${status ?? "nothing"}. A listed route must answer 200.`,
+      `ward-a11y: ${shown} answered ${status ?? "nothing"}. A listed route must answer 200.`,
     );
   }
   // A client router redirects or renders its not-found view after the load
@@ -149,21 +150,21 @@ export async function runRoute(
     page,
     readyFor(options, route),
     route,
-    isNotFoundPage ? undefined : options.notFound,
+    notFoundPage ? undefined : options.notFound,
   );
   const landed = routeOfUrl(page.url());
   if (landed !== where) {
     throw new Error(
-      `ward-a11y: ${route} ended on ${landed}. A listed route must stay on its own URL.`,
+      `ward-a11y: ${shown} ended on ${landed}. A listed route must stay on its own URL.`,
     );
   }
   const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
   if (theme !== meta.theme) {
     throw new Error(
-      `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${route}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
+      `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
     );
   }
-  if (!isNotFoundPage && options.notFound && (await page.locator(options.notFound).count()) > 0) {
+  if (!notFoundPage && options.notFound && (await page.locator(options.notFound).count()) > 0) {
     throw notFoundError(route, options.notFound);
   }
 
@@ -181,7 +182,7 @@ export async function runRoute(
   const title = await page.title();
   await assertStillReady(page, stops, route, readyFor(options, route) !== undefined);
   if (routeOfUrl(page.url()) !== where) {
-    throw new Error(`ward-a11y: ${route} left its own URL while its checks ran.`);
+    throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }
 
   // The setup has already refused a baseline file with errors; here it is only read.

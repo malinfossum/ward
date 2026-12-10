@@ -25,3 +25,9 @@ export function routeOfUrl(url: string): string {
     return normalizeRoute(pathname);
   }
 }
+
+// The not-found page of a build: 404.html, or one per language (en/404.html).
+// It renders the not-found view by design, so it is exempt from that check.
+export function isNotFoundPage(route: string): boolean {
+  return normalizeRoute(route).split("/").pop() === "404";
+}

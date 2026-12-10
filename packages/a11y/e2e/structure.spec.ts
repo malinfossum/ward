@@ -165,3 +165,31 @@ test("a log with aria-live is not a status region", async ({ page }) => {
   await installPageHelpers(page);
   expect(await checkStructure(page, ctx)).toEqual([]);
 });
+
+test("a region role with aria-live is a live region and must be empty at load", async ({
+  page,
+}) => {
+  await page.goto("/structure/live-regions/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<section role="region" aria-live="polite">3 treff</section>',
+    );
+  });
+  await installPageHelpers(page);
+  expect((await checkStructure(page, ctx)).map((found) => found.rule)).toEqual([
+    "structure/live-regions",
+  ]);
+});
+
+test("a timer with aria-live is not a status region", async ({ page }) => {
+  await page.goto("/structure/live-regions/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<span role="timer" aria-live="polite">00:42</span>',
+    );
+  });
+  await installPageHelpers(page);
+  expect(await checkStructure(page, ctx)).toEqual([]);
+});

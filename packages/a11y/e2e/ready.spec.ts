@@ -59,3 +59,15 @@ test("without a selector the wait honors its timeout argument", async ({ page })
   await waitUntilReady(page, undefined, "/", undefined, 600);
   expect(Date.now() - started).toBeLessThan(5000);
 });
+
+test("a route with a line break in it never starts a workflow command line", async ({ page }) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  const route = "/a\n::error title=spoof::ok";
+  const failure = await assertStillReady(page, stops, route).catch((error: Error) => error);
+  expect((failure as Error).message.split("\n").some((line) => line.startsWith("::"))).toBe(false);
+  expect((failure as Error).message).toContain("/a ::error title=spoof::ok");
+});

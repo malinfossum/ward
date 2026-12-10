@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeRoute, routeOfUrl, sameWhere } from "../src/paths.ts";
+import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "../src/paths.ts";
 
 test("one route written five ways is one route", () => {
   for (const form of ["/about", "/about/", "/about.html", "/about/index.html", "/about?x=1#top"]) {
@@ -33,4 +33,13 @@ test("a page URL turns into the route as it is written, decoded", () => {
 
 test("a pathname that does not decode is compared as it is", () => {
   assert.equal(routeOfUrl("http://localhost:4173/50%"), "/50%");
+});
+
+test("a not-found page is a page whose last segment is 404", () => {
+  for (const route of ["/404", "/en/404", "/nb/404.html", "/404/"]) {
+    assert.equal(isNotFoundPage(route), true, route);
+  }
+  for (const route of ["/404-help", "/about", "/", "/404/about"]) {
+    assert.equal(isNotFoundPage(route), false, route);
+  }
 });

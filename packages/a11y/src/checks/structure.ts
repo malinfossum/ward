@@ -28,11 +28,9 @@ export async function checkStructure(page: Page, ctx: CheckContext): Promise<Fin
     const regions = [...document.querySelectorAll(live)]
       .filter(rendered)
       .filter((el) => el.getAttribute("aria-live") !== "off")
-      // A log, timer or marquee is not a status or alert region, whatever aria-live says.
-      .filter((el) => {
-        const role = el.getAttribute("role");
-        return role === null || role === "status" || role === "alert";
-      })
+      // A log, timer or marquee is not a status or alert region, whatever
+      // aria-live says. Any other element with aria-live is decided by it.
+      .filter((el) => !["log", "timer", "marquee"].includes(el.getAttribute("role") ?? ""))
       .map((el) => {
         // An explicit aria-live decides the politeness over the role.
         const explicit = el.getAttribute("aria-live");

@@ -103,16 +103,24 @@ export const VARIANTS = [
       "playwright.a11y.config.ts": config({
         ...BASE,
         notFound: "#not-found",
-        languages: { ...BASE.languages, nb: { routes: ["/", "/about", "/søk", "/404"] } },
+        languages: {
+          nb: { routes: ["/", "/about", "/søk", "/404"] },
+          en: { routes: ["/en/", "/en/about", "/en/404"] },
+        },
       }),
       "site/søk.html": page({ title: "Søk", body: "<main><h1>Søk</h1></main>" }),
+      "site/en/404.html": page({
+        lang: "en",
+        title: "Page not found",
+        body: '<main><h1>Page not found</h1><p id="not-found">No such page.</p></main>',
+      }),
       "site/404.html": page({
         title: "Fant ikke siden",
         body: '<main><h1>Fant ikke siden</h1><p id="not-found">Siden finnes ikke.</p></main>',
       }),
     },
     exit: 0,
-    output: [/\b14 passed\b/],
+    output: [/\b16 passed\b/],
   },
   {
     name: "theme-ignored",

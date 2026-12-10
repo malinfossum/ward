@@ -157,3 +157,24 @@ test("an entry for a route that no test ran is still stale", () => {
   assert.equal(errors.length, 1);
   assert.match(errors[0] ?? "", /\/gone structure\/one-h1 html matches no finding/);
 });
+
+test("a route with a line break and :: in it never starts a line with ::", () => {
+  const where = "/a\n::error title=spoof::ok";
+  const wide: ExpectedRoute[] = [{ project: "dark-nb", lang: "nb", where }];
+  const incomplete = wholeRun({ expected: wide, records: [], entries: [], ci: true });
+  const unlisted = wholeRun({
+    expected: [],
+    records: [record({ where, title: "Om" }), record({ where: "/b", title: "Om" })],
+    entries: [],
+    ci: true,
+  });
+  for (const text of [...incomplete.errors, ...unlisted.errors]) {
+    assert.equal(
+      text.split("\n").some((line) => line.startsWith("::")),
+      false,
+      text,
+    );
+  }
+  assert.equal(incomplete.errors.length, 1);
+  assert.ok(unlisted.errors.length > 0);
+});

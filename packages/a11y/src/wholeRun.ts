@@ -63,7 +63,7 @@ export function wholeRun({ expected, records, entries, ci }: WholeRunInput): {
     }
     return {
       errors: [
-        `This run is incomplete: ${ran}. The first one missing is ${first?.where} in ${first?.project}. In CI every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
+        `This run is incomplete: ${ran}. The first one missing is ${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}. In CI every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
       ],
       notes: [],
     };
@@ -86,7 +86,7 @@ export function wholeRun({ expected, records, entries, ci }: WholeRunInput): {
   }
   for (const found of unlisted) {
     errors.push(
-      `${found.where}: ${labelText(found)}  ${found.rule}  ${oneLine(found.message)} Fix: ${found.help}`,
+      `${oneLine(found.where)}: ${labelText(found)}  ${found.rule}  ${oneLine(found.message)} Fix: ${found.help}`,
     );
   }
   // An entry for a rule that never ran on its route is not stale: the route
