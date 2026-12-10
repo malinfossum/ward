@@ -4,7 +4,7 @@ import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
 import { type A11yOptions, getRunOptions } from "./options.ts";
 import { pagesInBuild, unlistedPages } from "./pages.ts";
-import { clearRecords, readBaselineText } from "./records.ts";
+import { clearRecords, markRefused, readBaselineText } from "./records.ts";
 import { annotate } from "./report.ts";
 import { oneLine } from "./rules.ts";
 import { versionWarning } from "./version.ts";
@@ -46,6 +46,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     for (const line of problems) console.log(annotate("error", line));
   }
   if (problems.length > 0) {
+    markRefused(configDir);
     throw new Error(`ward-a11y cannot start:\n${problems.map((line) => `  - ${line}`).join("\n")}`);
   }
 }

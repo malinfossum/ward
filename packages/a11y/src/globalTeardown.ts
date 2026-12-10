@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
 import { expectedRoutes, getRunOptions } from "./options.ts";
-import { readBaselineText, readRecords } from "./records.ts";
+import { readBaselineText, readRecords, wasRefused } from "./records.ts";
 import { annotate } from "./report.ts";
 import { wholeRun } from "./wholeRun.ts";
 
@@ -10,6 +10,8 @@ import { wholeRun } from "./wholeRun.ts";
 // tests all passed (test/mechanics.test.ts holds Playwright to that).
 export default async function globalTeardown(config: FullConfig): Promise<void> {
   const configDir = dirname(config.configFile ?? "");
+  // Playwright runs this after a refused setup too. The setup has said why.
+  if (wasRefused(configDir)) return;
   const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
   const { errors, notes } = wholeRun({
     expected: expectedRoutes(getRunOptions()),

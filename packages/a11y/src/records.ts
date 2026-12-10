@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RouteReport } from "./report.ts";
 
@@ -42,6 +42,19 @@ export function readRecords(configDir: string): RunRecord[] {
 
 export function clearRecords(configDir: string): void {
   rmSync(recordsDir(configDir), { recursive: true, force: true });
+}
+
+const REFUSED = ".refused";
+
+// Left by the setup when it refuses to start. Playwright runs the teardown
+// after a failed setup too, and a run that never began is not an incomplete one.
+export function markRefused(configDir: string): void {
+  mkdirSync(recordsDir(configDir), { recursive: true });
+  writeFileSync(join(recordsDir(configDir), REFUSED), "");
+}
+
+export function wasRefused(configDir: string): boolean {
+  return existsSync(join(recordsDir(configDir), REFUSED));
 }
 
 // The text of a11y-baseline.json next to the config, or null when there is no file.

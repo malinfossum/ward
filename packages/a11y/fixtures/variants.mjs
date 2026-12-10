@@ -179,9 +179,10 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
   {
     name: "expired-entry",
     files: { "a11y-baseline.json": baseline({ expires: day(-1) }) },
+    env: { CI: "1" },
     exit: 1,
     output: [/ward-a11y cannot start/, /expired on \d{4}-\d{2}-\d{2}/],
-    absent: [/\d+ passed/],
+    absent: [/\d+ passed/, /This run is incomplete/, /whole-run checks skipped/],
   },
   {
     name: "unlisted-page",
