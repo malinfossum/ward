@@ -341,7 +341,7 @@ element fails.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `layout/reflow` | WCAG 1.4.10 | at 320 px, content outside the excepted kinds makes the page scroll sideways, passes the viewport's right edge, or is clipped |
+| `layout/reflow` | WCAG 1.4.10 | at 320 px, content outside the excepted kinds makes the page scroll sideways, passes the viewport's right edge, or is clipped; a clip counts only when it is new at 320 px compared with 1280 px |
 | `layout/reflow-excepted` | warning | the same, caused only by excepted content |
 | `layout/text-spacing` | WCAG 1.4.12 | content that was not clipped before is clipped with the WCAG text-spacing override applied |
 | `layout/target-44` | house rule | a standalone target is under 44 × 44 px at 320 px or at 1280 px, measured on the element the pointer hits; links in running text are exempt |
@@ -355,7 +355,9 @@ visually hidden text, `text-overflow: ellipsis`, line clamp.
 **Excepted kinds.** WCAG 1.4.10 excepts content that needs two dimensions. The package treats
 these as excepted: a data `table` (not the text around it), `img`, `svg`, `video`, `canvas`, `pre`,
 an element with `role="toolbar"`, and the panels of a horizontal scroller when each panel fits
-320 px. A finding inside one is the warning, because the package cannot judge whether that table
+320 px. A clipping (`overflow: hidden`) carousel counts as such a scroller when one panel shows
+whole, no content straddles the edge, and a carousel signal is present: full-width panels, scroll
+snapping, or an `aria-roledescription` naming a carousel or slide. A finding inside one is the warning, because the package cannot judge whether that table
 or image really needs its width.
 
 **Text spacing compares before and after.** The criterion is about content lost by setting the
