@@ -191,6 +191,34 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     output: [/\b10 passed\b/],
   },
   {
+    name: "client-redirect",
+    // A client router that sends /about on to / after the load. The route
+    // fails with the package's own words, never Playwright's context error.
+    files: {
+      "site/about/index.html": page({
+        body: '<main><h1>Om</h1><p>Tekst.</p></main><script>setTimeout(() => location.replace("/"), 200);</script>',
+      }),
+    },
+    exit: 1,
+    output: [/ward-a11y: \/about ended on \/\. A listed route must stay on its own URL\./],
+    absent: [/Execution context was destroyed/],
+  },
+  {
+    name: "scenario-mjs",
+    // A scenario in a .mjs file runs like one in .spec.ts: once per language
+    // in the primary theme, so 2 more tests than clean's 10.
+    files: {
+      "e2e/a11y/extra.spec.mjs": `import { expect, test } from "@malinfossum/ward-a11y";
+
+test("a scenario in a .mjs file runs", async ({ a11y }) => {
+  expect(["nb", "en"]).toContain(a11y.lang);
+});
+`,
+    },
+    exit: 0,
+    output: [/\b12 passed\b/],
+  },
+  {
     name: "stale-entry",
     files: { "a11y-baseline.json": baseline() },
     env: { GITHUB_ACTIONS: "true" },

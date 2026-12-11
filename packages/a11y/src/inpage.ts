@@ -12,13 +12,26 @@ declare global {
 // Runs inside the page. It is sent as text, so it must not use anything from
 // outside its own braces.
 function pageHelpers(): PageHelpers {
-  // A selector that matches exactly this element: the nearest unique id, or a
-  // path of tag names from body. One baseline entry covers one element.
+  // An id a library generates while rendering shifts when a component is
+  // added earlier in the tree, so a target built from it stops matching on
+  // the next build. React's useId writes ":r3:" in 18 and 19.0, "«r3»" in
+  // 19.1 and "_r_3_" since 19.2 (R for an id from the server, H and a number
+  // for a second id in one component, the number in base 32). Radix, Headless
+  // UI and React Aria put their name in front of theirs. The useId forms must
+  // not follow a letter or digit, so a hand-written id like "nav:rail:" is
+  // not read as generated.
+  const GENERATED_ID =
+    /^(?:radix-|headlessui-|react-aria)|(?<![A-Za-z0-9]):[rR][0-9a-vH]*:|(?<![A-Za-z0-9])«[rR][0-9a-vH]*»|(?<![A-Za-z0-9])_[rR]_[0-9a-vH]+_/;
+
+  // A selector that matches exactly this element: the nearest unique id that
+  // no library generated, or a path of tag names from body. One baseline
+  // entry covers one element.
   function selector(el: Element): string {
     const parts: string[] = [];
     let node: Element | null = el;
     while (node && node !== document.documentElement && node !== document.body) {
-      const id = node.id === "" ? "" : `#${CSS.escape(node.id)}`;
+      const own = node.id !== "" && !GENERATED_ID.test(node.id);
+      const id = own ? `#${CSS.escape(node.id)}` : "";
       if (id !== "" && document.querySelectorAll(id).length === 1) {
         parts.unshift(id);
         return parts.join(" > ");
@@ -27,7 +40,10 @@ function pageHelpers(): PageHelpers {
       const twins = [...(node.parentElement?.children ?? [])].filter(
         (child) => child.localName === tag,
       );
-      parts.unshift(twins.length > 1 ? `${tag}:nth-of-type(${twins.indexOf(node) + 1})` : tag);
+      // A custom element's name may hold characters a selector reads as
+      // syntax: x-a.b is the tag x-a with the class b unless it is escaped.
+      const name = CSS.escape(tag);
+      parts.unshift(twins.length > 1 ? `${name}:nth-of-type(${twins.indexOf(node) + 1})` : name);
       node = node.parentElement;
     }
     parts.unshift(node === document.documentElement ? "html" : "body");
@@ -51,9 +67,10 @@ export async function installPageHelpers(page: Page): Promise<void> {
 // take focus by Tab right now. The count is a signal that the page has stopped
 // changing, not the keyboard walk.
 export function pageState(): { hasMain: boolean; stops: number } {
-  // The first main that is rendered: a hidden one is not a landmark.
+  // The first main landmark that is rendered, as <main> or role="main": a
+  // hidden one is not a landmark.
   const main =
-    [...document.querySelectorAll("main")].find((el) =>
+    [...document.querySelectorAll<HTMLElement>('main, [role="main"]')].find((el) =>
       el.checkVisibility({ visibilityProperty: true }),
     ) ?? null;
   const hasMain =

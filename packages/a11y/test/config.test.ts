@@ -10,13 +10,16 @@ const options = {
   languages: { nb: { routes: ["/", "/about"] }, en: { routes: ["/en/"] } },
 };
 
+// A scenario may be written in TypeScript or JavaScript, as a module either way.
+const SCENARIOS = ["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.mjs"];
+
 test("one project per theme and language, and only the first theme runs the scenarios", () => {
   const config = defineA11yConfig(options);
   assert.deepEqual(
     config.projects?.map((project) => [project.name, project.testMatch, project.metadata]),
     [
-      ["dark-nb", "**/*.spec.ts", { theme: "dark", lang: "nb", primary: true }],
-      ["dark-en", "**/*.spec.ts", { theme: "dark", lang: "en", primary: true }],
+      ["dark-nb", SCENARIOS, { theme: "dark", lang: "nb", primary: true }],
+      ["dark-en", SCENARIOS, { theme: "dark", lang: "en", primary: true }],
       ["light-nb", "**/suite.spec.ts", { theme: "light", lang: "nb", primary: false }],
       ["light-en", "**/suite.spec.ts", { theme: "light", lang: "en", primary: false }],
     ],

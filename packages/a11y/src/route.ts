@@ -32,6 +32,30 @@ function notFoundError(route: string, selector: string): RunError {
   );
 }
 
+// The not-found view counts only when it shows: an app may keep it in the
+// DOM, hidden, on every route.
+export async function showsNotFound(page: Page, selector: string): Promise<boolean> {
+  return (await page.locator(selector).filter({ visible: true }).count()) > 0;
+}
+
+const contextDestroyed = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes("Execution context was destroyed");
+
+// Runs fn in the page. A client redirect that lands while fn runs destroys
+// the page's context mid-call; then the read waits for the new page and runs
+// again there, so the route fails on the URL check with the package's own
+// words and never with Playwright's context error.
+export async function readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.evaluate(fn);
+    } catch (error) {
+      if (!contextDestroyed(error) || attempt >= 3) throw error;
+      await page.waitForLoadState("load");
+    }
+  }
+}
+
 // The rule ids a check group owns, by the group's name.
 const rulesOf = (group: string): string[] =>
   Object.keys(RULES).filter(
@@ -68,7 +92,7 @@ export async function waitUntilReady(
       await page.locator(selector).first().waitFor({ state: "attached", timeout });
     } catch (error) {
       if (!(error instanceof errors.TimeoutError)) throw error;
-      if (notFound && (await page.locator(notFound).count()) > 0) {
+      if (notFound && (await showsNotFound(page, notFound))) {
         throw notFoundError(route, notFound);
       }
       throw new RunError(
@@ -76,18 +100,18 @@ export async function waitUntilReady(
         `${oneLine(route)} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
       );
     }
-    return (await page.evaluate(pageState)).stops;
+    return (await readPage(page, pageState)).stops;
   }
   const deadline = Date.now() + timeout;
   let previous = -1;
   while (Date.now() < deadline) {
-    const { hasMain, stops } = await page.evaluate(pageState);
+    const { hasMain, stops } = await readPage(page, pageState);
     if (hasMain && stops === previous) return stops;
     previous = hasMain ? stops : -1;
     await page.waitForTimeout(READY_GAP);
   }
   // A page that never renders a main falls through to structure/main.
-  return (await page.evaluate(pageState)).stops;
+  return (await readPage(page, pageState)).stops;
 }
 
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
@@ -99,7 +123,7 @@ export async function assertStillReady(
   route: string,
   hasReady = false,
 ): Promise<void> {
-  const now = (await page.evaluate(pageState)).stops;
+  const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
   const advice = hasReady
     ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
@@ -165,7 +189,7 @@ export async function runRoute(
       `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
     );
   }
-  if (!notFoundPage && options.notFound && (await page.locator(options.notFound).count()) > 0) {
+  if (!notFoundPage && options.notFound && (await showsNotFound(page, options.notFound))) {
     throw notFoundError(route, options.notFound);
   }
 

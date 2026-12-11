@@ -20,6 +20,10 @@ const sibling = (name: string): string => {
 // Where "npm run preview" serves the production build: vite preview's port.
 export const PREVIEW_URL = "http://localhost:4173";
 
+// A scenario may be written in TypeScript or JavaScript, as a module either
+// way. Other themes run the route tests only.
+const SCENARIO_FILES = ["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.mjs"];
+
 // Turns my options into a Playwright config. Each theme and language pair is
 // a project; the first theme is the primary one and the only one that runs
 // the hand-written scenarios.
@@ -58,7 +62,7 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
         name: projectName(theme, lang),
         metadata: { theme, lang, primary: theme === primary } satisfies ProjectMeta,
         grepInvert: otherLanguages(lang),
-        testMatch: theme === primary ? "**/*.spec.ts" : "**/suite.spec.ts",
+        testMatch: theme === primary ? [...SCENARIO_FILES] : "**/suite.spec.ts",
         use: { colorScheme: theme === "light" ? ("light" as const) : ("dark" as const) },
       })),
     ),

@@ -12,7 +12,7 @@ export async function checkMain(page: Page, ctx: CheckContext): Promise<Finding[
       "structure/main",
       ctx.where,
       "main",
-      "The page rendered no <main> with content, so nothing else on it was checked.",
+      'The page rendered no main landmark (<main> or role="main") with content, so nothing else on it was checked.',
     ),
   ];
 }
