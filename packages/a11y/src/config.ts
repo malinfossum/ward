@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { PlaywrightTestConfig } from "@playwright/test";
+import { VIEWPORT } from "./checks/layout.ts";
 import {
   type A11yOptions,
   isCI,
@@ -80,7 +81,8 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
       browserName: "chromium",
       // My own PC reports reduced motion by default, so it is set, never inherited.
       reducedMotion: "reduce",
-      viewport: { width: 1280, height: 720 },
+      // The layout checks resize the page and always put it back to this size.
+      viewport: VIEWPORT,
       launchOptions: { args: ["--disable-lcd-text"] },
       trace: "retain-on-failure",
     },

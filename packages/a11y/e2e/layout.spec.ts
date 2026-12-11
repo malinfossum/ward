@@ -1,0 +1,153 @@
+import { expect, type Page, test } from "@playwright/test";
+import { atViewport, checkLayout, NARROW, VIEWPORT } from "../src/checks/layout.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers, pageState } from "../src/inpage.ts";
+import type { Finding } from "../src/rules.ts";
+
+const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
+
+async function findingsOn(page: Page, path: string): Promise<Finding[]> {
+  await page.goto(path);
+  await installPageHelpers(page);
+  return checkLayout(page, ctx);
+}
+
+async function rulesOn(page: Page, path: string): Promise<string[]> {
+  return [...new Set((await findingsOn(page, path)).map((found) => found.rule))];
+}
+
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/fail`)).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("a long URL is one reflow finding on its paragraph", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/reflow/fail");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([["layout/reflow", "#long"]]);
+  expect(findings[0]?.message).toContain("passes the right edge");
+});
+
+test("a page that hides its sideways overflow on body still fails layout/reflow", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.addStyleTag({ content: "body { overflow-x: hidden; }" });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<div id="wide" style="width: 600px">Bred boks</div>');
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([["layout/reflow", "#wide"]]);
+});
+
+test("a table in a sideways scroller is a warning, a paragraph in one fails", async ({ page }) => {
+  await page.goto("/layout/reflow-excepted/pass");
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML(
+      "beforeend",
+      `<div id="table-wrap" style="overflow-x: auto"><table><tr>${'<td style="white-space: nowrap">Innlandet fylkeskommune</td>'.repeat(4)}</tr></table></div>
+       <div id="text-wrap" style="overflow-x: auto"><p style="white-space: nowrap">Denne setningen er altfor lang til en smal skjerm.</p></div>`,
+    );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["layout/reflow", "wcag", "#text-wrap"],
+    ["layout/reflow-excepted", "warning", "#table-wrap"],
+  ]);
+});
+
+test("after the layout checks the page is back at 1280 x 720 with the same tab stops", async ({
+  page,
+}) => {
+  await page.goto("/responsive");
+  await installPageHelpers(page);
+  const before = await page.evaluate(pageState);
+  await checkLayout(page, ctx);
+  expect(page.viewportSize()).toEqual(VIEWPORT);
+  expect(await page.evaluate(() => innerWidth)).toBe(VIEWPORT.width);
+  expect(await page.evaluate(pageState)).toEqual(before);
+});
+
+test("atViewport puts back the size it found, not a constant", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/layout/reflow/pass");
+  const inside = await atViewport(page, NARROW, async () => page.viewportSize());
+  expect(inside).toEqual(NARROW);
+  expect(page.viewportSize()).toEqual({ width: 375, height: 667 });
+});
+
+test("the 320 px read waits for a header that re-renders 200 ms after the resize", async ({
+  page,
+}) => {
+  await page.goto("/responsive-debounced");
+  const before = await page.evaluate(pageState);
+  const menu = await atViewport(page, NARROW, () =>
+    page.evaluate(() => document.querySelector("#top button") !== null),
+  );
+  expect(menu).toBe(true);
+  // And the same header as before once the size is back.
+  expect(await page.evaluate(pageState)).toEqual(before);
+});
+
+test("an off-canvas drawer and a toast faded to opacity 0 are no reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<nav id="drawer" style="position: fixed; top: 0; right: 0; width: 280px; height: 100%; transform: translateX(100%)"><p>Meny</p></nav>' +
+        '<div id="toast" style="position: fixed; bottom: 0; left: 0; width: 600px; opacity: 0">Lagret.</div>',
+    );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.rule === "layout/reflow")).toEqual([]);
+});
+
+test("a decoration that bleeds off the edge under body overflow-x hidden is no reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.addStyleTag({ content: "body { overflow-x: hidden; }" });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="glow" aria-hidden="true" style="position: absolute; top: 0; right: -200px; width: 400px; height: 200px; background: radial-gradient(#345, transparent)"></div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.rule === "layout/reflow")).toEqual([]);
+});
+
+test("a scroller whose list items each fit 320 px is a warning, never a reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div id="cards" style="overflow-x: auto"><ul style="display: flex; gap: 16px; margin: 0; padding: 0; list-style: none">${'<li style="flex: 0 0 260px">Kort</li>'.repeat(4)}</ul></div>`,
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow-excepted", "#cards"],
+  ]);
+});

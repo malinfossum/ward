@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Responsive, debounced</title>
+    <style>
+      header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <main><h1>Responsive</h1><p>Tekst.</p></main>
+    <script>
+      const draw = () => {
+        document.querySelector("#top").innerHTML = innerWidth >= 768
+          ? '<a href="/">Forside</a> <a href="/responsive">Responsive</a> <a href="/layout/reflow/pass">Reflow</a>'
+          : '<button type="button">Meny</button>';
+      };
+      let timer;
+      addEventListener("resize", () => {
+        clearTimeout(timer);
+        timer = setTimeout(draw, 200);
+      });
+      draw();
+    </script>
+  </body>
+</html>

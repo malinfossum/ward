@@ -42,6 +42,15 @@ export const RULES = {
     title: "Email, phone and password fields say what they ask for",
   },
   "forms/paste-blocked": { label: "house", title: "Password fields accept a paste" },
+  "layout/reflow": {
+    label: "wcag",
+    criterion: "1.4.10",
+    title: "Content reflows at 320 px without scrolling sideways or being cut off",
+  },
+  "layout/reflow-excepted": {
+    label: "warning",
+    title: "Content that may need two dimensions scrolls sideways or is cut off at 320 px",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

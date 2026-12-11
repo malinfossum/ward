@@ -1,8 +1,28 @@
 import type { Page } from "@playwright/test";
 
+// An element that cuts off or scrolls its content, on one axis.
+export interface Clip {
+  target: string;
+  axis: "x" | "y";
+  // hidden: cut off. scroll: reachable by scrolling inside the element.
+  // ellipsis and clamp: cut off on purpose, with a visible sign.
+  kind: "hidden" | "scroll" | "ellipsis" | "clamp";
+  // Inside, or caused only by, content WCAG 1.4.10 lets need two dimensions.
+  excepted: boolean;
+}
+
+// An element that passes the right edge of the viewport while its parent does not.
+export interface OverflowRoot {
+  target: string;
+  excepted: boolean;
+}
+
 export interface PageHelpers {
   selector(el: Element): string;
   rendered(el: Element): boolean;
+  visuallyHidden(el: Element): boolean;
+  clippedNow(): Clip[];
+  overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean };
 }
 
 declare global {
@@ -54,7 +74,183 @@ function pageHelpers(): PageHelpers {
     return el.checkVisibility({ visibilityProperty: true });
   }
 
-  return { selector, rendered };
+  // The .sr-only pattern, on the element or an ancestor: a box of at most
+  // 1 x 1 px that hides its overflow, or a clip that shows nothing. A screen
+  // reader reads it and the eye is not meant to see it, so it is neither a
+  // target nor lost content.
+  function visuallyHidden(el: Element): boolean {
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
+        return true;
+      }
+      const box = node.getBoundingClientRect();
+      const hides = style.overflowX !== "visible" || style.overflowY !== "visible";
+      if (box.width <= 1 && box.height <= 1 && hides) return true;
+    }
+    return false;
+  }
+
+  // WCAG 1.4.10 excepts content that needs two dimensions. A finding caused
+  // only by one of these is a warning: I cannot tell whether it needs the width.
+  const EXCEPTED =
+    'table:not([role="presentation"]):not([role="none"]), img, svg, video, canvas, pre, [role="toolbar"]';
+  const NARROWEST = 320;
+  // A text field scrolls its own value, and an svg is excepted as a whole.
+  const UNREAD = "input, select, textarea, iframe, option";
+
+  const insideSvg = (el: Element): boolean => el.localName !== "svg" && el.closest("svg") !== null;
+  const unread = (el: Element): boolean => el.matches(UNREAD) || insideSvg(el);
+
+  // How wide an element's content is: its box, or what spills out of it.
+  function extent(el: Element): number {
+    const box = el.getBoundingClientRect();
+    return getComputedStyle(el).overflowX === "visible"
+      ? Math.max(box.width, el.scrollWidth)
+      : box.width;
+  }
+
+  function exceptedX(el: Element, kind: Clip["kind"]): boolean {
+    if (el.closest(EXCEPTED) !== null) return true;
+    // The panels are the children of the first element that has more than
+    // one: a scroller often holds one list, and the list holds the cards. A
+    // lone child with no children of its own (a paragraph) leaves no panels.
+    let panels = [...el.children].filter(rendered);
+    for (let only = panels[0]; panels.length === 1 && only; only = panels[0]) {
+      panels = [...only.children].filter(rendered);
+    }
+    // A sideways scroller whose panels each fit the narrowest screen.
+    if (
+      kind === "scroll" &&
+      panels.length > 0 &&
+      panels.every((panel) => extent(panel) <= NARROWEST + 0.5)
+    ) {
+      return true;
+    }
+    const right = el.getBoundingClientRect().right + 1;
+    const past = [...el.querySelectorAll("*")].filter(
+      (inner) => rendered(inner) && inner.getBoundingClientRect().right > right,
+    );
+    // Text that spills leaves no box past the edge, so it is never excepted.
+    return (
+      past.length > 0 &&
+      past.every(
+        (inner) =>
+          inner.closest(EXCEPTED) !== null ||
+          past.some(
+            (other) => other !== inner && inner.contains(other) && other.closest(EXCEPTED) !== null,
+          ),
+      )
+    );
+  }
+
+  // Every element that cuts off or scrolls its content right now. The checks
+  // compare two reads, so what counts as lost is decided there.
+  function clippedNow(): Clip[] {
+    const out: Clip[] = [];
+    for (const el of document.querySelectorAll("body *")) {
+      const style = getComputedStyle(el);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      if (unread(el) || !rendered(el) || visuallyHidden(el)) continue;
+      const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
+      if (style.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1) {
+        const kind: Clip["kind"] =
+          style.textOverflow === "ellipsis"
+            ? "ellipsis"
+            : scrolls(style.overflowX)
+              ? "scroll"
+              : "hidden";
+        out.push({ target: selector(el), axis: "x", kind, excepted: exceptedX(el, kind) });
+      }
+      if (style.overflowY !== "visible" && el.scrollHeight > el.clientHeight + 1) {
+        const clamp = style.webkitLineClamp;
+        const kind: Clip["kind"] =
+          clamp !== "" && clamp !== "none"
+            ? "clamp"
+            : scrolls(style.overflowY)
+              ? "scroll"
+              : "hidden";
+        out.push({
+          target: selector(el),
+          axis: "y",
+          kind,
+          excepted: el.closest(EXCEPTED) !== null,
+        });
+      }
+    }
+    return out;
+  }
+
+  // The elements that push past the right edge of the viewport: a box that
+  // passes it while its parent's box does not, or the deepest element whose
+  // text spills past it. Content inside an element that clips or scrolls
+  // sideways is that element's finding, from clippedNow(). Overflow on body
+  // and html clips the viewport itself, which is what this looks for. A root
+  // that is not on the screen, or holds nothing a person could lose, is left
+  // out: a page that conforms must not trip the WCAG rule.
+  function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
+    const width = document.documentElement.clientWidth;
+    const edge = width + 1;
+    const passes = (el: Element): boolean => {
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.right > edge;
+    };
+    // A text field's value scrolls inside it, so a field only counts by its box.
+    const spills = (el: Element): boolean =>
+      !el.matches(UNREAD) &&
+      getComputedStyle(el).overflowX === "visible" &&
+      el.getBoundingClientRect().left + el.scrollWidth > edge;
+    const insideClipper = (el: Element): boolean => {
+      for (
+        let up = el.parentElement;
+        up && up !== document.body && up !== document.documentElement;
+        up = up.parentElement
+      ) {
+        if (getComputedStyle(up).overflowX !== "visible") return true;
+      }
+      return false;
+    };
+    // Moved out past the right edge (an off-canvas drawer, a toast slid out
+    // by transform), or not painted: opacity 0 or visibility hidden, on the
+    // element or an ancestor.
+    const offScreen = (el: Element): boolean =>
+      el.getBoundingClientRect().left >= width ||
+      !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    // What a person can lose: text, something that takes focus, or an image
+    // that is not marked as decoration. A shape that bleeds off the edge
+    // under body { overflow-x: hidden } holds none of it.
+    const CONTENT =
+      'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable], img:not([alt=""]), [role="img"][aria-label], [role="img"][aria-labelledby], svg[aria-label], svg[aria-labelledby]';
+    const holdsContent = (el: Element): boolean =>
+      (el.textContent ?? "").trim() !== "" ||
+      el.matches(CONTENT) ||
+      el.querySelector(CONTENT) !== null;
+    const roots: OverflowRoot[] = [];
+    for (const el of document.querySelectorAll("body *")) {
+      if (!passes(el) && !spills(el)) continue;
+      if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
+      if (offScreen(el) || !holdsContent(el)) continue;
+      const parent = el.parentElement;
+      const boxRoot =
+        passes(el) && !(parent !== null && parent !== document.body && passes(parent));
+      const spillRoot =
+        !passes(el) &&
+        ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child)));
+      if (!boxRoot && !spillRoot) continue;
+      const excepted =
+        el.closest(EXCEPTED) !== null || [...el.querySelectorAll(EXCEPTED)].some(passes);
+      roots.push({ target: selector(el), excepted });
+    }
+    const root = document.documentElement;
+    // Overflow on body moves to the viewport when html leaves its own
+    // visible. Hidden or clip there means the page cannot scroll sideways.
+    const own = getComputedStyle(root).overflowX;
+    const viewport = own !== "visible" ? own : getComputedStyle(document.body).overflowX;
+    const scrolls = viewport !== "hidden" && viewport !== "clip";
+    return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
+  }
+
+  return { selector, rendered, visuallyHidden, clippedNow, overflowRoots };
 }
 
 // Evaluating a string goes through the debugger, not a script element, so a

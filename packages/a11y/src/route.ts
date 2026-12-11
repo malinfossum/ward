@@ -4,6 +4,7 @@ import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
 import { checkForms } from "./checks/forms.ts";
+import { checkLayout } from "./checks/layout.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
@@ -32,8 +33,10 @@ interface Check {
 }
 
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
-// goes first, because a screenshot with animations disabled
-// changes what getAnimations() returns.
+// goes first, because a screenshot with animations disabled changes what
+// getAnimations() returns. Plan 3 puts the keyboard walk between axe and
+// layout. Layout resizes the page and puts back the size it found before the
+// route test counts its tab stops for the last time, right before forms.
 const CHECKS: Check[] = [
   { name: "motion", everyTheme: false, run: checkMotion },
   { name: "structure", everyTheme: false, run: checkStructure },
@@ -43,6 +46,7 @@ const CHECKS: Check[] = [
     rules: () => AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
+  { name: "layout", everyTheme: false, run: checkLayout },
   { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 
