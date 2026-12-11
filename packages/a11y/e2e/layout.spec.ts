@@ -241,10 +241,18 @@ test("the 2 em paragraph margin under text spacing is no lost text", async ({ pa
   expect(findings.map((found) => [found.rule, found.target])).toEqual([]);
 });
 
+test("empty leading under text spacing is no lost text", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    '<div id="card" style="height: 22px; overflow: hidden"><p style="margin: 0">Kort tekst</p></div>',
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([]);
+});
+
 test("text that passes the bottom of its box under text spacing fails", async ({ page }) => {
   const findings = await spacingOnCard(
     page,
-    '<div id="card" style="height: 20px; overflow: hidden"><p style="margin: 0; line-height: 20px">Kort tekst</p></div>',
+    '<div id="card" style="width: 200px; height: 40px; overflow: hidden"><p style="margin: 0; line-height: 20px">Det her er en tekst som brytes over to linjer</p></div>',
   );
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["layout/text-spacing", "#card"],

@@ -146,35 +146,26 @@ function pageHelpers(): PageHelpers {
     });
   }
 
-  // Whether something an element clips at the bottom is content: its own
-  // text, or a rendered, on-screen descendant that holds content, ends below
-  // the element's visible bottom. The last child's bottom margin counts in
-  // scrollHeight and holds nothing, so margins never count.
+  // Whether something an element clips at the bottom is content: a glyph
+  // rect of its text, or the box of a focusable, replaced or labeled
+  // descendant, ends below the element's visible bottom. Margins and empty
+  // leading hold nothing and never count.
   function losesContentY(el: Element): boolean {
-    const box = el.getBoundingClientRect();
-    const bottom = box.top + el.clientTop + el.clientHeight + 1;
+    const bottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight + 1;
+    const shown = (node: Element): boolean =>
+      !insideSvg(node) && rendered(node) && !offScreen(node) && !visuallyHidden(node);
     const range = document.createRange();
-    const texts = [...el.childNodes].filter(
-      (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
-    );
-    for (const text of texts) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const parent = text.parentElement;
+      if ((text.textContent ?? "").trim() === "" || !parent || !shown(parent)) continue;
       range.selectNodeContents(text);
-      // A glyph rect sits inside its line box: add the half-leading under it.
-      const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight);
-      const under = (line: DOMRect): number =>
-        Number.isNaN(lineHeight) ? 0 : Math.max(0, (lineHeight - line.height) / 2);
-      if (
-        [...range.getClientRects()].some(
-          (line) => line.height > 0 && line.bottom + under(line) > bottom,
-        )
-      ) {
+      if ([...range.getClientRects()].some((line) => line.height > 0 && line.bottom > bottom)) {
         return true;
       }
     }
-    return [...el.querySelectorAll("*")].some((inner) => {
-      if (insideSvg(inner)) return false;
-      if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
-      if (!holdsContent(inner)) return false;
+    return [...el.querySelectorAll(CONTENT)].some((inner) => {
+      if (!shown(inner)) return false;
       const rect = inner.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
     });
