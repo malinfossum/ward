@@ -338,6 +338,20 @@ test("the same row with scroll snapping or a carousel role description is a warn
   ]);
 });
 
+test("a Norwegian carousel or slide role description is a warning too", async ({ page }) => {
+  const items = (description: string): string =>
+    ["Én", "To", "Tre", "Fire"].map((name) => `<li${description}><p>${name}</p></li>`).join("");
+  const findings = await layoutOf(
+    page,
+    "#karusell, #lysbilde { overflow: hidden } #karusell ul, #lysbilde ul { display: flex; gap: 24px; margin: 0; padding: 0; list-style: none } #karusell li, #lysbilde li { flex: 0 0 130px }",
+    `<section aria-roledescription="karusell"><div id="karusell"><ul>${items("")}</ul></div></section><div id="lysbilde"><ul>${items(' aria-roledescription="lysbilde"')}</ul></div>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow-excepted", target: "#karusell" }),
+    expect.objectContaining({ rule: "layout/reflow-excepted", target: "#lysbilde" }),
+  ]);
+});
+
 test("a single column moved into the gutter by a transform still fails layout/reflow", async ({
   page,
 }) => {

@@ -380,9 +380,10 @@ function pageHelpers(): PageHelpers {
   // wholly inside the clip box from side to side, and a signal that the
   // hidden panels are slides. Every panel as wide as the clip box (one per
   // view, within 1 px), scroll snapping on the clipper, or
-  // aria-roledescription saying carousel or slide on the clipper, an
-  // ancestor or a panel. Only the sideways extent is read: what a clipper
-  // cuts off at the bottom is its own finding on the y axis.
+  // aria-roledescription saying carousel or slide (or the Norwegian karusell
+  // or lysbilde) on the clipper, an ancestor or a panel. Only the sideways
+  // extent is read: what a clipper cuts off at the bottom is its own finding
+  // on the y axis.
   function carousel(el: Element, panels: Element[]): boolean {
     const { left, right } = paddingBox(el);
     const inside = (panel: Element): boolean => {
@@ -390,7 +391,7 @@ function pageHelpers(): PageHelpers {
       return rect.width > 0 && rect.left >= left - 1 && rect.right <= right + 1;
     };
     if (!panels.some(inside)) return false;
-    const ROLE = /carousel|slide/i;
+    const ROLE = /carousel|slide|karusell|lysbilde/i;
     const described = (node: Element): boolean =>
       ROLE.test(node.getAttribute("aria-roledescription") ?? "");
     let named = panels.some(described);
