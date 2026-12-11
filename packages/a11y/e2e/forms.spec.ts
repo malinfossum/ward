@@ -211,6 +211,23 @@ test("a handler that splits the paste across three boxes lets paste work, and ev
   ).toEqual(["1", "2", "3"]);
 });
 
+test("a handler that keeps only the digits of the paste lets paste work, and the box is put back", async ({
+  page,
+}) => {
+  // A PIN field that filters the paste writes "11" from "ward-a11y".
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>("#password");
+    field?.addEventListener("paste", (event) => {
+      event.preventDefault();
+      field.value = (event.clipboardData?.getData("text/plain") ?? "").replace(/\D/g, "");
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(await page.locator("#password").inputValue()).toBe("");
+});
+
 test("a paste block next to a focus handler that trims another field is caught", async ({
   page,
 }) => {
