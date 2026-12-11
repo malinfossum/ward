@@ -112,6 +112,33 @@ test("a handler that cancels the paste and writes the text in a microtask lets p
   expect(await page.locator("#password").inputValue()).toBe("hemmelig");
 });
 
+test("a handler that trims the paste and inserts it with execCommand lets paste work, and focus and value are put back", async ({
+  page,
+}) => {
+  // execCommand inserts into the focused field only, so the check focuses
+  // the field for the paste and puts focus back after it.
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>("#password");
+    field?.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
+      document.execCommand("insertText", false, text);
+    });
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML("beforeend", '<button id="send" type="submit">Logg inn</button>');
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(await page.locator("#password").inputValue()).toBe("");
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  // A focused element keeps its focus.
+  await page.locator("#send").focus();
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("send");
+});
+
 test("a paste block that adds a toast with a button is the finding, and the route counted its stops before", async ({
   page,
 }) => {

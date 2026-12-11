@@ -27,7 +27,10 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
     // boxes (a PIN or one-time-code field). React 18 and 19 and Vue write a
     // controlled field's value in a microtask after the event, so the values
     // are read after a microtask and an animation frame, and the restore
-    // comes after that wait too. A handler that ignores events whose
+    // comes after that wait too. A handler that inserts the text with
+    // document.execCommand("insertText") writes into the focused field only,
+    // so the field has focus during the paste, and focus goes back to where
+    // it was after the restore. A handler that ignores events whose
     // isTrusted is false is not caught: a known limit.
     const pasted = "ward-a11y";
     const settled = async (): Promise<void> => {
@@ -49,11 +52,19 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
         composed: true,
         clipboardData: data,
       });
+      const previous = document.activeElement;
+      field.focus({ preventScroll: true });
       field.dispatchEvent(paste);
       await settled();
       const changed = inputs.filter((input, index) => input.value !== before[index]);
       const arrived = field.value.includes(pasted) || changed.length > 0;
       for (const input of changed) input.value = before[inputs.indexOf(input)] ?? "";
+      const focusable = previous instanceof HTMLElement || previous instanceof SVGElement;
+      if (focusable && previous !== document.body) {
+        previous.focus({ preventScroll: true });
+      } else {
+        field.blur();
+      }
       if (paste.defaultPrevented && !arrived) blocked.push(selector(field));
     }
 
