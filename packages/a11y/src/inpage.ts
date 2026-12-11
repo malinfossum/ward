@@ -154,18 +154,27 @@ function pageHelpers(): PageHelpers {
     const bottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight + 1;
     const shown = (node: Element): boolean =>
       !insideSvg(node) && rendered(node) && !offScreen(node) && !visuallyHidden(node);
+    // A box inside el that clips vertically reports its own loss through
+    // clippedNow, so what it holds is never el's.
+    const inInnerClipper = (node: Element): boolean => {
+      for (let up: Element | null = node; up && up !== el; up = up.parentElement) {
+        if (getComputedStyle(up).overflowY !== "visible") return true;
+      }
+      return false;
+    };
     const range = document.createRange();
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       const parent = text.parentElement;
       if ((text.textContent ?? "").trim() === "" || !parent || !shown(parent)) continue;
+      if (inInnerClipper(parent)) continue;
       range.selectNodeContents(text);
       if ([...range.getClientRects()].some((line) => line.height > 0 && line.bottom > bottom)) {
         return true;
       }
     }
     return [...el.querySelectorAll(CONTENT)].some((inner) => {
-      if (!shown(inner)) return false;
+      if (!shown(inner) || inInnerClipper(inner)) return false;
       const rect = inner.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
     });

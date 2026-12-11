@@ -258,3 +258,37 @@ test("text that passes the bottom of its box under text spacing fails", async ({
     ["layout/text-spacing", "#card"],
   ]);
 });
+
+test("text lost inside an inner scroller is the scroller's finding, not the outer box's", async ({
+  page,
+}) => {
+  const findings = await spacingOnCard(
+    page,
+    '<div id="outer" style="height: 80px; overflow: hidden"><div id="inner" style="width: 200px; height: 40px; overflow: auto"><p style="margin: 0">Det her er en lang tekst som fyller mye mer enn firti piksler, og den fortsetter over mange linjer slik at den scroller inne i boksen sin uten at det er noe tap.</p></div><p style="margin-top: 0">Kort</p></div>',
+  );
+  expect(findings.filter((found) => found.target === "#outer")).toEqual([]);
+});
+
+const CLAMP_TEXT = "Det her er en tekst som brytes over to linjer";
+const CLAMP_BOX =
+  "width: 200px; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden";
+
+test("a box newly clamped under text spacing fails on its own text", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    `<p id="clamped" style="${CLAMP_BOX}">${CLAMP_TEXT}</p>`,
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#clamped"],
+  ]);
+});
+
+test("a box newly clamped under text spacing fails on text inside a span", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    `<p id="clamped" style="${CLAMP_BOX}"><span>${CLAMP_TEXT}</span></p>`,
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#clamped"],
+  ]);
+});
