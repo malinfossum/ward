@@ -35,6 +35,8 @@ export const RULES = {
     label: "house",
     title: "At most one status region and one alert region, both empty at load",
   },
+  "motion/reduced": { label: "house", title: "Nothing moves when reduced motion is on" },
+  "motion/long": { label: "warning", title: "No animation runs longer than 5 s or forever" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
@@ -80,8 +82,8 @@ export function canBaseline(rule: string): boolean {
   // neither can.
   if (rule.startsWith("axe/")) return AXE_RULES.includes(rule.slice("axe/".length));
   if (!Object.hasOwn(RULES, rule)) return false;
-  // Read through RuleDef: no rule in this plan is a warning yet, and the
-  // narrow type would call the comparison impossible.
+  // Read through RuleDef, so the label is the wide type and not the union of
+  // the labels RULES happens to hold.
   const def: RuleDef = RULES[rule as RuleId];
   return def.label !== "warning";
 }

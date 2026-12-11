@@ -3,6 +3,7 @@ import { errors, type Page, type TestInfo } from "@playwright/test";
 import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
+import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, registerRecord } from "./guard.ts";
@@ -25,9 +26,10 @@ interface Check {
 }
 
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
-// goes first when it lands, because a screenshot with animations disabled
+// goes first, because a screenshot with animations disabled
 // changes what getAnimations() returns.
 const CHECKS: Check[] = [
+  { name: "motion", everyTheme: false, run: checkMotion },
   { name: "structure", everyTheme: false, run: checkStructure },
   {
     name: "axe",
@@ -209,6 +211,9 @@ async function checkRoute(
   });
 
   await addStorage(page, storageFor(options, meta.theme, lang));
+  // Before the first load too: motion/reduced counts what started while the
+  // page loaded, not only what still runs when the checks read it.
+  await recordAnimations(page);
   const response = await page.goto(route);
   // The not-found page is a page of the build, listed like any other. It
   // renders the not-found view by design, and some preview servers answer 404

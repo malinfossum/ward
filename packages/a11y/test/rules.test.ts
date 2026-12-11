@@ -68,3 +68,10 @@ test("an axe rule under the five tags can be listed, a warning or a review never
   assert.equal(canBaseline("axe-review/color-contrast"), false);
   assert.equal(canBaseline("axe/"), false);
 });
+
+test("motion/reduced is a house rule that can be listed, and motion/long is a warning that cannot", () => {
+  assert.equal(RULES["motion/reduced"].label, "house");
+  assert.equal(canBaseline("motion/reduced"), true);
+  assert.equal(RULES["motion/long"].label, "warning");
+  assert.equal(canBaseline("motion/long"), false);
+});

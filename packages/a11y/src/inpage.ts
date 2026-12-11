@@ -88,3 +88,14 @@ export function pageState(): { hasMain: boolean; stops: number } {
   }
   return { hasMain, stops };
 }
+
+// Resolves after two animation frames: the first lets the page apply a change
+// (an emulated media feature, a new viewport), the second lets it paint.
+export async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
+}

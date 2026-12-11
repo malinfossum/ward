@@ -1,0 +1,126 @@
+import { expect, type Page, test } from "@playwright/test";
+import { checkMotion, recordAnimations } from "../src/checks/motion.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers } from "../src/inpage.ts";
+import { waitUntilReady } from "../src/route.ts";
+
+const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
+
+// The route test installs the animation recorder before the first load, so
+// every page here is opened the same way.
+async function open(page: Page, path: string): Promise<void> {
+  await recordAnimations(page);
+  await page.goto(path);
+}
+
+async function motionOn(page: Page, path: string) {
+  await open(page, path);
+  await installPageHelpers(page);
+  return checkMotion(page, ctx);
+}
+
+const RULES_HERE = ["motion/reduced", "motion/long"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    const findings = await motionOn(page, `/${rule}/fail`);
+    expect([...new Set(findings.map((found) => found.rule))]).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await motionOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("an infinite animation is named as running forever", async ({ page }) => {
+  const [found] = await motionOn(page, "/motion/long/fail");
+  expect(found).toMatchObject({ rule: "motion/long", label: "warning", target: "#spinner" });
+  expect(found?.message).toContain("spin (runs forever)");
+});
+
+test("an element and its ::before that both animate are one finding", async ({ page }) => {
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>#twice, #twice::before { animation: slide 4s linear; } #twice::before { content: '-'; }</style>",
+    );
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<p id="twice">To ganger.</p>');
+  });
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#twice"],
+  ]);
+  expect(findings[0]?.message).toContain("slide on ::before");
+});
+
+test("an animation inside an open shadow root is found and named by its host", async ({ page }) => {
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    const host = document.createElement("div");
+    host.id = "host";
+    document.querySelector("main")?.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML =
+      "<style>@keyframes fade { to { opacity: 0.5; } } p { animation: fade 4s linear; }</style><p>Skygge.</p>";
+  });
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#host"],
+  ]);
+  expect(findings[0]?.message).toContain("in its shadow root");
+});
+
+test("the check puts reduced motion back, and what only ran with motion allowed stops", async ({
+  page,
+}) => {
+  await motionOn(page, "/motion/long/fail");
+  const after = await page.evaluate(() => ({
+    reduce: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    running: document.getAnimations().filter((animation) => animation.playState === "running")
+      .length,
+  }));
+  expect(after).toEqual({ reduce: true, running: 0 });
+});
+
+test("a finished or paused animation is not running", async ({ page }) => {
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>#done { animation: slide 10ms linear; } #held { animation: slide 4s linear paused; }</style>",
+    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<p id="done">Ferdig.</p><p id="held">Pauset.</p>');
+  });
+  await page.waitForTimeout(200);
+  await installPageHelpers(page);
+  expect(await checkMotion(page, ctx)).toEqual([]);
+});
+
+test("an entrance animation that ignores reduced motion fails, however soon the read comes", async ({
+  page,
+}) => {
+  await open(page, "/motion/reduced/entrance");
+  await waitUntilReady(page, "#intro");
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#intro"],
+  ]);
+});
+
+test("an entrance animation that is over before the read still fails", async ({ page }) => {
+  await open(page, "/motion/reduced/entrance");
+  // Twice the animation's length: only the recorder can know it ran.
+  await page.waitForTimeout(600);
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#intro"],
+  ]);
+  expect(findings[0]?.message).toContain("rise");
+});
