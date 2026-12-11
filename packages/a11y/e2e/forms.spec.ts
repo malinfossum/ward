@@ -89,6 +89,29 @@ test("a handler that cancels the paste and writes the text itself lets paste wor
   expect(await page.locator("#password").inputValue()).toBe("hemmelig");
 });
 
+test("a handler that cancels the paste and writes the text in a microtask lets paste work, and the late value is put back", async ({
+  page,
+}) => {
+  // React 18 and 19 (createRoot) and Vue write a controlled field's value in
+  // a microtask after a discrete event, as this stand-in does.
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>("#password");
+    if (!field) return;
+    field.value = "hemmelig";
+    field.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
+      queueMicrotask(() => {
+        field.value = text;
+      });
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(await page.locator("#password").inputValue()).toBe("hemmelig");
+});
+
 test("a paste block that adds a toast with a button is the finding, and the route counted its stops before", async ({
   page,
 }) => {

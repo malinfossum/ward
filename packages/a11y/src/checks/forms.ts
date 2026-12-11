@@ -6,7 +6,7 @@ import type { CheckContext } from "./types.ts";
 const PERSONAL = ["email", "tel", "password"];
 
 export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const facts = await page.evaluate((personal) => {
+  const facts = await page.evaluate(async (personal) => {
     const { selector, rendered } = globalThis.__wardA11y;
     // Inputs inside a shadow root are not read: a known limit.
     const fields = [...document.querySelectorAll("input")];
@@ -24,30 +24,38 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
     // and the text did not arrive anyway: it arrived when the field holds the
     // pasted text or any other input changed value, which is a handler that
     // cancels the paste and writes the text itself, or splits it across
-    // boxes (a PIN or one-time-code field). A handler that ignores events
-    // whose isTrusted is false is not caught: a known limit.
+    // boxes (a PIN or one-time-code field). React 18 and 19 and Vue write a
+    // controlled field's value in a microtask after the event, so the values
+    // are read after a microtask and an animation frame, and the restore
+    // comes after that wait too. A handler that ignores events whose
+    // isTrusted is false is not caught: a known limit.
     const pasted = "ward-a11y";
-    const blocked = fields
+    const settled = async (): Promise<void> => {
+      await Promise.resolve();
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+    };
+    const candidates = fields
       .filter((field) => field.type === "password" && rendered(field))
-      .filter((field) => !field.matches(":disabled"))
-      .filter((field) => {
-        const inputs = [...document.querySelectorAll("input")];
-        const before = inputs.map((input) => input.value);
-        const data = new DataTransfer();
-        data.setData("text/plain", pasted);
-        const paste = new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          clipboardData: data,
-        });
-        field.dispatchEvent(paste);
-        const changed = inputs.filter((input, index) => input.value !== before[index]);
-        const arrived = field.value.includes(pasted) || changed.length > 0;
-        for (const input of changed) input.value = before[inputs.indexOf(input)] ?? "";
-        return paste.defaultPrevented && !arrived;
-      })
-      .map((field) => selector(field));
+      .filter((field) => !field.matches(":disabled"));
+    const blocked: string[] = [];
+    for (const field of candidates) {
+      const inputs = [...document.querySelectorAll("input")];
+      const before = inputs.map((input) => input.value);
+      const data = new DataTransfer();
+      data.setData("text/plain", pasted);
+      const paste = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        clipboardData: data,
+      });
+      field.dispatchEvent(paste);
+      await settled();
+      const changed = inputs.filter((input, index) => input.value !== before[index]);
+      const arrived = field.value.includes(pasted) || changed.length > 0;
+      for (const input of changed) input.value = before[inputs.indexOf(input)] ?? "";
+      if (paste.defaultPrevented && !arrived) blocked.push(selector(field));
+    }
 
     return { missing, blocked };
   }, PERSONAL);
