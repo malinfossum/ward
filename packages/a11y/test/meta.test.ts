@@ -75,6 +75,18 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "a skipped route test": ["fixtures/variants.mjs", 'name: "suite-skipped"'],
   "a filtered run with CI set": ["fixtures/variants.mjs", 'name: "filtered-ci"'],
   "a test.only with CI set": ["fixtures/variants.mjs", 'name: "only-ci"'],
+  "a route test that catches its own error": ["fixtures/variants.mjs", 'name: "suite-swallows"'],
+  "a route test outside the package's test": ["fixtures/variants.mjs", 'name: "suite-plain-test"'],
+  "a route test marked to fail": ["fixtures/variants.mjs", 'name: "suite-test-fail"'],
+  "a route test that turns its error into a skip": [
+    "fixtures/variants.mjs",
+    'name: "suite-skip-on-error"',
+  ],
+  "a route test the suite file does not await": ["fixtures/variants.mjs", 'name: "suite-no-await"'],
+  "a route test that runs again after a failure": [
+    "fixtures/variants.mjs",
+    'name: "suite-retries"',
+  ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
     "a page name with a line break",

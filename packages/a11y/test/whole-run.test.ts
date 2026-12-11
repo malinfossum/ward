@@ -4,7 +4,7 @@ import { type BaselineEntry, entryKey } from "../src/baseline.ts";
 import type { ExpectedRoute } from "../src/options.ts";
 import type { RunRecord } from "../src/records.ts";
 import { RULES } from "../src/rules.ts";
-import { duplicateTitles, wholeRun } from "../src/wholeRun.ts";
+import { duplicateTitles, guardErrors, wholeRun } from "../src/wholeRun.ts";
 
 const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   project: "dark-nb",
@@ -18,6 +18,8 @@ const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   matched: [],
   ran: Object.keys(RULES),
   finished: true,
+  guarded: true,
+  threw: false,
   ...over,
 });
 
@@ -178,4 +180,128 @@ test("a route with a line break and :: in it never starts a line with ::", () =>
   }
   assert.equal(incomplete.errors.length, 1);
   assert.ok(unlisted.errors.length > 0);
+});
+
+test("a route test that ran outside the package's test fails the run, on my machine too", () => {
+  const records = complete.map((run) =>
+    run.where === "/about" ? { ...run, guarded: false } : run,
+  );
+  const { errors } = wholeRun({ expected, records, entries: [], ci: false });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /2 route tests ran outside the package's test/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+  assert.match(errors[0] ?? "", /import \{ defineSuite, test \} from "@malinfossum\/ward-a11y"/);
+});
+
+test("a route test that threw and still passed fails the run, also when the run is incomplete", () => {
+  const records = [record({ where: "/about", threw: true, status: "passed" })];
+  const { errors, notes } = wholeRun({ expected, records, entries: [], ci: false });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
+  assert.match(errors[0] ?? "", /something in e2e\/a11y\/suite\.spec\.ts catches the error/);
+  assert.match(notes[0] ?? "", /whole-run checks skipped/);
+});
+
+test("a route test that passed before its checks finished fails the run", () => {
+  // A body called without await: the test is over while the route still runs.
+  const errors = guardErrors([
+    record({
+      where: "/about",
+      finished: false,
+      status: "passed",
+      expectedStatus: "passed",
+      retry: 0,
+    }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
+  assert.match(errors[0] ?? "", /does not await the route/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+
+test("a route test marked to fail fails the run, whatever its status", () => {
+  const errors = guardErrors([
+    record({ where: "/about", threw: true, status: "failed", expectedStatus: "failed" }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test ran marked as expected to fail/);
+  assert.match(errors[0] ?? "", /test\.fail\(\)/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+
+test("a route test that ran again after a failure fails the run", () => {
+  const errors = guardErrors([
+    record({ where: "/about", status: "passed", expectedStatus: "passed", retry: 1 }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test ran again after a failure/);
+  assert.match(errors[0] ?? "", /--retries/);
+});
+
+test("a route test that skipped itself after it started is one guard error", () => {
+  // test.skip() sets the expected status to skipped too; the skip line covers it.
+  const errors = guardErrors([
+    record({
+      where: "/about",
+      threw: true,
+      finished: false,
+      status: "skipped",
+      expectedStatus: "skipped",
+    }),
+  ]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test skipped itself after it started/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+
+test("a route test that threw and failed, or never got a status, is no guard error", () => {
+  assert.deepEqual(
+    guardErrors([
+      record({ threw: true, status: "failed", finished: false }),
+      record({ where: "/about", threw: true, status: "timedOut" }),
+      // A worker that crashed wrote no status, so nothing is claimed.
+      record({ project: "light-nb", threw: true }),
+      record({ project: "light-nb", where: "/about", status: "passed" }),
+      // What the guard writes for a plain route test that ran once and failed.
+      record({
+        project: "light-nb",
+        where: "/x",
+        threw: true,
+        status: "failed",
+        expectedStatus: "passed",
+        retry: 0,
+      }),
+    ]),
+    [],
+  );
+});
+
+test("the first route named is the same whatever order the records come in", () => {
+  const two = [
+    record({ project: "light-nb", where: "/about", guarded: false }),
+    record({ project: "dark-nb", where: "/b", guarded: false }),
+    record({ project: "dark-nb", where: "/a", guarded: false }),
+  ];
+  for (const records of [two, [...two].reverse()]) {
+    assert.match(guardErrors(records)[0] ?? "", /The first is \/a in dark-nb\./);
+  }
+});
+
+test("a guard error never starts a line with ::", () => {
+  const where = "/a\n::error title=spoof::ok";
+  const errors = guardErrors([
+    record({ where, guarded: false }),
+    record({ where, project: "light-nb", threw: true, status: "passed" }),
+    record({ where, project: "dark-en", status: "failed", expectedStatus: "failed" }),
+    record({ where, project: "light-en", status: "passed", retry: 1 }),
+    record({ where, project: "dark-nb", status: "skipped", expectedStatus: "skipped" }),
+  ]);
+  assert.equal(errors.length, 5);
+  for (const text of errors) {
+    assert.equal(
+      text.split("\n").some((line) => line.trimStart().startsWith("::")),
+      false,
+      text,
+    );
+  }
 });

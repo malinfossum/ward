@@ -99,3 +99,40 @@ test("a --grep on the command line narrows inside each project's own filter", ()
     cleanup(dir);
   }
 });
+
+test("an auto fixture sees the final status after use(): passed when the body caught its own error", () => {
+  const dir = probe({
+    "playwright.config.mjs": 'export default { testDir: ".", reporter: "line" };\n',
+    "a.spec.mjs": [
+      'import { test as base } from "@playwright/test";',
+      "const test = base.extend({",
+      "  guard: [",
+      "    async ({}, use, testInfo) => {",
+      "      await use();",
+      '      console.log("STATUS " + testInfo.title + ": " + testInfo.status);',
+      "    },",
+      "    { auto: true },",
+      "  ],",
+      "});",
+      'test("swallows", async () => {',
+      "  try {",
+      '    throw new Error("caught");',
+      "  } catch {}",
+      "});",
+      'test("fails", async () => {',
+      '  throw new Error("real");',
+      "});",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const { status, output } = playwright(dir, ["--workers=1"]);
+    assert.equal(status, 1, output);
+    assert.match(output, /STATUS swallows: passed/);
+    assert.match(output, /STATUS fails: failed/);
+    assert.match(output, /\b1 passed\b/);
+    assert.match(output, /\b1 failed\b/);
+  } finally {
+    cleanup(dir);
+  }
+});

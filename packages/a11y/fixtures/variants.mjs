@@ -286,4 +286,128 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
     exit: 0,
     output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
   },
+  {
+    // The closure catches what the route test throws. The seeded defect makes
+    // /about in dark-nb throw, and its test still passes.
+    name: "suite-swallows",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b10 passed\b/,
+      /1 route test passed while the route threw or was still running/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // Playwright's own test, not the package's: nothing sees the route tests' status.
+    name: "suite-plain-test",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { test } from "@playwright/test";
+import { defineSuite } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) => test(title, body));
+`,
+    },
+    exit: 1,
+    output: [/\b10 passed\b/, /8 route tests ran outside the package's test/],
+  },
+  {
+    // The failing route is marked as expected to fail, so Playwright counts
+    // its failure as a pass.
+    name: "suite-test-fail",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.project.name === "dark-nb") test.fail();
+    await body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b10 passed\b/,
+      /1 route test ran marked as expected to fail/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The route's error turns into a skip, and a skip fails nothing.
+    name: "suite-skip-on-error",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    await body({ page }, testInfo).catch(() => test.skip());
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b1 skipped\b/,
+      /1 route test skipped itself after it started/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The body is called and never awaited: every test is over before its
+    // route has loaded, so it passes with its record still unfinished.
+    name: "suite-no-await",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [/route tests? passed while the route threw or was still running/],
+  },
+  {
+    // A retry stands in for a route that fails now and then: /about fails on
+    // the first try only, in both nb projects, and passes on the second.
+    name: "suite-retries",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+test.describe.configure({ retries: 2 });
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.retry === 0) throw new Error("Flaky on the first try.");
+    await body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 flaky\b/,
+      /2 route tests ran again after a failure/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
 ];

@@ -221,3 +221,14 @@ test("a route red only from a double match gets a summary that names the entry",
   assert.match(text, /^- \/about: structure\/one-h1 h1$/m);
   assert.doesNotMatch(text, /No findings\.|No new findings|The run failed|not in this table/);
 });
+
+test("a route test that passed with failing findings, beside a teardown error, keeps its row and adds the line", (t) => {
+  t.mock.method(console, "log", () => {});
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd({} as TestCase, result([attach(report)], "passed"));
+    reporter.onError();
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /\| \/about \| WCAG 3\.1\.1 \| structure\/lang \| 1 \|/);
+  assert.match(text, /Some failures are not in this table\./);
+});

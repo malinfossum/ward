@@ -3,10 +3,11 @@ import { errors, type Page, type TestInfo } from "@playwright/test";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
+import { isGuarded, registerRecord } from "./guard.ts";
 import { installPageHelpers, pageState } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
-import { readBaselineText, writeRecord } from "./records.ts";
+import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
 import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
@@ -140,6 +141,30 @@ export async function runRoute(
   lang: string,
   route: string,
 ): Promise<void> {
+  const at = {
+    configDir: dirname(testInfo.config.configFile ?? ""),
+    project: testInfo.project.name,
+    where: normalizeRoute(route),
+  };
+  // The guard in the package's test writes the final status into this record.
+  registerRecord(testInfo.testId, at);
+  try {
+    await checkRoute(page, testInfo, lang, route, isGuarded(testInfo.testId));
+  } catch (error) {
+    // The teardown holds this against the final status: a route test that
+    // threw and still passed had its error caught on the way.
+    updateRecord(at.configDir, at.project, at.where, { threw: true });
+    throw error;
+  }
+}
+
+async function checkRoute(
+  page: Page,
+  testInfo: TestInfo,
+  lang: string,
+  route: string,
+  guarded: boolean,
+): Promise<void> {
   const options = getRunOptions();
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
@@ -154,8 +179,20 @@ export async function runRoute(
     doubled: [],
   };
   // Left behind if anything below throws, so the teardown can tell a route
-  // that failed from a route that never ran.
-  writeRecord(configDir, { ...blank, lang, title: "", matched: [], ran: [], finished: false });
+  // that failed from a route that never ran. Written before the first await,
+  // as registerRecord() in runRoute is: a body the suite file calls without
+  // await returns at that await, and the guard must find this record to
+  // write the test's status into. Nothing awaited may move above it.
+  writeRecord(configDir, {
+    ...blank,
+    lang,
+    title: "",
+    matched: [],
+    ran: [],
+    finished: false,
+    guarded,
+    threw: false,
+  });
 
   await addStorage(page, storageFor(options, meta.theme, lang));
   const response = await page.goto(route);
@@ -223,7 +260,16 @@ export async function runRoute(
     warnings: findings.filter((found) => found.label === "warning"),
     doubled: multi.map(describeEntry),
   };
-  writeRecord(configDir, { ...report, lang, title, matched, ran, finished: true });
+  writeRecord(configDir, {
+    ...report,
+    lang,
+    title,
+    matched,
+    ran,
+    finished: true,
+    guarded,
+    threw: false,
+  });
   await testInfo.attach(ATTACHMENT, {
     body: JSON.stringify(report),
     contentType: "application/json",
