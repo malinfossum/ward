@@ -183,14 +183,15 @@ async function main() {
       if (await portTaken()) {
         failed++;
         const holder = previous
-          ? `The variant before it, ${previous}, left its server bound.`
+          ? `The last variant that ran, ${previous}, left its server bound.`
           : "No variant has run yet, so another program holds it.";
         console.log(`FAIL ${variant.name}`);
         console.log(`     port ${PREVIEW_PORT} was taken before it started. ${holder}`);
       } else {
         runVariant(variant, work, pristine, base);
+        // Only a variant that ran can have left the port bound.
+        previous = variant.name;
       }
-      previous = variant.name;
     }
   } finally {
     if (!process.env.KEEP_WORK) rmSync(work, { recursive: true, force: true, maxRetries: 5 });

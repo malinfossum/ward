@@ -12,6 +12,8 @@ const options = {
 
 // A scenario may be written in TypeScript or JavaScript, as a module either way.
 const SCENARIOS = ["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.mjs"];
+// Other themes run the route tests only, from a suite file in any of the same extensions.
+const SUITE = ["**/suite.spec.ts", "**/suite.spec.js", "**/suite.spec.mts", "**/suite.spec.mjs"];
 
 test("one project per theme and language, and only the first theme runs the scenarios", () => {
   const config = defineA11yConfig(options);
@@ -20,8 +22,8 @@ test("one project per theme and language, and only the first theme runs the scen
     [
       ["dark-nb", SCENARIOS, { theme: "dark", lang: "nb", primary: true }],
       ["dark-en", SCENARIOS, { theme: "dark", lang: "en", primary: true }],
-      ["light-nb", "**/suite.spec.ts", { theme: "light", lang: "nb", primary: false }],
-      ["light-en", "**/suite.spec.ts", { theme: "light", lang: "en", primary: false }],
+      ["light-nb", SUITE, { theme: "light", lang: "nb", primary: false }],
+      ["light-en", SUITE, { theme: "light", lang: "en", primary: false }],
     ],
   );
   const filter = config.projects?.[1]?.grepInvert as RegExp;

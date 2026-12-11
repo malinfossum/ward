@@ -45,8 +45,11 @@ export function previewCommand(
 }
 
 // A scenario may be written in TypeScript or JavaScript, as a module either
-// way. Other themes run the route tests only.
-const SCENARIO_FILES = ["**/*.spec.ts", "**/*.spec.js", "**/*.spec.mts", "**/*.spec.mjs"];
+// way. Other themes run the route tests only, from a suite file in any of the
+// same four extensions.
+const EXTENSIONS = ["ts", "js", "mts", "mjs"];
+const SCENARIO_FILES = EXTENSIONS.map((extension) => `**/*.spec.${extension}`);
+const SUITE_FILES = EXTENSIONS.map((extension) => `**/suite.spec.${extension}`);
 
 // Turns my options into a Playwright config. Each theme and language pair is
 // a project; the first theme is the primary one and the only one that runs
@@ -91,7 +94,7 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
         name: projectName(theme, lang),
         metadata: { theme, lang, primary: theme === primary } satisfies ProjectMeta,
         grepInvert: otherLanguages(lang),
-        testMatch: theme === primary ? [...SCENARIO_FILES] : "**/suite.spec.ts",
+        testMatch: theme === primary ? [...SCENARIO_FILES] : [...SUITE_FILES],
         use: { colorScheme: theme === "light" ? ("light" as const) : ("dark" as const) },
       })),
     ),

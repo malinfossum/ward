@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { checkMain } from "../src/checks/structure.ts";
 import type { CheckContext } from "../src/checks/types.ts";
-import { installPageHelpers } from "../src/inpage.ts";
+import { installPageHelpers, readPage } from "../src/inpage.ts";
 import { routeOfUrl } from "../src/paths.ts";
-import { readPage, showsNotFound, waitUntilReady } from "../src/route.ts";
+import { showsNotFound, waitUntilReady } from "../src/route.ts";
 
 const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
 

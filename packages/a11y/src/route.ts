@@ -9,7 +9,7 @@ import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, registerRecord } from "./guard.ts";
-import { installPageHelpers, pageState } from "./inpage.ts";
+import { installPageHelpers, pageState, readPage } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
@@ -91,24 +91,6 @@ export async function showsNotFound(page: Page, selector: string): Promise<boole
   return (await page.locator(selector).filter({ visible: true }).count()) > 0;
 }
 
-const contextDestroyed = (error: unknown): boolean =>
-  error instanceof Error && error.message.includes("Execution context was destroyed");
-
-// Runs fn in the page. A client redirect that lands while fn runs destroys
-// the page's context mid-call; then the read waits for the new page and runs
-// again there, so the route fails on the URL check with the package's own
-// words and never with Playwright's context error.
-export async function readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await page.evaluate(fn);
-    } catch (error) {
-      if (!contextDestroyed(error) || attempt >= 3) throw error;
-      await page.waitForLoadState("load");
-    }
-  }
-}
-
 // The rule ids a check group owns, by the group's name.
 const rulesOf = (group: string): string[] =>
   Object.keys(RULES).filter(
@@ -169,22 +151,25 @@ export async function waitUntilReady(
 
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
-// counted once more when the checks are done. beforeResize is the count right
-// before the layout checks resized the page: when it still matched the start,
-// the change came with the resize, and a ready selector would not help.
+// counted once more when the checks are done. beforeResize and afterResize
+// are the counts right before and right after the layout checks resized the
+// page and put it back: when the start still held before and the count moved
+// across them, the change came with the resize, and a ready selector would
+// not help. A change that first shows after them keeps the ready advice.
 export async function assertStillReady(
   page: Page,
   stops: number,
   route: string,
   hasReady = false,
   beforeResize?: number,
+  afterResize?: number,
 ): Promise<void> {
   const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
-  if (beforeResize === stops) {
+  if (beforeResize === stops && afterResize !== undefined && afterResize !== beforeResize) {
     throw new RunError(
       "suite/not-ready",
-      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${now} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
+      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${afterResize} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
     );
   }
   const advice = hasReady
@@ -284,7 +269,7 @@ async function checkRoute(
       `ward-a11y: ${shown} ended on ${oneLine(landed)}. A listed route must stay on its own URL.`,
     );
   }
-  const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
+  const theme = await readPage(page, () => document.documentElement.dataset.theme ?? null);
   if (theme !== meta.theme) {
     throw new Error(
       `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
@@ -304,20 +289,22 @@ async function checkRoute(
   // runs in the primary theme only). Every group before it puts the page back.
   let counted = false;
   let beforeResize: number | undefined;
+  let afterResize: number | undefined;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       if (check.changesPage && !counted) {
-        await assertStillReady(page, stops, route, hasReady, beforeResize);
+        await assertStillReady(page, stops, route, hasReady, beforeResize, afterResize);
         counted = true;
       }
       if (check.resizes) beforeResize = (await readPage(page, pageState)).stops;
       findings.push(...(await runCheck(check, page, ctx, shown)));
+      if (check.resizes) afterResize = (await readPage(page, pageState)).stops;
       ran.push(...(check.rules?.() ?? rulesOf(check.name)));
     }
   }
-  const title = await page.title();
-  if (!counted) await assertStillReady(page, stops, route, hasReady, beforeResize);
+  const title = await readPage(page, () => document.title);
+  if (!counted) await assertStillReady(page, stops, route, hasReady, beforeResize, afterResize);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }

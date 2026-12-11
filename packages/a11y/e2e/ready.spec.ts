@@ -65,7 +65,7 @@ test("tab stops that change only across the layout resize name the resize, not t
   await page.evaluate(() => {
     document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
   });
-  const failure = await assertStillReady(page, stops, "/", false, stops).catch(
+  const failure = await assertStillReady(page, stops, "/", false, stops, stops + 1).catch(
     (error: Error) => error,
   );
   expect((failure as Error).message).toMatch(
@@ -73,8 +73,22 @@ test("tab stops that change only across the layout resize name the resize, not t
   );
   expect((failure as Error).message).not.toContain("ready selector");
   // A count that had already moved before the resize keeps the ready advice.
-  await expect(assertStillReady(page, stops, "/", false, stops + 1)).rejects.toThrow(
+  await expect(assertStillReady(page, stops, "/", false, stops + 1, stops + 1)).rejects.toThrow(
     /Add a ready selector/,
+  );
+});
+
+test("tab stops that change only after the layout group keep the ready advice", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  // The count held across the resize, then moved before the last count.
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  await expect(assertStillReady(page, stops, "/", false, stops, stops)).rejects.toThrow(
+    /had \d+ tab stops when its checks started and \d+ when they ended.*Add a ready selector/,
   );
 });
 

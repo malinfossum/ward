@@ -491,8 +491,9 @@ const contextDestroyed = (error: unknown): boolean =>
 // Runs fn in the page. A client redirect that lands while fn runs destroys
 // the page's context mid-call; then the read waits for the new page and runs
 // again there, so the route fails on the URL check with the package's own
-// words and never with Playwright's context error. Every read the route test
-// makes after it waited for the page goes through here.
+// words and never with Playwright's context error. The route test's own
+// reads after the wait (the theme, main, the tab stops, the title, and
+// settle's shape) go through here.
 export async function readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
