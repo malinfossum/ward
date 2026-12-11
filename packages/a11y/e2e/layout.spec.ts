@@ -16,7 +16,7 @@ async function rulesOn(page: Page, path: string): Promise<string[]> {
   return [...new Set((await findingsOn(page, path)).map((found) => found.rule))];
 }
 
-const RULES_HERE = ["layout/reflow", "layout/reflow-excepted"];
+const RULES_HERE = ["layout/reflow", "layout/reflow-excepted", "layout/text-spacing"];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -186,4 +186,40 @@ test("a scroller whose list items each fit 320 px is a warning, never a reflow f
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["layout/reflow-excepted", "#cards"],
   ]);
+});
+
+test("text spacing is checked under a strict Content-Security-Policy", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/text-spacing/csp");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#line"],
+  ]);
+});
+
+test("a name that starts to end in an ellipsis under text spacing fails", async ({ page }) => {
+  await page.goto("/layout/text-spacing/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="name" style="width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Lagre filteret ditt</div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#name"],
+  ]);
+  expect(findings[0]?.message).toContain("ellipsis");
+});
+
+test("the text spacing sheet is gone after the checks", async ({ page }) => {
+  await page.goto("/layout/text-spacing/pass");
+  await installPageHelpers(page);
+  await checkLayout(page, ctx);
+  const after = await page.evaluate(() => [
+    document.adoptedStyleSheets.length,
+    getComputedStyle(document.querySelector("#line") ?? document.body).letterSpacing,
+  ]);
+  expect(after).toEqual([0, "normal"]);
 });

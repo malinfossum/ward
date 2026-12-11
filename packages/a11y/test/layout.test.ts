@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newlyClipped, reflowFindings } from "../src/checks/layout.ts";
+import { newlyClipped, reflowFindings, spacingFindings } from "../src/checks/layout.ts";
 import type { Clip } from "../src/inpage.ts";
 
 const clip = (over: Partial<Clip> = {}): Clip => ({
@@ -74,4 +74,35 @@ test("a page that scrolls sideways only because of excepted content gets the war
     reflowFindings("/", narrow, []).map((found) => [found.rule, found.target]),
     [["layout/reflow-excepted", "#t"]],
   );
+});
+
+test("text spacing fails what the override newly cuts off, once per element", () => {
+  const before = [clip({ target: "#teaser", axis: "y", kind: "clamp" })];
+  const after = [
+    clip({ target: "#teaser", axis: "y", kind: "clamp" }),
+    clip({ target: "#line" }),
+    clip({ target: "#line", axis: "y" }),
+  ];
+  const findings = spacingFindings("/", before, after);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.criterion, found.target]),
+    [["layout/text-spacing", "wcag", "1.4.12", "#line"]],
+  );
+  assert.match(
+    findings[0]?.message ?? "",
+    /cuts off its text sideways and cuts off its text at the bottom/,
+  );
+});
+
+test("text that starts to end in an ellipsis under the override counts", () => {
+  const findings = spacingFindings("/", [], [clip({ target: "#name", kind: "ellipsis" })]);
+  assert.deepEqual(
+    findings.map((found) => found.target),
+    ["#name"],
+  );
+  assert.match(findings[0]?.message ?? "", /ends its text in an ellipsis/);
+});
+
+test("content that only starts to scroll under the override is not lost", () => {
+  assert.deepEqual(spacingFindings("/", [], [clip({ kind: "scroll" })]), []);
 });

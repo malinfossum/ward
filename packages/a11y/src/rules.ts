@@ -51,6 +51,11 @@ export const RULES = {
     label: "warning",
     title: "Content that may need two dimensions scrolls sideways or is cut off at 320 px",
   },
+  "layout/text-spacing": {
+    label: "wcag",
+    criterion: "1.4.12",
+    title: "No content is cut off with the WCAG text spacing applied",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

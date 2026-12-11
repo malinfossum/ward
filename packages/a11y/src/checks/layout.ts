@@ -146,15 +146,72 @@ export function reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[])
   });
 }
 
+// The WCAG 1.4.12 values, all at once, over every author rule that is not
+// itself !important with a higher specificity.
+export const SPACING_CSS =
+  "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }";
+
+// Where the sheet waits in the page between adding and removing it.
+const SHEET = "__wardA11ySpacing";
+
+// A constructable sheet, never a <style> element: a strict
+// Content-Security-Policy blocks inline styles and allows this.
+export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T> {
+  await page.evaluate(
+    ([css, key]) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      Reflect.set(globalThis, key, sheet);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    },
+    [SPACING_CSS, SHEET] as const,
+  );
+  try {
+    await settle(page);
+    return await run();
+  } finally {
+    await page.evaluate((key) => {
+      const sheet: unknown = Reflect.get(globalThis, key);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((own) => own !== sheet);
+      Reflect.deleteProperty(globalThis, key);
+    }, SHEET);
+    await settle(page);
+  }
+}
+
+// How content is lost, by axis and kind. Scrolling loses nothing.
+const LOSS: Record<string, string> = {
+  "x hidden": "cuts off its text sideways",
+  "y hidden": "cuts off its text at the bottom",
+  "x ellipsis": "ends its text in an ellipsis",
+  "y clamp": "cuts its text off at its line clamp",
+};
+
+const lost = (clip: Clip): boolean => clip.kind !== "scroll";
+
+export function spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[] {
+  const reasons = new Reasons();
+  for (const clip of newlyClipped(before, after, lost)) {
+    reasons.add("layout/text-spacing", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
+  }
+  return reasons.findings(
+    where,
+    (_rule, list) =>
+      `With the WCAG text spacing applied (line height 1.5, letter spacing 0.12 em, word spacing 0.16 em, 2 em after a paragraph), this element ${list.join(" and ")}. It did not before.`,
+  );
+}
+
 // Runs in the primary theme only. Each read waits for the page to settle;
 // the page is back at the size it had when this returns.
 export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const wide = await page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const read = (): Promise<Clip[]> => page.evaluate(() => globalThis.__wardA11y.clippedNow());
+  const wide = await read();
+  const spaced = await withTextSpacing(page, read);
   const narrow = await atViewport(page, NARROW, () =>
     page.evaluate(() => {
       const helpers = globalThis.__wardA11y;
       return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
     }),
   );
-  return reflowFindings(ctx.where, narrow, wide);
+  return [...reflowFindings(ctx.where, narrow, wide), ...spacingFindings(ctx.where, wide, spaced)];
 }
