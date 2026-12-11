@@ -109,6 +109,29 @@ test("CI=false, CI=0 and an empty CI are not CI, so a test.only runs on my machi
   }
 });
 
+test("the package's own fixture suite reads CI the same way", async () => {
+  // Loaded fresh each time: the config reads the environment once, on load.
+  const forbidOnly = async (env: Record<string, string>, tag: string): Promise<unknown> => {
+    const before = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
+    try {
+      delete process.env.CI;
+      delete process.env.GITHUB_ACTIONS;
+      Object.assign(process.env, env);
+      const url = new URL("../playwright.config.ts", import.meta.url);
+      url.search = tag;
+      return (await import(url.href)).default.forbidOnly;
+    } finally {
+      for (const [key, old] of Object.entries(before)) {
+        if (old === undefined) delete process.env[key];
+        else process.env[key] = old;
+      }
+    }
+  };
+  assert.equal(await forbidOnly({ CI: "false", GITHUB_ACTIONS: "true" }, "actions"), true);
+  assert.equal(await forbidOnly({ CI: "false" }, "false"), false);
+  assert.equal(await forbidOnly({ CI: "1" }, "set"), true);
+});
+
 test("the preview starts through the package's script, with the build folder as base64url", () => {
   const command = previewCommand("dist");
   assert.ok(command.startsWith(`"${process.execPath}" "`), command);
