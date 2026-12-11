@@ -57,17 +57,26 @@ test("the package fills in the rest: folders, the preview server, Chromium, redu
   assert.deepEqual(reporters[2]?.[1], { outputFolder: "a11y-report", open: "never" });
 });
 
-test("with CI set a test.only fails the run, and on my machine it does not", () => {
-  const before = process.env.CI;
+// Runs fn with CI as given and GITHUB_ACTIONS unset, since a GitHub Actions
+// job is CI whatever CI holds, and puts both back after.
+function withCI(value: string | undefined, fn: () => void): void {
+  const before = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
   try {
-    process.env.CI = "true";
-    assert.equal(defineA11yConfig(options).forbidOnly, true);
-    delete process.env.CI;
-    assert.equal(defineA11yConfig(options).forbidOnly, false);
+    delete process.env.GITHUB_ACTIONS;
+    if (value === undefined) delete process.env.CI;
+    else process.env.CI = value;
+    fn();
   } finally {
-    if (before === undefined) delete process.env.CI;
-    else process.env.CI = before;
+    for (const [key, old] of Object.entries(before)) {
+      if (old === undefined) delete process.env[key];
+      else process.env[key] = old;
+    }
   }
+}
+
+test("with CI set a test.only fails the run, and on my machine it does not", () => {
+  withCI("true", () => assert.equal(defineA11yConfig(options).forbidOnly, true));
+  withCI(undefined, () => assert.equal(defineA11yConfig(options).forbidOnly, false));
 });
 
 test("the options are kept for the suite and the fixture to read", () => {
@@ -93,15 +102,10 @@ test("the setup and the teardown are named by the path of a file that exists", (
 });
 
 test("CI=false, CI=0 and an empty CI are not CI, so a test.only runs on my machine", () => {
-  const before = process.env.CI;
-  try {
-    for (const value of ["false", "0", ""]) {
-      process.env.CI = value;
-      assert.equal(defineA11yConfig(options).forbidOnly, false, JSON.stringify(value));
-    }
-  } finally {
-    if (before === undefined) delete process.env.CI;
-    else process.env.CI = before;
+  for (const value of ["false", "0", ""]) {
+    withCI(value, () =>
+      assert.equal(defineA11yConfig(options).forbidOnly, false, JSON.stringify(value)),
+    );
   }
 });
 

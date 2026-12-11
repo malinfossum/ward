@@ -528,6 +528,35 @@ defineSuite((title, body) =>
     output: [/route tests? passed while the route threw or was still running/],
   },
   {
+    // One test runs every route body and swallows their errors. Only one
+    // route's status can reach the run records from one test, so a second
+    // route in the same test is an error, and the guard fails the test with
+    // it even when the suite file catches it.
+    name: "suite-one-test",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+const bodies = [];
+defineSuite((_title, body) => {
+  bodies.push(body);
+});
+
+test("every route", async ({ page }, testInfo) => {
+  for (const body of bodies) {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }
+});
+`,
+    },
+    exit: 1,
+    output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
+  },
+  {
     // A retry stands in for a route that fails now and then: /about fails on
     // the first try only, in both nb projects, and passes on the second.
     name: "suite-retries",

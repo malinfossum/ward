@@ -132,6 +132,12 @@ test("CI counts as set only when it holds something other than empty, 0 or false
   }
 });
 
+test("GitHub Actions is CI whatever CI holds", () => {
+  assert.equal(isCI({ CI: "false", GITHUB_ACTIONS: "true" }), true);
+  assert.equal(isCI({ GITHUB_ACTIONS: "true" }), true);
+  assert.equal(isCI({ GITHUB_ACTIONS: "false" }), false);
+});
+
 test("a config value with a line break never starts a line of the config error", () => {
   const spoof = "\n::error::spoofed";
   const cases: Partial<A11yOptions>[] = [

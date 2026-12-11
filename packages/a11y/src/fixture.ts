@@ -1,5 +1,5 @@
 import { test as base } from "@playwright/test";
-import { enterGuard, leaveGuard } from "./guard.ts";
+import { enterGuard, guardError, leaveGuard } from "./guard.ts";
 import { getRunOptions, metaOf, perLanguage, storageFor } from "./options.ts";
 import { updateRecord } from "./records.ts";
 import { addStorage } from "./route.ts";
@@ -28,6 +28,7 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
       await addStorage(page, storageFor(options, meta.theme, meta.lang));
       enterGuard(testInfo.testId);
       await use();
+      const misuse = guardError(testInfo.testId);
       const at = leaveGuard(testInfo.testId);
       if (at) {
         updateRecord(at.configDir, at.project, at.where, {
@@ -36,6 +37,9 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
           retry: testInfo.retry,
         });
       }
+      // A test that ran a second route fails, also when the suite file
+      // caught the error.
+      if (misuse) throw new Error(misuse);
     },
     { auto: true },
   ],

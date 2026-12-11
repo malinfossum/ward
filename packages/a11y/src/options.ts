@@ -43,8 +43,9 @@ export function getRunOptions(): A11yOptions {
 }
 
 // CI is on when it holds anything but nothing, 0 or false. Boolean() alone
-// would read CI=false as on.
+// would read CI=false as on. A GitHub Actions job is CI whatever CI holds.
 export function isCI(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.GITHUB_ACTIONS === "true") return true;
   const value = (env.CI ?? "").trim().toLowerCase();
   return value !== "" && value !== "0" && value !== "false";
 }
