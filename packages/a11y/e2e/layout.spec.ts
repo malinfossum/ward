@@ -5,6 +5,7 @@ import {
   NARROW,
   undersizedTargets,
   VIEWPORT,
+  withTextSpacing,
 } from "../src/checks/layout.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers, pageState } from "../src/inpage.ts";
@@ -370,6 +371,112 @@ test("a clip at both widths is not new when the page adds a sibling of the same 
   });
   await installPageHelpers(page);
   expect(await checkLayout(page, ctx)).toEqual([]);
+});
+
+const IMAGE = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E";
+
+test("an image past the edge excuses no paragraph past the edge in the same box", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "",
+    `<div id="wide" style="width: 800px"><img alt="Kart over Hamar" src="${IMAGE}" style="display: block; width: 800px; height: 40px"><p>Et avsnitt som brytes over flere linjer i en boks som er altfor bred for en smal skjerm.</p></div>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#wide" }),
+  ]);
+});
+
+test("a wide image, an image in a wide box, a table and a code block past the edge are warnings", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "",
+    `<img id="map" alt="Kart" src="${IMAGE}" style="display: block; width: 800px; height: 40px">
+     <div id="frame" style="width: 800px"><img alt="Kart" src="${IMAGE}" style="display: block; width: 800px; height: 40px"></div>
+     <table id="numbers"><tr>${'<td style="white-space: nowrap">Innlandet fylkeskommune</td>'.repeat(3)}</tr></table>
+     <pre id="code">const adresse = "https://example.com/en/veldig/lang/adresse/uten/mellomrom";</pre>`,
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow-excepted", "#code"],
+    ["layout/reflow-excepted", "#frame"],
+    ["layout/reflow-excepted", "#map"],
+    ["layout/reflow-excepted", "#numbers"],
+  ]);
+});
+
+// A nav that is a row of 44 px links at 1280 px and a menu folded shut below
+// 768 px, with 30 px links inside it. The fold is the height given.
+const foldedMenu = (height: string): string =>
+  `#menu ul { display: flex; gap: 16px; margin: 0; padding: 0; list-style: none } #menu a { display: inline-block; min-width: 44px; line-height: 44px } @media (max-width: 767px) { #menu { max-height: ${height}; overflow: hidden } #menu ul { display: block } #menu a { line-height: 30px } }`;
+const MENU = `<nav id="menu"><ul>${["Tjenester", "Om oss", "Kontakt"].map((name, index) => `<li><a id="m${index + 1}" href="#">${name}</a></li>`).join("")}</ul></nav><p><a id="small" href="#" style="display: inline-block; line-height: 30px">Mer</a></p>`;
+
+test("a menu folded shut below 768 px is no lost content, and its links are no targets", async ({
+  page,
+}) => {
+  const findings = await layoutOf(page, foldedMenu("0"), MENU);
+  // The link outside the menu shows at 30 px and stays a finding.
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/target-44", "#small"],
+  ]);
+});
+
+test("a menu folded to 10 px still cuts off its content, and a link partly shown is measured", async ({
+  page,
+}) => {
+  const findings = await layoutOf(page, foldedMenu("10px"), MENU);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow", "#menu"],
+    ["layout/target-44", "#m1"],
+    ["layout/target-44", "#small"],
+    ["layout/zoom-200", "#menu"],
+  ]);
+});
+
+test("a scroller the page replaces with a new element on a resize is not new at 320 px", async ({
+  page,
+}) => {
+  // A component that remounts on resize: the same markup, a new element.
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    const markup =
+      '<div id="feed" style="overflow-x: auto"><p style="width: 1600px">En rad med tekst som er bredere enn boksen den står i, også ved full bredde på en stor skjerm.</p></div>';
+    const main = document.querySelector("main");
+    main?.insertAdjacentHTML("beforeend", markup);
+    addEventListener("resize", () => {
+      const old = document.querySelector("#feed");
+      old?.insertAdjacentHTML("afterend", markup);
+      old?.remove();
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkLayout(page, ctx)).toEqual([]);
+});
+
+test("an error inside atViewport is the error thrown, also when the restore fails", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await expect(
+    atViewport(page, NARROW, async () => {
+      await page.close();
+      throw new Error("The read failed.");
+    }),
+  ).rejects.toThrow("The read failed.");
+});
+
+test("an error inside withTextSpacing is the error thrown, also when the restore fails", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await expect(
+    withTextSpacing(page, async () => {
+      await page.close();
+      throw new Error("The read failed.");
+    }),
+  ).rejects.toThrow("The read failed.");
 });
 
 test("text spacing is checked under a strict Content-Security-Policy", async ({ page }) => {

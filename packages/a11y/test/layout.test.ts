@@ -8,7 +8,7 @@ import {
   targetFindings,
   zoomFindings,
 } from "../src/checks/layout.ts";
-import type { Clip } from "../src/inpage.ts";
+import { type Clip, restoreAfter } from "../src/inpage.ts";
 
 const clip = (over: Partial<Clip> = {}): Clip => ({
   target: "#box",
@@ -169,4 +169,24 @@ test("overlapping text is one finding per element, naming the other and both wid
     [["layout/text-overlap", "warning", "#s"]],
   );
   assert.equal(findings[0]?.message, "Its text overlaps the text of #p at 320 px and 1280 px.");
+});
+
+test("restoreAfter rethrows the error from the run, not one from the restore after it", async () => {
+  const failing = (text: string) => async (): Promise<never> => {
+    throw new Error(text);
+  };
+  let restored = 0;
+  const restore = async (): Promise<void> => {
+    restored++;
+  };
+  await assert.rejects(restoreAfter(failing("run"), failing("restore")), { message: "run" });
+  await assert.rejects(restoreAfter(failing("run"), restore), { message: "run" });
+  assert.equal(restored, 1);
+  // With no error in flight, a restore error is the error.
+  await assert.rejects(
+    restoreAfter(async () => 1, failing("restore")),
+    { message: "restore" },
+  );
+  assert.equal(await restoreAfter(async () => 2, restore), 2);
+  assert.equal(restored, 2);
 });

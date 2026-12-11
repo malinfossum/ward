@@ -79,6 +79,10 @@ test("an id a library generated is no target, so the selector falls back to the 
     "react-aria-8",
     ":r9:-label",
     "field-:ra:",
+    // The same three forms with React's identifierPrefix "app-".
+    ":app-r1:",
+    "«app-r2»",
+    "_app-r_3_",
   ];
   await page.evaluate((list) => {
     const main = document.querySelector("main");
@@ -105,7 +109,7 @@ test("an id a library generated is no target, so the selector falls back to the 
 
 test("a hand-written id that only looks like a generated one stays a target", async ({ page }) => {
   await page.goto("/");
-  const ids = ["form:rules:", "nav:rail:"];
+  const ids = ["form:rules:", "nav:rail:", "app:menu-r1:"];
   await page.evaluate((list) => {
     const main = document.querySelector("main");
     for (const id of list) {
@@ -126,6 +130,7 @@ test("a hand-written id that only looks like a generated one stays a target", as
   expect(targets).toEqual([
     { css: "#form\\:rules\\:", exact: true },
     { css: "#nav\\:rail\\:", exact: true },
+    { css: "#app\\:menu-r1\\:", exact: true },
   ]);
 });
 

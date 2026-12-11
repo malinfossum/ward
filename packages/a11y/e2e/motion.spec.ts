@@ -143,6 +143,33 @@ test("an element whose own keyframes start at opacity 0 and move still counts", 
   ]);
 });
 
+test("the usual reduced-motion reset is no motion while a staggered delay or a transition delay runs", async ({
+  page,
+}) => {
+  // The reset sets every duration to 0.01ms and keeps the delays, so some
+  // list items and the transition are still in their delay at the read.
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } } @keyframes rise { from { transform: translateY(1rem); } } .item { animation: rise 0.4s ease both; } #fade { opacity: 0; transition: opacity 0.4s ease 3s; } #fade.shown { opacity: 1; }</style>",
+    );
+    const items = ["Én", "To", "Tre", "Fire"]
+      .map((name, index) => `<li class="item" style="animation-delay: ${index * 2}s">${name}</li>`)
+      .join("");
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", `<ul>${items}</ul><p id="fade">Toner inn.</p>`);
+    const fade = document.querySelector("#fade");
+    if (fade) {
+      getComputedStyle(fade).opacity;
+      fade.classList.add("shown");
+    }
+  });
+  await installPageHelpers(page);
+  expect(await checkMotion(page, ctx)).toEqual([]);
+});
+
 test("motion/long reads the active duration, not the delay before it", async ({ page }) => {
   // 2 s of delay and 4 s of motion end at 6 s; it moves for 4 s.
   await open(page, "/motion/long/pass");

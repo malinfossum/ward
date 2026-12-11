@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { nextFrames } from "../inpage.ts";
+import { nextFrames, restoreAfter } from "../inpage.ts";
 import { type Finding, finding } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -87,9 +87,9 @@ export async function recordAnimations(page: Page): Promise<void> {
 // Runs inside the page. The elements that started an animation or a
 // transition under reduced motion since the load and are still in the
 // document. A paused one that never moved from its start is left out, as the
-// running read leaves it out, and so is one nobody can see now (the same
-// test as the running read's).
-function startedAnimations(): Started[] {
+// running read leaves it out, and so is one nobody can see now or one that
+// moves for less than instant ms (the same tests as the running read's).
+function startedAnimations(instant: number): Started[] {
   const { selector, outOfSight } = globalThis.__wardA11y;
   const out: Started[] = [];
   for (const [el, list] of globalThis.__wardA11yStarted ?? new Map<Element, Map<string, Seen>>()) {
@@ -103,6 +103,10 @@ function startedAnimations(): Started[] {
           : animation instanceof CSSAnimation && animation.animationName === name;
       });
       if (now?.playState === "paused" && Number(now.currentTime ?? 0) === 0) continue;
+      // Still in its delay under the usual reduced-motion reset: the recorder
+      // keeps it until it ends, and its active duration says it is a jump.
+      const active = now?.effect?.getComputedTiming().activeDuration;
+      if (typeof active === "number" && active < instant) continue;
       out.push({ target: selector(el), what });
     }
   }
@@ -111,8 +115,11 @@ function startedAnimations(): Started[] {
 
 // Runs inside the page. It is sent as text, so it uses nothing from outside
 // its own braces except the helpers on globalThis.__wardA11y. An animation
-// nobody can see (a spinner in a loader that faded out) is left out.
-function runningAnimations(limit: number): Running[] {
+// nobody can see (a spinner in a loader that faded out) is left out, and so
+// is one whose active duration is under instant ms. Under the usual
+// reduced-motion reset (every duration 0.01ms) an animation or a transition
+// that is still in its delay already plays, and it will only jump.
+function runningAnimations({ limit, instant }: { limit: number; instant: number }): Running[] {
   const { selector, outOfSight } = globalThis.__wardA11y;
   // document.getAnimations() leaves out every shadow root, so each open root
   // is asked on its own. Closed roots are not seen.
@@ -151,6 +158,7 @@ function runningAnimations(limit: number): Running[] {
       // or the end delay after it. A scroll-driven animation has no duration
       // in time and is never long.
       const active = effect.getComputedTiming().activeDuration;
+      if (typeof active === "number" && active < instant) continue;
       const forever = active === Number.POSITIVE_INFINITY;
       out.push({
         target: selector(host),
@@ -185,19 +193,23 @@ export async function checkMotion(page: Page, ctx: CheckContext): Promise<Findin
   // reads are the page as a person with the setting sees it: what runs now,
   // and what started since the load. They come before any other check
   // touches the page, and before motion is allowed below.
-  const reduced = await page.evaluate(runningAnimations, LONG_MS);
-  const started = await page.evaluate(startedAnimations);
-  let allowed: Running[] = [];
-  try {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await nextFrames(page);
-    allowed = await page.evaluate(runningAnimations, LONG_MS);
-  } finally {
-    // Every later check and the last count of tab stops see the page as it
-    // loaded: with reduced motion on.
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await nextFrames(page);
-  }
+  const limits = { limit: LONG_MS, instant: INSTANT_MS };
+  const reduced = await page.evaluate(runningAnimations, limits);
+  const started = await page.evaluate(startedAnimations, INSTANT_MS);
+  // Every later check and the last count of tab stops see the page as it
+  // loaded: with reduced motion on. When the read threw, its error is the
+  // one thrown.
+  const allowed = await restoreAfter(
+    async () => {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await nextFrames(page);
+      return page.evaluate(runningAnimations, limits);
+    },
+    async () => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await nextFrames(page);
+    },
+  );
 
   const out: Finding[] = [];
   const moved: Started[] = [...reduced, ...started];

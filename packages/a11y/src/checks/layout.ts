@@ -6,6 +6,7 @@ import {
   type OverflowRoot,
   pageState,
   readPage,
+  restoreAfter,
 } from "../inpage.ts";
 import { type Finding, finding, type RuleId } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
@@ -72,17 +73,20 @@ export async function settle(page: Page): Promise<void> {
 // Runs at another size and always puts back the size it found: 1280 x 720 in
 // a route test, VIEWPORT when Playwright reports no size. The route test
 // counts its tab stops once more after the checks, and a page left at 320 px
-// counts different ones.
+// counts different ones. When the read threw, its error is the one thrown.
 export async function atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T> {
   const before = page.viewportSize() ?? VIEWPORT;
-  try {
-    await page.setViewportSize(size);
-    await settle(page);
-    return await run();
-  } finally {
-    await page.setViewportSize(before);
-    await settle(page);
-  }
+  return restoreAfter(
+    async () => {
+      await page.setViewportSize(size);
+      await settle(page);
+      return run();
+    },
+    async () => {
+      await page.setViewportSize(before);
+      await settle(page);
+    },
+  );
 }
 
 export interface NarrowFacts {
@@ -93,7 +97,8 @@ export interface NarrowFacts {
 
 // What a later read clips that the remembered read (1280 px) did not, by
 // element and axis. The page tells the elements apart, so a selector that
-// shifts between widths never makes an old clip look new.
+// shifts between widths never makes an old clip look new. An element mounted
+// after that read is told by its selector, axis and kind.
 export function newlyClipped(after: Clip[], counts: (clip: Clip) => boolean): Clip[] {
   return after.filter((clip) => counts(clip) && !clip.known);
 }
@@ -169,7 +174,8 @@ export const SPACING_CSS =
 const SHEET = "__wardA11ySpacing";
 
 // A constructable sheet, never a <style> element: a strict
-// Content-Security-Policy blocks inline styles and allows this.
+// Content-Security-Policy blocks inline styles and allows this. When the
+// read threw, its error is the one thrown.
 export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Promise<T> {
   await page.evaluate(
     ([css, key]) => {
@@ -180,17 +186,20 @@ export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Pro
     },
     [SPACING_CSS, SHEET] as const,
   );
-  try {
-    await settle(page);
-    return await run();
-  } finally {
-    await page.evaluate((key) => {
-      const sheet: unknown = Reflect.get(globalThis, key);
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((own) => own !== sheet);
-      Reflect.deleteProperty(globalThis, key);
-    }, SHEET);
-    await settle(page);
-  }
+  return restoreAfter(
+    async () => {
+      await settle(page);
+      return run();
+    },
+    async () => {
+      await page.evaluate((key) => {
+        const sheet: unknown = Reflect.get(globalThis, key);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((own) => own !== sheet);
+        Reflect.deleteProperty(globalThis, key);
+      }, SHEET);
+      await settle(page);
+    },
+  );
 }
 
 // How content is lost, by axis and kind. Scrolling loses nothing.
@@ -230,7 +239,7 @@ export interface Overlap {
 // outside its own braces. The standalone targets under 44 x 44 px at the
 // current viewport.
 function measureTargets(): Target[] {
-  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  const { selector, rendered, visuallyHidden, clippers, clipTo } = globalThis.__wardA11y;
   const TARGETS =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
   // A link in running text: shown inline, in a block that holds words of its
@@ -258,24 +267,33 @@ function measureTargets(): Target[] {
   // or switch) is hit through its label alone. A hidden control with no
   // rendered label, such as a skip link until it takes focus, is no target:
   // an <a> has no labels.
-  const boxOf = (el: Element): DOMRect | null => {
-    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])]
-      .filter((label) => rendered(label) && !visuallyHidden(label))
-      .map((label) => label.getBoundingClientRect());
+  const boxOf = (el: Element): { box: DOMRect; owner: Element } | null => {
+    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])].filter(
+      (label) => rendered(label) && !visuallyHidden(label),
+    );
     const unseen = visuallyHidden(el) || getComputedStyle(el).opacity === "0";
-    const boxes = unseen ? labels : [el.getBoundingClientRect(), ...labels];
-    let best: DOMRect | null = null;
-    for (const box of boxes) {
-      if (!best || box.width * box.height > best.width * best.height) best = box;
+    const owners = unseen ? labels : [el, ...labels];
+    let best: { box: DOMRect; owner: Element } | null = null;
+    for (const owner of owners) {
+      const box = owner.getBoundingClientRect();
+      if (!best || box.width * box.height > best.box.width * best.box.height) best = { box, owner };
     }
     return best;
+  };
+  // Whether any of a box shows through the elements above it that clip: a
+  // link in a menu folded shut shows nothing and is no target. A box that
+  // shows in part is measured whole.
+  const shows = ({ box, owner }: { box: DOMRect; owner: Element }): boolean => {
+    const seen = clipTo(box, clippers(owner.parentElement));
+    return seen.right > seen.left && seen.bottom > seen.top;
   };
   const out: Target[] = [];
   for (const el of document.querySelectorAll(TARGETS)) {
     if (!rendered(el) || el.matches(":disabled")) continue;
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
-    const box = boxOf(el);
-    if (!box || box.width === 0 || box.height === 0) continue;
+    const found = boxOf(el);
+    if (!found || found.box.width === 0 || found.box.height === 0 || !shows(found)) continue;
+    const { box } = found;
     // Unrounded: a 43.6 px button is under 44 px. The 0.01 px absorbs
     // layout rounding on a box that is 44 px by its CSS.
     if (box.width >= 44 - 0.01 && box.height >= 44 - 0.01) continue;
@@ -290,7 +308,7 @@ function measureTargets(): Target[] {
 // wrapped lines overlap by a few pixels, because the font's ascent and
 // descent are taller than the line; that is not overlapping text.
 function findOverlaps(): Overlap[] {
-  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  const { selector, rendered, visuallyHidden, clippers, clipTo } = globalThis.__wardA11y;
   // Enough for a long page; past it the rest is not read.
   const LIMIT = 5000;
   const boxes: Array<{ owner: Element; left: number; top: number; right: number; bottom: number }> =
@@ -303,35 +321,12 @@ function findOverlaps(): Overlap[] {
     if (!rendered(owner) || visuallyHidden(owner)) continue;
     if (!owner.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
     // Text a clipping ancestor cuts off is not on screen: clip each rect
-    // against the padding box of every ancestor that does not show overflow.
-    const clippers: DOMRect[] = [];
-    let up: Element | null = owner;
-    while (up && up !== document.body && up !== document.documentElement) {
-      const style = getComputedStyle(up);
-      if (
-        style.display !== "inline" &&
-        (style.overflowX !== "visible" || style.overflowY !== "visible")
-      ) {
-        const edge = up.getBoundingClientRect();
-        const box = new DOMRect(
-          edge.left + up.clientLeft,
-          edge.top + up.clientTop,
-          up.clientWidth,
-          up.clientHeight,
-        );
-        clippers.push(box);
-      }
-      up = up.parentElement;
-    }
+    // against the padding box of every ancestor that does not show overflow,
+    // its owner included.
+    const clips = clippers(owner);
     range.selectNodeContents(node);
     for (const box of range.getClientRects()) {
-      let { left, top, right, bottom } = box;
-      for (const clip of clippers) {
-        left = Math.max(left, clip.left);
-        top = Math.max(top, clip.top);
-        right = Math.min(right, clip.right);
-        bottom = Math.min(bottom, clip.bottom);
-      }
+      const { left, top, right, bottom } = clipTo(box, clips);
       if (right - left > 0 && bottom - top > 0) boxes.push({ owner, left, top, right, bottom });
     }
   }

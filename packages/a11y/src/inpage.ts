@@ -11,7 +11,8 @@ export interface Clip {
   excepted: boolean;
   // The same element, on the same axis, was clipped at the read the page
   // remembered: the layout checks' first read, at 1280 px. Told by the
-  // element itself, not its selector, which can shift between widths.
+  // element itself, not its selector, which can shift between widths. An
+  // element mounted after that read is told by its selector, axis and kind.
   known: boolean;
 }
 
@@ -21,11 +22,21 @@ export interface OverflowRoot {
   excepted: boolean;
 }
 
+// A box in viewport coordinates, by its four edges.
+export interface Edges {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface PageHelpers {
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
   outOfSight(el: Element): boolean;
+  clippers(from: Element | null): DOMRect[];
+  clipTo(box: DOMRect, clips: DOMRect[]): Edges;
   clippedNow(remember?: boolean): Clip[];
   overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean };
 }
@@ -42,11 +53,12 @@ function pageHelpers(): PageHelpers {
   // the next build. React's useId writes ":r3:" in 18 and 19.0, "«r3»" in
   // 19.1 and "_r_3_" since 19.2 (R for an id from the server, H and a number
   // for a second id in one component, the number in base 32). Radix, Headless
-  // UI and React Aria put their name in front of theirs. The useId forms must
-  // not follow a letter or digit, so a hand-written id like "nav:rail:" is
-  // not read as generated.
+  // UI and React Aria put their name in front of theirs. React's
+  // identifierPrefix goes inside the delimiters (":app-r1:", "«app-r1»",
+  // "_app-r_1_"). The useId forms must not follow a letter or digit, so a
+  // hand-written id like "nav:rail:" is not read as generated.
   const GENERATED_ID =
-    /^(?:radix-|headlessui-|react-aria)|(?<![A-Za-z0-9]):[rR][0-9a-vH]*:|(?<![A-Za-z0-9])«[rR][0-9a-vH]*»|(?<![A-Za-z0-9])_[rR]_[0-9a-vH]+_/;
+    /^(?:radix-|headlessui-|react-aria)|(?<![A-Za-z0-9]):[\w-]*[rR][0-9a-vH]+:|(?<![A-Za-z0-9])«[\w-]*[rR][0-9a-vH]+»|(?<![A-Za-z0-9])_[\w-]*[rR]_[0-9a-vH]+_/;
 
   // A selector that matches exactly this element: the nearest unique id that
   // no library generated, or a path of tag names from body. One baseline
@@ -116,6 +128,48 @@ function pageHelpers(): PageHelpers {
       if (getComputedStyle(up).opacity === "0") return true;
     }
     return false;
+  }
+
+  // The padding boxes of from and of every element above it, up to body,
+  // that does not show its overflow. What lies inside them shows only where
+  // all of them overlap.
+  function clippers(from: Element | null): DOMRect[] {
+    const out: DOMRect[] = [];
+    for (
+      let up = from;
+      up && up !== document.body && up !== document.documentElement;
+      up = up.parentElement
+    ) {
+      const style = getComputedStyle(up);
+      if (
+        style.display !== "inline" &&
+        (style.overflowX !== "visible" || style.overflowY !== "visible")
+      ) {
+        const edge = up.getBoundingClientRect();
+        out.push(
+          new DOMRect(
+            edge.left + up.clientLeft,
+            edge.top + up.clientTop,
+            up.clientWidth,
+            up.clientHeight,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  // The part of a box that every clipper shows. Nothing shows when right is
+  // not past left or bottom is not past top.
+  function clipTo(box: DOMRect, clips: DOMRect[]): Edges {
+    let { left, top, right, bottom } = box;
+    for (const clip of clips) {
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, top, right, bottom };
   }
 
   // WCAG 1.4.10 excepts content that needs two dimensions. A finding caused
@@ -263,6 +317,44 @@ function pageHelpers(): PageHelpers {
     );
   }
 
+  // Whether all an element holds past an x position is content WCAG 1.4.10
+  // excepts. No line of its own text, or of a descendant's outside an
+  // excepted element, ends past it. Every rendered box with content that
+  // passes it or spills past it is inside an excepted element, or holds one
+  // that is past it too (a frame around a wide image). And at least one is
+  // past it. A decoration holds no content and never counts.
+  function onlyExceptedPast(el: Element, edge: number): boolean {
+    const inside = [...el.querySelectorAll("*")];
+    const excepted = (node: Element): boolean => node.closest(EXCEPTED) !== null;
+    const textPast = [el, ...inside].some(
+      (inner) => rendered(inner) && !excepted(inner) && ownTextPasses(inner, edge),
+    );
+    if (textPast) return false;
+    const passes = (node: Element): boolean => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.right > edge;
+    };
+    const spills = (node: Element): boolean =>
+      !node.matches(UNREAD) &&
+      getComputedStyle(node).overflowX === "visible" &&
+      node.getBoundingClientRect().left + node.scrollWidth > edge;
+    const past = inside.filter(
+      (inner) =>
+        rendered(inner) &&
+        !visuallyHidden(inner) &&
+        holdsContent(inner) &&
+        (passes(inner) || spills(inner)),
+    );
+    return (
+      past.length > 0 &&
+      past.every(
+        (inner) =>
+          excepted(inner) ||
+          past.some((other) => other !== inner && inner.contains(other) && excepted(other)),
+      )
+    );
+  }
+
   function exceptedX(el: Element, kind: Clip["kind"]): boolean {
     if (el.closest(EXCEPTED) !== null) return true;
     // The panels are the children of the first element that has more than
@@ -314,43 +406,49 @@ function pageHelpers(): PageHelpers {
       });
       if (!cut) return true;
     }
-    const right = el.getBoundingClientRect().right + 1;
-    const past = [...el.querySelectorAll("*")].filter(
-      (inner) => rendered(inner) && inner.getBoundingClientRect().right > right,
-    );
     // Text that spills leaves no box past the edge, so it is never excepted,
     // also when an image or an icon after it passes the edge as well.
-    const textPast = [el, ...el.querySelectorAll("*")].some(
-      (inner) => rendered(inner) && inner.closest(EXCEPTED) === null && ownTextPasses(inner, right),
-    );
-    return (
-      !textPast &&
-      past.length > 0 &&
-      past.every(
-        (inner) =>
-          inner.closest(EXCEPTED) !== null ||
-          past.some(
-            (other) => other !== inner && inner.contains(other) && other.closest(EXCEPTED) !== null,
-          ),
-      )
-    );
+    return onlyExceptedPast(el, el.getBoundingClientRect().right + 1);
   }
 
-  // The elements the remembered read clipped, by axis. They stay in the page,
-  // on this helpers object, in WeakSets: an attribute on the element could
-  // wake the page's own MutationObserver, and a selector can name another
-  // element once a responsive page adds a sibling of the same tag.
-  let remembered = { x: new WeakSet<Element>(), y: new WeakSet<Element>() };
+  // What the remembered read saw. The elements it clipped, by axis, and
+  // every element in the document then. They stay in the page, on this
+  // helpers object, in WeakSets: an attribute on the element could wake the
+  // page's own MutationObserver, and a selector can name another element
+  // once a responsive page adds a sibling of the same tag. And its clips by
+  // axis, kind and selector, for an element a component mounted anew on the
+  // resize, which has no element to compare.
+  const memory = () => ({
+    x: new WeakSet<Element>(),
+    y: new WeakSet<Element>(),
+    all: new WeakSet<Element>(),
+    clips: new Set<string>(),
+  });
+  let remembered = memory();
 
   // Every element that cuts off or scrolls its content right now. The checks
   // compare two reads, so what counts as lost is decided there. With
   // remember, this read is the one later reads are told apart from.
+  //
+  // A clip is known when the remembered read clipped the same element on
+  // the same axis. An element that did not exist then (a component that
+  // remounts on resize) is known by a clip with the same selector, axis and
+  // kind. An element that existed then and was not clipped is never known
+  // by its selector, which may have moved to it from another element.
+  //
+  // A clipper that shows less than 1 px on an axis (a menu folded shut with
+  // max-height: 0) hides its content on purpose there, and loses nothing.
   function clippedNow(remember = false): Clip[] {
     const out: Clip[] = [];
-    const seen = { x: new WeakSet<Element>(), y: new WeakSet<Element>() };
+    const seen = memory();
     const add = (el: Element, clip: Omit<Clip, "target" | "known">): void => {
+      const target = selector(el);
+      const key = `${clip.axis} ${clip.kind} ${target}`;
       seen[clip.axis].add(el);
-      out.push({ target: selector(el), ...clip, known: remembered[clip.axis].has(el) });
+      seen.clips.add(key);
+      const known =
+        remembered[clip.axis].has(el) || (!remembered.all.has(el) && remembered.clips.has(key));
+      out.push({ target, ...clip, known });
     };
     for (const el of document.querySelectorAll("body *")) {
       const style = getComputedStyle(el);
@@ -359,6 +457,7 @@ function pageHelpers(): PageHelpers {
       const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
       if (
         style.overflowX !== "visible" &&
+        el.clientWidth >= 1 &&
         el.scrollWidth > el.clientWidth + 1 &&
         losesContentX(el)
       ) {
@@ -372,6 +471,7 @@ function pageHelpers(): PageHelpers {
       }
       if (
         style.overflowY !== "visible" &&
+        el.clientHeight >= 1 &&
         el.scrollHeight > el.clientHeight + 1 &&
         losesContentY(el)
       ) {
@@ -385,7 +485,10 @@ function pageHelpers(): PageHelpers {
         add(el, { axis: "y", kind, excepted: el.closest(EXCEPTED) !== null });
       }
     }
-    if (remember) remembered = seen;
+    if (remember) {
+      for (const el of document.querySelectorAll("*")) seen.all.add(el);
+      remembered = seen;
+    }
     return out;
   }
 
@@ -435,10 +538,10 @@ function pageHelpers(): PageHelpers {
         (ownTextPasses(el, edge) ||
           ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child))));
       if (!boxRoot && !spillRoot) continue;
-      // Its own words past the edge are lost whatever passes with them.
-      const excepted =
-        el.closest(EXCEPTED) !== null ||
-        (!ownTextPasses(el, edge) && [...el.querySelectorAll(EXCEPTED)].some(passes));
+      // An image past the edge excuses no paragraph past it in the same
+      // root, and its own words past the edge are lost whatever passes with
+      // them.
+      const excepted = el.closest(EXCEPTED) !== null || onlyExceptedPast(el, edge);
       roots.push({ target: selector(el), excepted });
     }
     const root = document.documentElement;
@@ -450,13 +553,24 @@ function pageHelpers(): PageHelpers {
     return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
   }
 
-  return { selector, rendered, visuallyHidden, outOfSight, clippedNow, overflowRoots };
+  return {
+    selector,
+    rendered,
+    visuallyHidden,
+    outOfSight,
+    clippers,
+    clipTo,
+    clippedNow,
+    overflowRoots,
+  };
 }
 
 // Evaluating a string goes through the debugger, not a script element, so a
-// strict Content-Security-Policy on the page does not block it.
+// strict Content-Security-Policy on the page does not block it. Through
+// readPage, so a client redirect that lands meanwhile installs them on the
+// page it landed on.
 export async function installPageHelpers(page: Page): Promise<void> {
-  await page.evaluate(`globalThis.__wardA11y ??= (${pageHelpers.toString()})()`);
+  await readPage(page, `globalThis.__wardA11y ??= (${pageHelpers.toString()})(), undefined`);
 }
 
 // Whether the page rendered a main with content, and how many elements could
@@ -492,17 +606,37 @@ const contextDestroyed = (error: unknown): boolean =>
 // the page's context mid-call; then the read waits for the new page and runs
 // again there, so the route fails on the URL check with the package's own
 // words and never with Playwright's context error. The route test's own
-// reads after the wait (the theme, main, the tab stops, the title, and
-// settle's shape) go through here.
-export async function readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T> {
+// reads after the wait (the theme, main, the tab stops, the title, settle's
+// shape, and installing the page helpers) go through here. A string is
+// evaluated as an expression.
+export async function readPage<T>(page: Page, fn: string | (() => T | Promise<T>)): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await page.evaluate(fn);
+      return (await page.evaluate(fn)) as T;
     } catch (error) {
       if (!contextDestroyed(error) || attempt >= 3) throw error;
       await page.waitForLoadState("load");
     }
   }
+}
+
+// Runs run, then restore, whether run threw or not. When run threw, an error
+// from restore is dropped and run's error is the one thrown: a page that
+// closed during a read fails both, and the read's error says what went wrong
+// first. With no error in flight, an error from restore is thrown.
+export async function restoreAfter<T>(
+  run: () => Promise<T>,
+  restore: () => Promise<void>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    await restore().catch(() => undefined);
+    throw error;
+  }
+  await restore();
+  return result;
 }
 
 // Resolves after two animation frames: the first lets the page apply a change
