@@ -3,6 +3,7 @@ import { errors, type Page, type TestInfo } from "@playwright/test";
 import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
+import { checkForms } from "./checks/forms.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
@@ -22,6 +23,11 @@ interface Check {
   // axe's ids come from axe. A baseline entry for a rule that never ran on its
   // route is skipped, not stale, so a group must name every rule it covers.
   rules?: () => readonly string[];
+  // True for a group that may leave the page changed on purpose: forms
+  // pastes into fields, and a handler may add a toast. The route test counts
+  // its tab stops for the last time before the first such group, so a defect
+  // the group reports never turns into a run error that cannot be listed.
+  changesPage?: boolean;
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
 }
 
@@ -37,6 +43,7 @@ const CHECKS: Check[] = [
     rules: () => AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
+  { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 
 const READY_TIMEOUT = 15_000;
@@ -253,15 +260,24 @@ async function checkRoute(
   const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary };
   const findings = await checkMain(page, ctx);
   const ran = ["structure/main"];
+  const hasReady = readyFor(options, route) !== undefined;
+  // The last count of tab stops comes before the first group that may leave
+  // the page changed, or after every check when no such group runs here (it
+  // runs in the primary theme only). Every group before it puts the page back.
+  let counted = false;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
+      if (check.changesPage && !counted) {
+        await assertStillReady(page, stops, route, hasReady);
+        counted = true;
+      }
       findings.push(...(await check.run(page, ctx)));
       ran.push(...(check.rules?.() ?? rulesOf(check.name)));
     }
   }
   const title = await page.title();
-  await assertStillReady(page, stops, route, readyFor(options, route) !== undefined);
+  if (!counted) await assertStillReady(page, stops, route, hasReady);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }

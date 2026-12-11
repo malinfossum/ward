@@ -177,6 +177,29 @@ export const VARIANTS = [
     summary: [/\| \/about \| warning \| axe\/region \| 1 \|/],
   },
   {
+    // A password field that blocks paste and shows a toast with a close
+    // button. The button is a new tab stop: the route must fail with the
+    // finding, never as suite/not-ready, which cannot be listed.
+    name: "paste-toast",
+    files: {
+      "site/about/index.html": page({
+        body: `<main><h1>Om</h1><form><label for="password">Passord</label><input id="password" type="password" autocomplete="current-password" style="height: 44px"></form></main>
+    <script>
+      document.querySelector("#password").addEventListener("paste", (event) => {
+        event.preventDefault();
+        document.querySelector("main").insertAdjacentHTML("beforeend", '<div class="toast">Lim inn er slått av. <button type="button">Lukk</button></div>');
+      });
+    </script>`,
+      }),
+    },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}forms\/paste-blocked {2}#password/,
+    ],
+    absent: [/suite\/not-ready/],
+  },
+  {
     name: "theme-ignored",
     files: { "site/index.html": page({ title: "Forside", head: "" }) },
     exit: 1,

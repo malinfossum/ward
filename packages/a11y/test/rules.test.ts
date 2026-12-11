@@ -75,3 +75,10 @@ test("motion/reduced is a house rule that can be listed, and motion/long is a wa
   assert.equal(RULES["motion/long"].label, "warning");
   assert.equal(canBaseline("motion/long"), false);
 });
+
+test("both form rules are house rules that can be listed", () => {
+  for (const rule of ["forms/autocomplete", "forms/paste-blocked"] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+    assert.equal(canBaseline(rule), true, rule);
+  }
+});

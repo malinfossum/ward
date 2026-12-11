@@ -1,0 +1,69 @@
+import type { Page } from "@playwright/test";
+import { type Finding, finding } from "../rules.ts";
+import type { CheckContext } from "./types.ts";
+
+// The input types whose value is usually about the person filling them in.
+const PERSONAL = ["email", "tel", "password"];
+
+export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const facts = await page.evaluate((personal) => {
+    const { selector, rendered } = globalThis.__wardA11y;
+    // Inputs inside a shadow root are not read: a known limit.
+    const fields = [...document.querySelectorAll("input")];
+
+    // Every field in the document, rendered or not: the attribute is there or
+    // it is not, whatever step of the form is showing. The check reads the
+    // type, so a type="text" field with inputmode="email" is not read.
+    const missing = fields
+      .filter((field) => personal.includes(field.type) && !field.hasAttribute("autocomplete"))
+      .map((field) => ({ target: selector(field), type: field.type }));
+
+    // A synthetic paste inserts no text, and the field's value is put back in
+    // case a handler wrote it. A field is blocked only when the paste was
+    // canceled and the text did not arrive anyway: a handler that cancels the
+    // paste and writes the text itself (a PIN or one-time-code field) lets
+    // paste work. A handler that ignores events whose isTrusted is false is
+    // not caught: a known limit.
+    const pasted = "ward-a11y";
+    const blocked = fields
+      .filter((field) => field.type === "password" && rendered(field))
+      .filter((field) => !field.matches(":disabled"))
+      .filter((field) => {
+        const before = field.value;
+        const data = new DataTransfer();
+        data.setData("text/plain", pasted);
+        const paste = new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          clipboardData: data,
+        });
+        field.dispatchEvent(paste);
+        const arrived = field.value.includes(pasted);
+        field.value = before;
+        return paste.defaultPrevented && !arrived;
+      })
+      .map((field) => selector(field));
+
+    return { missing, blocked };
+  }, PERSONAL);
+
+  return [
+    ...facts.missing.map(({ target, type }) =>
+      finding(
+        "forms/autocomplete",
+        ctx.where,
+        target,
+        `This ${type} field has no autocomplete attribute. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
+      ),
+    ),
+    ...facts.blocked.map((target) =>
+      finding(
+        "forms/paste-blocked",
+        ctx.where,
+        target,
+        "This password field cancels a paste, so a password manager or a pasted password cannot fill it. Close to WCAG 3.3.8, which fails a paste block only on a sign-in step with no other method.",
+      ),
+    ),
+  ];
+}

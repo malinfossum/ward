@@ -1,0 +1,133 @@
+import { expect, type Page, test } from "@playwright/test";
+import { checkForms } from "../src/checks/forms.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers } from "../src/inpage.ts";
+import { assertStillReady, waitUntilReady } from "../src/route.ts";
+
+const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
+
+async function formsOn(page: Page, path: string) {
+  await page.goto(path);
+  await installPageHelpers(page);
+  return checkForms(page, ctx);
+}
+
+const RULES_HERE = ["forms/autocomplete", "forms/paste-blocked"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    const findings = await formsOn(page, `/${rule}/fail`);
+    expect([...new Set(findings.map((found) => found.rule))]).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await formsOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("a field that is not rendered yet still needs its autocomplete", async ({ page }) => {
+  await page.goto("/forms/autocomplete/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div hidden><label for="later">E-post</label><input id="later" type="email"></div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkForms(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/autocomplete", "#later"],
+  ]);
+});
+
+test("a text field with inputmode email is not read as an email field", async ({ page }) => {
+  // A known limit: the check reads the type, and inputmode only picks a
+  // keyboard. The docs list it.
+  await page.goto("/forms/autocomplete/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<label for="loose">E-post</label><input id="loose" type="text" inputmode="email">',
+      );
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+});
+
+test("a handler on document in the capture phase that blocks paste is caught", async ({ page }) => {
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    document.addEventListener("paste", (event) => event.preventDefault(), true);
+  });
+  await installPageHelpers(page);
+  const findings = await checkForms(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/paste-blocked", "#password"],
+  ]);
+});
+
+test("a handler that cancels the paste and writes the text itself lets paste work, and the value is put back", async ({
+  page,
+}) => {
+  // The PIN and one-time-code pattern: the handler takes over the paste.
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>("#password");
+    if (!field) return;
+    field.value = "hemmelig";
+    field.addEventListener("paste", (event) => {
+      event.preventDefault();
+      field.value = event.clipboardData?.getData("text/plain") ?? "";
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(await page.locator("#password").inputValue()).toBe("hemmelig");
+});
+
+test("a paste block that adds a toast with a button is the finding, and the route counted its stops before", async ({
+  page,
+}) => {
+  await page.goto("/forms/paste-blocked/pass");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("#password")?.addEventListener("paste", (event) => {
+      event.preventDefault();
+      document
+        .querySelector("main")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          '<div class="toast">Lim inn er slått av. <button type="button">Lukk</button></div>',
+        );
+    });
+  });
+  await installPageHelpers(page);
+  // What runRoute does before forms, the first group with changesPage: true.
+  await assertStillReady(page, stops, "/fixture");
+  const findings = await checkForms(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/paste-blocked", "#password"],
+  ]);
+  // The toast's button is a new tab stop: a count after forms would have
+  // turned the finding into a run error.
+  await expect(assertStillReady(page, stops, "/fixture")).rejects.toThrow(/suite\/not-ready/);
+});
+
+test("a disabled or hidden password field is not pasted into", async ({ page }) => {
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<fieldset disabled><label for="off">Gammelt passord</label><input id="off" type="password" autocomplete="current-password" onpaste="return false"></fieldset>' +
+          '<div hidden><label for="later">Nytt passord</label><input id="later" type="password" autocomplete="new-password" onpaste="return false"></div>',
+      );
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+});

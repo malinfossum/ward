@@ -37,6 +37,11 @@ export const RULES = {
   },
   "motion/reduced": { label: "house", title: "Nothing moves when reduced motion is on" },
   "motion/long": { label: "warning", title: "No animation runs longer than 5 s or forever" },
+  "forms/autocomplete": {
+    label: "house",
+    title: "Email, phone and password fields say what they ask for",
+  },
+  "forms/paste-blocked": { label: "house", title: "Password fields accept a paste" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
