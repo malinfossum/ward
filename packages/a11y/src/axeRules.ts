@@ -1,8 +1,10 @@
 // The axe rules that run under the five WCAG tags at the pinned axe-core, and
-// so can fail a build. Rules tagged experimental or deprecated never run.
-// test/axe.test.ts compares this list with axe-core itself: a bump that adds
-// or removes a rule goes red there, because a new rule that can fail a clean
-// repo is a major version of this package.
+// so can fail a build. Rules tagged experimental or deprecated never run, and
+// neither do the three under these tags that AXE_OFF in src/checks/axe.ts
+// switches off because my structure checks cover them (document-title,
+// html-has-lang, html-lang-valid). test/axe.test.ts compares this list with
+// axe-core itself: a bump that adds or removes a rule goes red there, because
+// a new rule that can fail a clean repo is a major version of this package.
 export const AXE_RULES: readonly string[] = [
   "area-alt",
   "aria-allowed-attr",
@@ -33,14 +35,11 @@ export const AXE_RULES: readonly string[] = [
   "color-contrast",
   "definition-list",
   "dlitem",
-  "document-title",
   "duplicate-id-aria",
   "form-field-multiple-labels",
   "frame-focusable-content",
   "frame-title",
   "frame-title-unique",
-  "html-has-lang",
-  "html-lang-valid",
   "html-xml-lang-mismatch",
   "image-alt",
   "input-button-name",

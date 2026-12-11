@@ -17,11 +17,15 @@ import { failureMessage, type RouteReport, terminalLines } from "../src/report.t
 // axe-core runs in plain Node: @axe-core/playwright imports it on load.
 const axe = createRequire(import.meta.url)("axe-core") as typeof import("axe-core");
 
+const OFF: readonly string[] = AXE_OFF;
+
+// The rules switched off never run, so they are not in the snapshot.
 test("the axe rules under the five tags are the snapshot", () => {
   const ids = axe
     .getRules([...AXE_TAGS])
     .filter((rule) => !rule.tags.includes("experimental") && !rule.tags.includes("deprecated"))
     .map((rule) => rule.ruleId)
+    .filter((id) => !OFF.includes(id))
     .sort();
   // A bump that adds or removes a rule that can fail a build lands here.
   // Under 1.0.0 rules, a new failing rule is a major and waits for me.
@@ -33,12 +37,19 @@ test("the installed axe-core is the version the package pins", () => {
   assert.equal(pinnedAxe(), "4.14.1");
 });
 
-test("the three rules my structure checks cover are best-practice rules, never under the five tags", () => {
-  for (const id of AXE_OFF) {
-    assert.equal(AXE_RULES.includes(id), false, id);
-    const [rule] = axe.getRules(["best-practice"]).filter((r) => r.ruleId === id);
-    assert.ok(rule, `${id} is a best-practice rule`);
-  }
+test("the rules my structure checks cover are off: three best-practice rules and three under the five tags", () => {
+  const ids = (tags: string[]): string[] => axe.getRules(tags).map((rule) => rule.ruleId);
+  const practice = ids(["best-practice"]);
+  const wcag = ids([...AXE_TAGS]);
+  assert.deepEqual(
+    OFF.filter((id) => practice.includes(id) && !wcag.includes(id)),
+    ["heading-order", "landmark-one-main", "page-has-heading-one"],
+  );
+  assert.deepEqual(
+    OFF.filter((id) => wcag.includes(id)),
+    ["document-title", "html-has-lang", "html-lang-valid"],
+  );
+  for (const id of OFF) assert.equal(AXE_RULES.includes(id), false, id);
 });
 
 test("criterionOf reads the criterion tags and ignores the level tags", () => {

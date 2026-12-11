@@ -10,8 +10,21 @@ import type { CheckContext } from "./types.ts";
 // All five are named: wcag22aa alone runs one rule.
 export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] as const;
 export const AXE_WARN_TAG = "best-practice";
-// My own structure checks cover these three, so axe does not report them twice.
-export const AXE_OFF = ["heading-order", "landmark-one-main", "page-has-heading-one"] as const;
+// My own structure checks cover these, so axe does not report them twice.
+// Three are best-practice rules. The other three run under the five tags:
+// structure/title-empty covers document-title, and structure/lang covers
+// html-has-lang and html-lang-valid (lang must match the route's listed
+// language, so an invalid primary subtag already fails there). axe runs in
+// every theme and structure in the primary theme only, and neither the title
+// nor the language changes with the theme.
+export const AXE_OFF = [
+  "document-title",
+  "heading-order",
+  "html-has-lang",
+  "html-lang-valid",
+  "landmark-one-main",
+  "page-has-heading-one",
+] as const;
 
 const WCAG_TAGS: readonly string[] = AXE_TAGS;
 
