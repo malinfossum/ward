@@ -16,7 +16,7 @@ import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
 import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
-interface Check {
+export interface Check {
   name: string;
   // False for a group that runs in the primary theme only.
   everyTheme: boolean;
@@ -29,7 +29,32 @@ interface Check {
   // its tab stops for the last time before the first such group, so a defect
   // the group reports never turns into a run error that cannot be listed.
   changesPage?: boolean;
+  // True for a group that resizes the page and puts the size back. The route
+  // test counts its tab stops right before it, so a page that does not come
+  // back from the resize is told apart from a page that was still loading.
+  resizes?: boolean;
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
+}
+
+// Runs one check group. An error from inside it (Playwright's, the page's, or
+// my own) names the group and the route, on one line, with the original
+// error kept as its cause. `shown` is the route already through oneLine.
+export async function runCheck(
+  check: Check,
+  page: Page,
+  ctx: CheckContext,
+  shown: string,
+): Promise<Finding[]> {
+  try {
+    return await check.run(page, ctx);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    // My own errors start with the package name already.
+    const reason = text.replace(/^ward-a11y: /, "");
+    throw new Error(oneLine(`ward-a11y: the ${check.name} check failed on ${shown}: ${reason}`), {
+      cause: error,
+    });
+  }
 }
 
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
@@ -46,7 +71,7 @@ const CHECKS: Check[] = [
     rules: () => AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
-  { name: "layout", everyTheme: false, run: checkLayout },
+  { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
   { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 
@@ -144,15 +169,24 @@ export async function waitUntilReady(
 
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
-// counted once more when the checks are done.
+// counted once more when the checks are done. beforeResize is the count right
+// before the layout checks resized the page: when it still matched the start,
+// the change came with the resize, and a ready selector would not help.
 export async function assertStillReady(
   page: Page,
   stops: number,
   route: string,
   hasReady = false,
+  beforeResize?: number,
 ): Promise<void> {
   const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
+  if (beforeResize === stops) {
+    throw new RunError(
+      "suite/not-ready",
+      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${now} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
+    );
+  }
   const advice = hasReady
     ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
     : "Add a ready selector for this route in playwright.a11y.config.ts.";
@@ -269,19 +303,21 @@ async function checkRoute(
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
   let counted = false;
+  let beforeResize: number | undefined;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       if (check.changesPage && !counted) {
-        await assertStillReady(page, stops, route, hasReady);
+        await assertStillReady(page, stops, route, hasReady, beforeResize);
         counted = true;
       }
-      findings.push(...(await check.run(page, ctx)));
+      if (check.resizes) beforeResize = (await readPage(page, pageState)).stops;
+      findings.push(...(await runCheck(check, page, ctx, shown)));
       ran.push(...(check.rules?.() ?? rulesOf(check.name)));
     }
   }
   const title = await page.title();
-  if (!counted) await assertStillReady(page, stops, route, hasReady);
+  if (!counted) await assertStillReady(page, stops, route, hasReady, beforeResize);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }

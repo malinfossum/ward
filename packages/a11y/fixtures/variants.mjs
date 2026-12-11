@@ -107,6 +107,22 @@ const RESPONSIVE_DEBOUNCED = page({
     </script>`,
 });
 
+// A header that swaps its links for a menu button the first time the screen
+// is narrow and never swaps back. The layout checks resize the page and put
+// the size back, and the route ends with fewer tab stops than it started
+// with. That is the resize, not a page that was still loading.
+const RESIZE_STICKS = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"><a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      matchMedia("(max-width: 767px)").addEventListener("change", (event) => {
+        if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
+      });
+    </script>`,
+});
+
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 const baseline = (over = {}) =>
@@ -559,5 +575,14 @@ defineSuite((title, body) =>
     exit: 0,
     output: [/\b10 passed\b/],
     absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
+  },
+  {
+    name: "resize-sticks",
+    files: { "site/index.html": RESIZE_STICKS },
+    exit: 1,
+    output: [
+      /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
+    ],
+    absent: [/Add a ready selector/],
   },
 ];

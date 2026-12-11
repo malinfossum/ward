@@ -25,34 +25,46 @@ const SETTLE_GAP = 150;
 const SETTLE_QUIET = 2;
 const SETTLE_LIMIT = 2000;
 
-// What settle() compares: the tab stops and the document's scroll size.
-async function shapeOf(page: Page): Promise<string> {
+// What settle() compares: the tab stops and the document's scroll size. And
+// whether a transition or an animation that ends is still running: a box
+// that narrows inside a clipper changes neither the stops nor the scroll
+// size while it moves. An animation that runs forever never ends, so it
+// never holds the read back.
+async function shapeOf(page: Page): Promise<{ shape: string; moving: boolean }> {
   const { stops } = await page.evaluate(pageState);
-  const size = await page.evaluate(() => {
+  const { size, moving } = await page.evaluate(() => {
     const root = document.documentElement;
-    return `${root.scrollWidth} x ${root.scrollHeight}`;
+    const ends = (animation: Animation): boolean =>
+      Number.isFinite(Number(animation.effect?.getComputedTiming().endTime));
+    return {
+      size: `${root.scrollWidth} x ${root.scrollHeight}`,
+      moving: document
+        .getAnimations()
+        .some((animation) => animation.playState === "running" && ends(animation)),
+    };
   });
-  return `${stops} stops, ${size}`;
+  return { shape: `${stops} stops, ${size}`, moving };
 }
 
 // After a resize or a new style sheet: two animation frames for the layout
 // and the media queries, then the page's shape read every 150 ms until it
-// has not changed for 300 ms. A header that re-renders from a debounced
-// resize handler (100 to 250 ms, as the usual useWindowSize hook does it) or
-// from a ResizeObserver and a state update changes after the frames, and one
-// quiet gap of 150 ms would miss a 200 ms debounce. The cost is at least
-// 300 ms per settle. A page that never settles gets 2 s and the checks go
-// on; the route's last count of tab stops reports it if it matters.
+// has not changed for 300 ms with nothing moving. A header that re-renders
+// from a debounced resize handler (100 to 250 ms, as the usual useWindowSize
+// hook does it) or from a ResizeObserver and a state update changes after
+// the frames, and one quiet gap of 150 ms would miss a 200 ms debounce. The
+// cost is at least 300 ms per settle. A page that never settles gets 2 s and
+// the checks go on; the route's last count of tab stops reports it if it
+// matters.
 export async function settle(page: Page): Promise<void> {
   await nextFrames(page);
   const deadline = Date.now() + SETTLE_LIMIT;
-  let last = await shapeOf(page);
+  let last = (await shapeOf(page)).shape;
   let quiet = 0;
   while (quiet < SETTLE_QUIET && Date.now() < deadline) {
     await page.waitForTimeout(SETTLE_GAP);
     const now = await shapeOf(page);
-    quiet = now === last ? quiet + 1 : 0;
-    last = now;
+    quiet = now.shape === last && !now.moving ? quiet + 1 : 0;
+    last = now.shape;
   }
 }
 

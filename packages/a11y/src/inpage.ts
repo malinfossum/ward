@@ -115,15 +115,30 @@ function pageHelpers(): PageHelpers {
     el.matches(CONTENT) ||
     el.querySelector(CONTENT) !== null;
 
+  const ownText = (el: Element): Text[] =>
+    [...el.childNodes].filter(
+      (node): node is Text =>
+        node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+    );
+  // Whether a line of an element's own text ends past an x position. A
+  // nowrap heading with a decorative icon after it spills its words past the
+  // edge, and the icon passes the edge too. Text an element clips itself (an
+  // ellipsis) is that element's own clip, and a line's rect ignores clipping.
+  const ownTextPasses = (el: Element, edge: number): boolean => {
+    if (getComputedStyle(el).overflowX !== "visible") return false;
+    const range = document.createRange();
+    return ownText(el).some((text) => {
+      range.selectNodeContents(text);
+      return [...range.getClientRects()].some((line) => line.width > 0 && line.right > edge);
+    });
+  };
+
   // Whether something an element clips on the right is content: text of its
   // own, or a rendered, on-screen descendant that holds content and passes
   // the element's right edge or spills text past it. A decoration that
   // bleeds out of a wrapper loses nothing.
   function losesContentX(el: Element): boolean {
-    const hasOwnText = [...el.childNodes].some(
-      (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
-    );
-    if (hasOwnText) return true;
+    if (ownText(el).length > 0) return true;
     const right = el.getBoundingClientRect().right + 1;
     const passes = (node: Element): boolean => {
       const box = node.getBoundingClientRect();
@@ -136,10 +151,11 @@ function pageHelpers(): PageHelpers {
       if (insideSvg(inner)) return false;
       if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
       if (!holdsContent(inner)) return false;
-      if (passes(inner)) return true;
+      if (passes(inner) || ownTextPasses(inner, right)) return true;
       // scrollWidth includes an absolutely positioned decoration inside the
       // box, so a spill counts only at the deepest box: when no rendered
-      // child passes or spills itself.
+      // child passes or spills itself. A decoration that passes the edge
+      // still stops it there: the words beside it count by their own lines.
       return (
         spills(inner) && ![...inner.children].some((c) => rendered(c) && (passes(c) || spills(c)))
       );
@@ -213,20 +229,45 @@ function pageHelpers(): PageHelpers {
     for (let only = panels[0]; panels.length === 1 && only; only = panels[0]) {
       panels = panelsOf(only);
     }
+    const fit = panels.length > 0 && panels.every((panel) => extent(panel) <= NARROWEST + 0.5);
     // A sideways scroller whose panels each fit the narrowest screen.
-    if (
-      kind === "scroll" &&
-      panels.length > 0 &&
-      panels.every((panel) => extent(panel) <= NARROWEST + 0.5)
-    ) {
-      return true;
+    if (kind === "scroll" && fit) return true;
+    // A carousel that clips: the same panels, where everything with content
+    // past the clipping edge lies wholly past it. The boxes that hold the
+    // panels (a flex row as wide as all slides) are not content of their
+    // own. A content column that is only partly past the edge is cut off,
+    // and so is a line of text that spills across it.
+    if (kind === "hidden" && fit) {
+      const clipEdge = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+      const straddles = (rect: DOMRect): boolean =>
+        rect.width > 0 && rect.right > clipEdge + 1 && rect.left < clipEdge - 1;
+      const wrapsPanel = (inner: Element): boolean =>
+        panels.some((panel) => panel !== inner && inner.contains(panel));
+      const range = document.createRange();
+      const cut = [...el.querySelectorAll("*")].some((inner) => {
+        if (insideSvg(inner) || wrapsPanel(inner)) return false;
+        if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
+        if (!holdsContent(inner)) return false;
+        const rect = inner.getBoundingClientRect();
+        if (rect.height > 0 && straddles(rect)) return true;
+        return ownText(inner).some((text) => {
+          range.selectNodeContents(text);
+          return [...range.getClientRects()].some(straddles);
+        });
+      });
+      if (!cut) return true;
     }
     const right = el.getBoundingClientRect().right + 1;
     const past = [...el.querySelectorAll("*")].filter(
       (inner) => rendered(inner) && inner.getBoundingClientRect().right > right,
     );
-    // Text that spills leaves no box past the edge, so it is never excepted.
+    // Text that spills leaves no box past the edge, so it is never excepted,
+    // also when an image or an icon after it passes the edge as well.
+    const textPast = [el, ...el.querySelectorAll("*")].some(
+      (inner) => rendered(inner) && inner.closest(EXCEPTED) === null && ownTextPasses(inner, right),
+    );
     return (
+      !textPast &&
       past.length > 0 &&
       past.every(
         (inner) =>
@@ -320,12 +361,19 @@ function pageHelpers(): PageHelpers {
       const parent = el.parentElement;
       const boxRoot =
         passes(el) && !(parent !== null && parent !== document.body && passes(parent));
+      // Its own words past the edge, or a spill no child accounts for. A
+      // decorative icon after nowrap text passes the edge too, so the words
+      // count by their own lines. A decoration alone never makes its
+      // positioned parent a root: the parent's scrollWidth includes it.
       const spillRoot =
         !passes(el) &&
-        ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child)));
+        (ownTextPasses(el, edge) ||
+          ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child))));
       if (!boxRoot && !spillRoot) continue;
+      // Its own words past the edge are lost whatever passes with them.
       const excepted =
-        el.closest(EXCEPTED) !== null || [...el.querySelectorAll(EXCEPTED)].some(passes);
+        el.closest(EXCEPTED) !== null ||
+        (!ownTextPasses(el, edge) && [...el.querySelectorAll(EXCEPTED)].some(passes));
       roots.push({ target: selector(el), excepted });
     }
     const root = document.documentElement;

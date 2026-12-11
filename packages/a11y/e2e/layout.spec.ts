@@ -204,6 +204,105 @@ test("a scroller whose list items each fit 320 px is a warning, never a reflow f
   ]);
 });
 
+// Adds a style sheet and markup to the clean reflow page, then runs the checks.
+async function layoutOf(page: Page, css: string, html: string): Promise<Finding[]> {
+  await page.goto("/layout/reflow/pass");
+  if (css !== "") await page.addStyleTag({ content: css });
+  await page.evaluate((markup) => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", markup);
+  }, html);
+  await installPageHelpers(page);
+  return checkLayout(page, ctx);
+}
+
+test("a box that narrows by a 0.6 s transition inside a clipper is read once it has stopped", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "#wrap { overflow-x: hidden } #inner { width: 1000px; transition: width 0.6s } @media (max-width: 767px) { #inner { width: 100% } }",
+    '<div id="wrap"><div id="inner"><p>Tekst i en boks som blir smalere på en liten skjerm.</p></div></div>',
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([]);
+});
+
+const NOWRAP_TITLE =
+  '<h2 id="title" style="white-space: nowrap">Søknad om støtte til prosjektet <svg aria-hidden="true" width="16" height="16"><path d="M0 0h16v16H0z"/></svg></h2>';
+
+test("a nowrap heading with a trailing decorative icon under body overflow-x hidden fails", async ({
+  page,
+}) => {
+  const findings = await layoutOf(page, "body { overflow-x: hidden }", NOWRAP_TITLE);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow", "#title"],
+  ]);
+});
+
+test("a nowrap heading with a trailing decorative icon in a clipping box fails on the box", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "",
+    `<div id="clip" style="overflow-x: hidden">${NOWRAP_TITLE}</div>`,
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([["layout/reflow", "#clip"]]);
+});
+
+test("a decoration in a positioned hero under body overflow-x hidden makes no root of the hero", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "body { overflow-x: hidden }",
+    '<section id="hero" style="position: relative"><h2>Velkommen</h2><div aria-hidden="true" style="position: absolute; top: 0; left: 50%; width: 500px; height: 200px"></div></section>',
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([]);
+});
+
+test("a name that ends in an ellipsis inside a clipping card loses nothing for the card", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "",
+    '<div id="card" style="position: relative; overflow-x: hidden"><div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Et langt navn som ender i en ellipse på en smal skjerm</div><div aria-hidden="true" style="position: absolute; top: 0; left: 50%; width: 500px; height: 10px"></div></div>',
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([]);
+});
+
+// A full-width carousel: flush at 1280 px, with side padding below 768 px,
+// so the next slide starts at the track's right edge, inside the screen.
+const CAROUSEL_CSS =
+  "body { margin: 0 } @media (max-width: 767px) { #frame { padding: 0 16px } } #track { overflow: hidden } #row { display: flex }";
+
+test("a carousel whose next slide lies wholly past its clipper is a warning, not a reflow failure", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    `${CAROUSEL_CSS} .slide { flex: 0 0 100% }`,
+    `<div id="frame"><div id="track"><div id="row">${'<div class="slide"><p>Et lysbilde med tekst</p></div>'.repeat(3)}</div></div></div>`,
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/reflow-excepted", "#track"],
+    ["layout/zoom-200", "#track"],
+  ]);
+});
+
+test("a content column only partly past its clipper still fails layout/reflow", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    `${CAROUSEL_CSS} .column { flex: 0 0 200px }`,
+    `<div id="frame"><div id="track"><div id="row">${'<div class="column"><p>En kolonne med tekst</p></div>'.repeat(2)}</div></div></div>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#track" }),
+  ]);
+});
+
 test("text spacing is checked under a strict Content-Security-Policy", async ({ page }) => {
   const findings = await findingsOn(page, "/layout/text-spacing/csp");
   expect(findings.map((found) => [found.rule, found.target])).toEqual([

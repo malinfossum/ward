@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { assertStillReady, waitUntilReady } from "../src/route.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
+import { type Finding, oneLine } from "../src/rules.ts";
+
+const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
 
 test("without a selector the wait holds until main has content and the tab stops stand still", async ({
   page,
@@ -51,6 +55,47 @@ test("a route with a ready selector is not told to add one", async ({ page }) =>
     /appeared before the page finished changing, so it needs a selector that appears later/,
   );
   await expect(assertStillReady(page, stops, "/", false)).rejects.toThrow(/Add a ready selector/);
+});
+
+test("tab stops that change only across the layout resize name the resize, not the ready selector", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  const failure = await assertStillReady(page, stops, "/", false, stops).catch(
+    (error: Error) => error,
+  );
+  expect((failure as Error).message).toMatch(
+    /^suite\/not-ready: \/ had \d+ tab stops before the package resized it to 320 and 640 px and \d+ after it put the size back/,
+  );
+  expect((failure as Error).message).not.toContain("ready selector");
+  // A count that had already moved before the resize keeps the ready advice.
+  await expect(assertStillReady(page, stops, "/", false, stops + 1)).rejects.toThrow(
+    /Add a ready selector/,
+  );
+});
+
+test("a check that throws names the check and the route on one line, with the cause kept", async ({
+  page,
+}) => {
+  const cause = new Error("ward-a11y: boom\non two lines");
+  const check = {
+    name: "layout",
+    everyTheme: false,
+    run: async (): Promise<Finding[]> => {
+      throw cause;
+    },
+  };
+  const failure = await runCheck(check, page, ctx, oneLine("/a\n::error title=x::y")).catch(
+    (error: Error) => error,
+  );
+  expect((failure as Error).message).toBe(
+    "ward-a11y: the layout check failed on /a ::error title=x::y: boom on two lines",
+  );
+  expect((failure as Error).cause).toBe(cause);
 });
 
 test("without a selector the wait honors its timeout argument", async ({ page }) => {
