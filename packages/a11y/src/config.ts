@@ -94,7 +94,7 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
         name: projectName(theme, lang),
         metadata: { theme, lang, primary: theme === primary } satisfies ProjectMeta,
         grepInvert: otherLanguages(lang),
-        testMatch: theme === primary ? [...SCENARIO_FILES] : [...SUITE_FILES],
+        testMatch: theme === primary ? SCENARIO_FILES : SUITE_FILES,
         use: { colorScheme: theme === "light" ? ("light" as const) : ("dark" as const) },
       })),
     ),

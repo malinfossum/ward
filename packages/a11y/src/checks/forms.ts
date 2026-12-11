@@ -42,9 +42,9 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
       await Promise.resolve();
       await new Promise<void>((done) => requestAnimationFrame(() => done()));
     };
-    const candidates = fields
-      .filter((field) => field.type === "password" && rendered(field))
-      .filter((field) => !field.matches(":disabled"));
+    const candidates = fields.filter(
+      (field) => field.type === "password" && rendered(field) && !field.matches(":disabled"),
+    );
     const blocked: string[] = [];
     for (const field of candidates) {
       const inputs = [...document.querySelectorAll("input")];

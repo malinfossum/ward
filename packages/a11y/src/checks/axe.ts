@@ -40,10 +40,15 @@ export function axeSource(): string {
 
 // The axe-core this package pins, read from its own package.json, which ships
 // in the tarball: src/checks/ and dist/checks/ are both two folders down.
+let pinnedVersion: string | undefined;
+
 export function pinnedAxe(): string {
-  const text = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
-  const pkg = JSON.parse(text) as { dependencies?: Record<string, string> };
-  return pkg.dependencies?.["axe-core"] ?? "";
+  pinnedVersion ??= (() => {
+    const text = readFileSync(new URL("../../package.json", import.meta.url), "utf8");
+    const pkg = JSON.parse(text) as { dependencies?: Record<string, string> };
+    return pkg.dependencies?.["axe-core"] ?? "";
+  })();
+  return pinnedVersion;
 }
 
 // wcag111 is 1.1.1 and wcag1410 is 1.4.10: a principle and a guideline are one

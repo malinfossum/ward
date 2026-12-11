@@ -212,15 +212,28 @@ const LOSS: Record<string, string> = {
 
 const lost = (clip: Clip): boolean => clip.kind !== "scroll";
 
-export function spacingFindings(where: string, after: Clip[]): Finding[] {
+// One finding per element a later read clips that the remembered one did
+// not, under one rule. sentence gets how the element loses its text.
+function clipFindings(
+  where: string,
+  after: Clip[],
+  rule: RuleId,
+  sentence: (loses: string) => string,
+): Finding[] {
   const reasons = new Reasons();
   for (const clip of newlyClipped(after, lost)) {
-    reasons.add("layout/text-spacing", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
+    reasons.add(rule, clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
   }
-  return reasons.findings(
+  return reasons.findings(where, (_rule, list) => sentence(list.join(" and ")));
+}
+
+export function spacingFindings(where: string, after: Clip[]): Finding[] {
+  return clipFindings(
     where,
-    (_rule, list) =>
-      `With the WCAG text spacing applied (line height 1.5, letter spacing 0.12 em, word spacing 0.16 em, 2 em after a paragraph), this element ${list.join(" and ")}. It did not before.`,
+    after,
+    "layout/text-spacing",
+    (loses) =>
+      `With the WCAG text spacing applied (line height 1.5, letter spacing 0.12 em, word spacing 0.16 em, 2 em after a paragraph), this element ${loses}. It did not before.`,
   );
 }
 
@@ -311,7 +324,7 @@ function measureTargets(): Target[] {
 // wrapped lines overlap by a few pixels, because the font's ascent and
 // descent are taller than the line; that is not overlapping text.
 function findOverlaps(): Overlap[] {
-  const { selector, rendered, visuallyHidden, clippers, clipTo } = globalThis.__wardA11y;
+  const { selector, visuallyHidden, clippers, clipTo } = globalThis.__wardA11y;
   // Enough for a long page; past it the rest is not read.
   const LIMIT = 5000;
   const boxes: Array<{ owner: Element; left: number; top: number; right: number; bottom: number }> =
@@ -321,8 +334,8 @@ function findOverlaps(): Overlap[] {
   for (let node = walker.nextNode(); node && boxes.length < LIMIT; node = walker.nextNode()) {
     const owner = node.parentElement;
     if (!owner || (node.textContent ?? "").trim() === "") continue;
-    if (!rendered(owner) || visuallyHidden(owner)) continue;
     if (!owner.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    if (visuallyHidden(owner)) continue;
     // Text a clipping ancestor cuts off is not on screen: clip each rect
     // against the padding box of every ancestor that does not show overflow,
     // its owner included.
@@ -407,14 +420,12 @@ export function targetFindings(where: string, narrow: Target[], wide: Target[]):
 }
 
 export function zoomFindings(where: string, zoomed: Clip[]): Finding[] {
-  const reasons = new Reasons();
-  for (const clip of newlyClipped(zoomed, lost)) {
-    reasons.add("layout/zoom-200", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
-  }
-  return reasons.findings(
+  return clipFindings(
     where,
-    (_rule, list) =>
-      `At 640 × 360, the size of a 1280 × 720 screen at 200 % zoom, this element ${list.join(" and ")}. It does not at 1280 × 720.`,
+    zoomed,
+    "layout/zoom-200",
+    (loses) =>
+      `At 640 × 360, the size of a 1280 × 720 screen at 200 % zoom, this element ${loses}. It does not at 1280 × 720.`,
   );
 }
 
