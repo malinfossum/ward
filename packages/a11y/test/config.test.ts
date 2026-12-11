@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { defineA11yConfig, PREVIEW_URL } from "../src/config.ts";
+import { defineA11yConfig, PREVIEW_URL, previewCommand } from "../src/config.ts";
 import { getRunOptions, routeTitle } from "../src/options.ts";
 
 const options = {
@@ -38,7 +38,7 @@ test("the package fills in the rest: folders, the preview server, Chromium, redu
   assert.equal(config.timeout, 120_000);
   assert.equal(config.retries, 0);
   assert.deepEqual(config.webServer, {
-    command: "npm run preview",
+    command: previewCommand("dist"),
     url: PREVIEW_URL,
     reuseExistingServer: false,
   });
@@ -101,4 +101,16 @@ test("CI=false, CI=0 and an empty CI are not CI, so a test.only runs on my machi
     if (before === undefined) delete process.env.CI;
     else process.env.CI = before;
   }
+});
+
+test("the preview starts through the package's script, with the build folder as base64url", () => {
+  const command = previewCommand("dist");
+  assert.ok(command.startsWith(`"${process.execPath}" "`), command);
+  assert.match(command, /preview\.ts" ZGlzdA$/);
+  const [, , , path] = command.split('"');
+  assert.ok(existsSync(path ?? ""), command);
+  // Whatever a repo writes as its build folder, the shell sees only base64url.
+  assert.match(previewCommand('my "build"; rm -rf / $HOME %PATH%'), /" [A-Za-z0-9_-]+$/);
+  assert.throws(() => previewCommand("dist", '/opt/a"b/node'), /cannot quote/);
+  assert.throws(() => previewCommand("dist", undefined, "/opt/$x/preview.js"), /cannot quote/);
 });

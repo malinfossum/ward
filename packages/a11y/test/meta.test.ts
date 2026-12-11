@@ -47,6 +47,10 @@ test("no fixture folder is left behind for a rule that is gone", () => {
 // Every guard outside the rule list has a case that must go red: the file
 // that holds it and a text that file must contain.
 const GUARDS: Record<string, [file: string, text: string]> = {
+  "a missing build folder, ahead of the web server": [
+    "fixtures/variants.mjs",
+    'name: "build-missing"',
+  ],
   "the theme not following": ["fixtures/variants.mjs", 'name: "theme-ignored"'],
   "suite/not-found": ["fixtures/variants.mjs", 'name: "not-found"'],
   "suite/not-ready": ["e2e/ready.spec.ts", "suite\\/not-ready"],

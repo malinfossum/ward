@@ -410,4 +410,15 @@ defineSuite((title, body) =>
       /The first is \/about in dark-nb\./,
     ],
   },
+  {
+    // Playwright starts the web server before the global setup, and the
+    // fixture's server crashes on a missing folder the way vite preview does.
+    name: "build-missing",
+    remove: ["site"],
+    exit: 1,
+    output: [
+      /ward-a11y cannot start: The build folder site does not exist\. Run "npm run build" first\./,
+    ],
+    absent: [/ENOENT/, /\d+ passed/],
+  },
 ];

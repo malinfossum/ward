@@ -9,6 +9,7 @@ import {
   setRunOptions,
   validateOptions,
 } from "./options.ts";
+import { oneLine } from "./rules.ts";
 
 // A file next to this one: .ts when the package runs from its source, .js
 // when it runs from dist.
@@ -19,6 +20,28 @@ const sibling = (name: string): string => {
 
 // Where "npm run preview" serves the production build: vite preview's port.
 export const PREVIEW_URL = "http://localhost:4173";
+
+// Characters that do not stay literal between double quotes in cmd or sh.
+// A backslash is a path separator on Windows and an escape elsewhere.
+const UNQUOTABLE = process.platform === "win32" ? /["$%`\r\n]/ : /["$%`\\\r\n]/;
+
+// Playwright starts the web server before the global setup, so the preview
+// goes through the package's own script, which names a missing build folder
+// first. The shell sees two quoted paths and base64url, nothing else.
+export function previewCommand(
+  build: string,
+  node: string = process.execPath,
+  script: string = sibling("preview"),
+): string {
+  for (const path of [node, script]) {
+    if (UNQUOTABLE.test(path)) {
+      throw new Error(
+        `ward-a11y: the path ${oneLine(path)} holds a character the preview command cannot quote (a double quote, $, %, a backtick, a line break, or a backslash outside Windows). Move Node or the repo to a path without one.`,
+      );
+    }
+  }
+  return `"${node}" "${script}" ${Buffer.from(build, "utf8").toString("base64url")}`;
+}
 
 // A scenario may be written in TypeScript or JavaScript, as a module either
 // way. Other themes run the route tests only.
@@ -46,7 +69,11 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
       [sibling("reporter")],
       ["html", { outputFolder: "a11y-report", open: "never" }],
     ],
-    webServer: { command: "npm run preview", url: PREVIEW_URL, reuseExistingServer: false },
+    webServer: {
+      command: previewCommand(options.build),
+      url: PREVIEW_URL,
+      reuseExistingServer: false,
+    },
     use: {
       baseURL: PREVIEW_URL,
       // No channel: headless Chromium is then the headless shell Ward's gate installs.
