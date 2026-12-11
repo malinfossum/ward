@@ -225,14 +225,25 @@ function measureTargets(): Target[] {
   const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
   const TARGETS =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
-  const words = (el: Element | null): string => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
-  // A link in running text: shown inline, in a block that holds more text
-  // than the link. A link alone in a paragraph is a standalone target.
+  // A link in running text: shown inline, in a block that holds words of its
+  // own. The block's text minus every target in it and minus visually hidden
+  // text must hold a letter or a digit, so a row of bare links, with or
+  // without a separator such as a dot or a bar, is a row of standalone targets.
   const inRunningText = (el: Element): boolean => {
     if (getComputedStyle(el).display !== "inline") return false;
     let block = el.parentElement;
     while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
-    return words(block).length > words(el).length;
+    if (!block) return false;
+    let left = "";
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const owner = node.parentElement;
+      if (!owner || visuallyHidden(owner)) continue;
+      const inTarget = owner.closest(TARGETS);
+      if (inTarget && block.contains(inTarget) && inTarget !== block) continue;
+      left += node.textContent ?? "";
+    }
+    return /[\p{L}\p{N}]/u.test(left);
   };
   // A click on a label activates its control, so the largest box counts. A
   // control that is visually hidden or at opacity 0 (a styled checkbox, radio
@@ -282,11 +293,38 @@ function findOverlaps(): Overlap[] {
     const owner = node.parentElement;
     if (!owner || (node.textContent ?? "").trim() === "") continue;
     if (!rendered(owner) || visuallyHidden(owner)) continue;
+    if (!owner.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    // Text a clipping ancestor cuts off is not on screen: clip each rect
+    // against the padding box of every ancestor that does not show overflow.
+    const clippers: DOMRect[] = [];
+    let up: Element | null = owner;
+    while (up && up !== document.body && up !== document.documentElement) {
+      const style = getComputedStyle(up);
+      if (
+        style.display !== "inline" &&
+        (style.overflowX !== "visible" || style.overflowY !== "visible")
+      ) {
+        const edge = up.getBoundingClientRect();
+        const box = new DOMRect(
+          edge.left + up.clientLeft,
+          edge.top + up.clientTop,
+          up.clientWidth,
+          up.clientHeight,
+        );
+        clippers.push(box);
+      }
+      up = up.parentElement;
+    }
     range.selectNodeContents(node);
     for (const box of range.getClientRects()) {
-      if (box.width > 0 && box.height > 0) {
-        boxes.push({ owner, left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+      let { left, top, right, bottom } = box;
+      for (const clip of clippers) {
+        left = Math.max(left, clip.left);
+        top = Math.max(top, clip.top);
+        right = Math.min(right, clip.right);
+        bottom = Math.min(bottom, clip.bottom);
       }
+      if (right - left > 0 && bottom - top > 0) boxes.push({ owner, left, top, right, bottom });
     }
   }
   // Top to bottom, each box against the boxes still open at its top only.

@@ -74,7 +74,10 @@ test("a table in a sideways scroller is a warning, a paragraph in one fails", as
     );
   });
   await installPageHelpers(page);
-  const findings = await checkLayout(page, ctx);
+  // The bare links in #inline-wrap are standalone targets; this test is about reflow.
+  const findings = (await checkLayout(page, ctx)).filter(
+    (found) => found.rule !== "layout/target-44",
+  );
   expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
     ["layout/reflow", "wcag", "#inline-wrap"],
     ["layout/reflow", "wcag", "#link-wrap"],
@@ -345,10 +348,15 @@ test("a 32 px button and a hidden checkbox in a 20 px label are target findings"
   // The checkbox's input is .sr-only: its label is what the pointer hits.
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["layout/target-44", "#add"],
+    ["layout/target-44", "#n1"],
+    ["layout/target-44", "#n2"],
+    ["layout/target-44", "#n3"],
+    ["layout/target-44", "#p1"],
+    ["layout/target-44", "#p2"],
     ["layout/target-44", "#tiny"],
   ]);
   expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
-  expect(findings[1]?.message).toMatch(/× 20 px at 320 px and \d+ × 20 px at 1280 px/);
+  expect(findings[6]?.message).toMatch(/× 20 px at 320 px and \d+ × 20 px at 1280 px/);
 });
 
 test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {

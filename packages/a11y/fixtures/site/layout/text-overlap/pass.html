@@ -6,6 +6,12 @@
       <h1 style="font-size: 2rem; line-height: 1">Overskrift på flere linjer <span>som brytes</span> på en smal skjerm</h1>
       <p>Avsnitt med <strong>uthevet</strong> tekst.</p>
       <ul><li>En</li><li>To</li></ul>
+      <p id="clamp" style="width: 12em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden">Denne teksten er lang nok til at den brytes over mange linjer og bare de to første vises i boksen her.</p>
+      <p id="after-clamp">Avsnitt rett etter den avkortede teksten.</p>
+      <div style="display: flex; width: 200px"><span id="ellipsis" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">Et veldig langt navn som ikke får plass</span><span id="date">12.10</span></div>
+      <div id="panel" style="max-height: 0; overflow: hidden"><p>Skjult innhold i et lukket panel som ikke vises.</p><p>Mer skjult innhold.</p></div>
+      <h2>Etter panelet</h2>
+      <div style="position: relative; height: 3em"><p style="position: absolute; top: 0; margin: 0">Første lysbilde</p><p style="position: absolute; top: 0; margin: 0; opacity: 0">Andre lysbilde</p></div>
     </main>
   </body>
 </html>
