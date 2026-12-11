@@ -28,8 +28,9 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
     // order, which is a handler that splits it across boxes (a PIN or
     // one-time-code field with fewer boxes than the text has characters) or
     // filters it (a PIN box that keeps the digits). Any other change, such
-    // as a focus handler that trims another field, is not the paste. React 18 and 19 and Vue
-    // write a controlled field's value in a microtask after the event, so the
+    // as a focus handler that trims another field, is not the paste. React
+    // 18 and 19 and Vue write a controlled field's value in a microtask
+    // after the event, so the
     // values are read after a microtask and an animation frame, and the
     // restore comes after that wait too. A handler that inserts the text with
     // document.execCommand("insertText") writes into the focused field only,

@@ -287,14 +287,25 @@ function pageHelpers(): PageHelpers {
   // Whether something an element clips at the bottom is content: a glyph
   // rect of its text, or the box of a focusable, replaced or labeled
   // descendant, ends below the element's visible bottom. Margins and empty
-  // leading hold nothing and never count.
+  // leading hold nothing and never count. A box wholly past the element's
+  // left or right edge is a sideways loss, which losesContentX and the
+  // carousel rule judge: the next slide of a carousel whose height follows
+  // the shown one is no loss at the bottom.
   function losesContentY(el: Element): boolean {
-    const bottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight + 1;
+    const box = el.getBoundingClientRect();
+    const bottom = box.top + el.clientTop + el.clientHeight + 1;
+    const left = box.left + el.clientLeft;
+    const right = left + el.clientWidth;
+    const beside = (node: Element): boolean => {
+      const rect = node.getBoundingClientRect();
+      return rect.left >= right || rect.right <= left;
+    };
     const shown = (node: Element): boolean =>
       !insideSvg(node) &&
       rendered(node) &&
       !unpainted(node) &&
       !offScreen(node, el) &&
+      !beside(node) &&
       !visuallyHidden(node);
     // A box inside el that clips vertically reports its own loss through
     // clippedNow, so what it holds is never el's. A content descendant is

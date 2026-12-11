@@ -454,6 +454,39 @@ test("a drawer placed past the edge with position absolute is no reflow failure,
   expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([]);
 });
 
+test("a carousel whose height follows the shown slide does not lose the taller next slide at the bottom", async ({
+  page,
+}) => {
+  // Slick, Swiper and Flickity size the clipper to the active slide. The
+  // next slide lies wholly past the clipper's right edge: a sideways loss,
+  // which the carousel rule judges, never one at the bottom.
+  await page.goto("/layout/reflow/pass");
+  await page.addStyleTag({
+    content:
+      "#c { overflow: hidden } #track { display: flex; gap: 24px; align-items: flex-start; transform: translate3d(0, 0, 0) } #track > div { flex: 0 0 100% }",
+  });
+  await page.evaluate(() => {
+    const long =
+      "<p>Et lengre lysbilde med mange ord som går over flere linjer på en smal skjerm, men som holder seg på én linje på en bred skjerm med god plass.</p>";
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<div id="c"><div id="track"><div id="one"><p>Kort.</p></div><div id="two">${long}</div></div></div>`,
+      );
+    const fit = (): void => {
+      const c = document.querySelector<HTMLElement>("#c");
+      const one = document.querySelector<HTMLElement>("#one");
+      if (c && one) c.style.height = `${one.offsetHeight}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.target === "#c").map((found) => found.rule)).toEqual([]);
+});
+
 test("a nowrap heading that clips its own words fails, whatever image passes the edge with them", async ({
   page,
 }) => {
