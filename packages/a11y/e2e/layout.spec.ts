@@ -269,6 +269,35 @@ test("text lost inside an inner scroller is the scroller's finding, not the oute
   expect(findings.filter((found) => found.target === "#outer")).toEqual([]);
 });
 
+// A 40 px box that fits one 20 px line and a 20 px element under it. The
+// override grows the line to 24 px and pushes the element past the bottom.
+const pushedBelow = (element: string): string =>
+  `<div id="box" style="height: 40px; overflow: hidden; line-height: 20px">Kort tekst${element}</div>`;
+
+test("an image pushed below its box under text spacing fails on the box", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    pushedBelow(
+      '<img alt="Logo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E" style="display: block; width: 20px; height: 20px">',
+    ),
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#box"],
+  ]);
+});
+
+test("an input pushed below its box under text spacing fails on the box", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    pushedBelow(
+      '<input aria-label="Navn" style="display: block; box-sizing: border-box; height: 20px; margin: 0">',
+    ),
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#box"],
+  ]);
+});
+
 const CLAMP_TEXT = "Det her er en tekst som brytes over to linjer";
 const CLAMP_BOX =
   "width: 200px; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden";

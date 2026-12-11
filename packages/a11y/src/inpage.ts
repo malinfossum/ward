@@ -155,7 +155,9 @@ function pageHelpers(): PageHelpers {
     const shown = (node: Element): boolean =>
       !insideSvg(node) && rendered(node) && !offScreen(node) && !visuallyHidden(node);
     // A box inside el that clips vertically reports its own loss through
-    // clippedNow, so what it holds is never el's.
+    // clippedNow, so what it holds is never el's. A content descendant is
+    // checked from its parent up: Chromium gives img and input overflow clip
+    // and textarea overflow auto, which clip only what is inside them.
     const inInnerClipper = (node: Element): boolean => {
       for (let up: Element | null = node; up && up !== el; up = up.parentElement) {
         if (getComputedStyle(up).overflowY !== "visible") return true;
@@ -174,7 +176,8 @@ function pageHelpers(): PageHelpers {
       }
     }
     return [...el.querySelectorAll(CONTENT)].some((inner) => {
-      if (!shown(inner) || inInnerClipper(inner)) return false;
+      if (!shown(inner)) return false;
+      if (inner.parentElement !== null && inInnerClipper(inner.parentElement)) return false;
       const rect = inner.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
     });
