@@ -22,12 +22,15 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
     // each dispatch and every input that changed is put back, in case a
     // handler wrote text. A field is blocked only when the paste was canceled
     // and the text did not arrive anyway: it arrived when the field holds the
-    // pasted text or any other input changed value, which is a handler that
-    // cancels the paste and writes the text itself, or splits it across
-    // boxes (a PIN or one-time-code field). React 18 and 19 and Vue write a
-    // controlled field's value in a microtask after the event, so the values
-    // are read after a microtask and an animation frame, and the restore
-    // comes after that wait too. A handler that inserts the text with
+    // pasted text, which is a handler that cancels the paste and writes the
+    // text itself, or when the inputs that changed, their values joined in
+    // document order, hold it or its start, which is a handler that splits
+    // it across boxes (a PIN or one-time-code field with fewer boxes than
+    // the text has characters). Any other change, such as a focus handler
+    // that trims another field, is not the paste. React 18 and 19 and Vue
+    // write a controlled field's value in a microtask after the event, so the
+    // values are read after a microtask and an animation frame, and the
+    // restore comes after that wait too. A handler that inserts the text with
     // document.execCommand("insertText") writes into the focused field only,
     // so the field has focus during the paste, and focus goes back to where
     // it was after the restore. A handler that ignores events whose
@@ -57,7 +60,10 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
       field.dispatchEvent(paste);
       await settled();
       const changed = inputs.filter((input, index) => input.value !== before[index]);
-      const arrived = field.value.includes(pasted) || changed.length > 0;
+      const joined = changed.map((input) => input.value).join("");
+      const arrived =
+        field.value.includes(pasted) ||
+        (joined !== "" && (joined.includes(pasted) || pasted.startsWith(joined)));
       for (const input of changed) input.value = before[inputs.indexOf(input)] ?? "";
       const focusable = previous instanceof HTMLElement || previous instanceof SVGElement;
       if (focusable && previous !== document.body) {

@@ -210,3 +210,30 @@ test("a handler that splits the paste across three boxes lets paste work, and ev
     await page.locator("input").evaluateAll((all) => all.map((i) => (i as HTMLInputElement).value)),
   ).toEqual(["1", "2", "3"]);
 });
+
+test("a paste block next to a focus handler that trims another field is caught", async ({
+  page,
+}) => {
+  // The trim changes the user name when the check focuses the password
+  // field. That change holds none of the pasted text, so it is no paste.
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "afterbegin",
+        '<label for="user">Brukernavn</label><input id="user" type="text" autocomplete="username" value="kari ">',
+      );
+    const field = document.querySelector("#password");
+    field?.addEventListener("focus", () => {
+      const user = document.querySelector<HTMLInputElement>("#user");
+      if (user) user.value = user.value.trim();
+    });
+    field?.addEventListener("paste", (event) => event.preventDefault());
+  });
+  await installPageHelpers(page);
+  const findings = await checkForms(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/paste-blocked", "#password"],
+  ]);
+});
