@@ -243,6 +243,8 @@ presses and fails as `suite/walk-limit`. Both numbers hold until the full run is
   rule's criterion. All five tags are named because `wcag22aa` alone runs one rule.
 - Rules tagged `best-practice` are warnings. Three are switched off there because my own structure
   checks cover them: `heading-order`, `landmark-one-main`, `page-has-heading-one`.
+- Three WCAG rules are switched off for the same reason: `document-title` (covered by
+  `structure/title-empty`), `html-has-lang` and `html-lang-valid` (covered by `structure/lang`).
 - `incomplete` results are listed as "needs a manual look". They never fail and are never dropped.
 - axe's `target-size` stays at its 24 px default. It passes on size or spacing, so raising it to 44
   would not test my 44 px rule.
