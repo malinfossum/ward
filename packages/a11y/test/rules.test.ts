@@ -56,3 +56,15 @@ test("the duplicate-title rule is a house rule that can be listed", () => {
   assert.equal(RULES["structure/title-duplicate"].label, "house");
   assert.equal(canBaseline("structure/title-duplicate"), true);
 });
+
+test("an axe rule under the five tags can be listed, a warning or a review never", () => {
+  assert.equal(canBaseline("axe/image-alt"), true);
+  assert.equal(canBaseline("axe/color-contrast"), true);
+  assert.equal(canBaseline("axe/target-size"), true);
+  assert.equal(canBaseline("axe/region"), false);
+  assert.equal(canBaseline("axe/heading-order"), false);
+  assert.equal(canBaseline("axe/p-as-heading"), false);
+  assert.equal(canBaseline("axe/no-such-rule"), false);
+  assert.equal(canBaseline("axe-review/color-contrast"), false);
+  assert.equal(canBaseline("axe/"), false);
+});

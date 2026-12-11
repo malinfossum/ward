@@ -54,6 +54,10 @@ test("every dependency is pinned to an exact version", () => {
   }
 });
 
+test("the two axe packages are the only dependencies, at one version", () => {
+  assert.deepEqual(pkg.dependencies, { "@axe-core/playwright": "4.14.1", "axe-core": "4.14.1" });
+});
+
 test("the package's LICENSE is Ward's, byte for byte", () => {
   const own = readFileSync(join(packageRoot, "LICENSE"));
   const wards = readFileSync(join(packageRoot, "..", "..", "LICENSE"));

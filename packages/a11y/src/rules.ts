@@ -1,3 +1,5 @@
+import { AXE_RULES } from "./axeRules.ts";
+
 export type Label = "wcag" | "house" | "warning";
 
 export interface Finding {
@@ -73,6 +75,10 @@ export function finding(rule: RuleId, where: string, target: string, message: st
 }
 
 export function canBaseline(rule: string): boolean {
+  // An axe rule under the five WCAG tags can be listed. A best-practice rule is
+  // a warning and an incomplete result (axe-review/) is a manual look, and
+  // neither can.
+  if (rule.startsWith("axe/")) return AXE_RULES.includes(rule.slice("axe/".length));
   if (!Object.hasOwn(RULES, rule)) return false;
   // Read through RuleDef: no rule in this plan is a warning yet, and the
   // narrow type would call the comparison impossible.
