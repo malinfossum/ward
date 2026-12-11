@@ -125,14 +125,24 @@ function pageHelpers(): PageHelpers {
     );
     if (hasOwnText) return true;
     const right = el.getBoundingClientRect().right + 1;
+    const passes = (node: Element): boolean => {
+      const box = node.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.right > right;
+    };
+    const spills = (node: Element): boolean =>
+      getComputedStyle(node).overflowX === "visible" &&
+      node.getBoundingClientRect().left + node.scrollWidth > right;
     return [...el.querySelectorAll("*")].some((inner) => {
       if (insideSvg(inner)) return false;
       if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
       if (!holdsContent(inner)) return false;
-      const box = inner.getBoundingClientRect();
-      const spills =
-        getComputedStyle(inner).overflowX === "visible" && box.left + inner.scrollWidth > right;
-      return (box.width > 0 && box.height > 0 && box.right > right) || spills;
+      if (passes(inner)) return true;
+      // scrollWidth includes an absolutely positioned decoration inside the
+      // box, so a spill counts only at the deepest box: when no rendered
+      // child passes or spills itself.
+      return (
+        spills(inner) && ![...inner.children].some((c) => rendered(c) && (passes(c) || spills(c)))
+      );
     });
   }
 

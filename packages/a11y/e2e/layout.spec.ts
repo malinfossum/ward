@@ -55,6 +55,7 @@ test("a table in a sideways scroller is a warning, a paragraph in one fails", as
     document.querySelector("main")?.insertAdjacentHTML(
       "beforeend",
       `<div id="table-wrap" style="overflow-x: auto"><table><tr>${'<td style="white-space: nowrap">Innlandet fylkeskommune</td>'.repeat(4)}</tr></table></div>
+       <div id="inline-wrap" style="overflow-x: auto"><p style="white-space: nowrap"><a href="#">Vilkårene for bruk av tjenesten</a> <a href="#">Personvernerklæringen vår i sin helhet</a> <a href="#">Retningslinjer for informasjonskapsler</a></p></div>
        <div id="text-wrap" style="overflow-x: auto"><p style="white-space: nowrap">Denne setningen er altfor lang til en smal skjerm.</p></div>
        <div id="link-wrap" style="overflow-x: auto"><p style="white-space: nowrap">Les <a href="#">vilkårene</a> og <a href="#">personvernet</a> før du fortsetter, de er lange nok til å bli skjult.</p></div>`,
     );
@@ -62,6 +63,7 @@ test("a table in a sideways scroller is a warning, a paragraph in one fails", as
   await installPageHelpers(page);
   const findings = await checkLayout(page, ctx);
   expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["layout/reflow", "wcag", "#inline-wrap"],
     ["layout/reflow", "wcag", "#link-wrap"],
     ["layout/reflow", "wcag", "#text-wrap"],
     ["layout/reflow-excepted", "warning", "#table-wrap"],
@@ -143,6 +145,23 @@ test("a decoration clipped by a wrapper is no reflow failure", async ({ page }) 
       ?.insertAdjacentHTML(
         "beforeend",
         '<div id="app" style="position: relative; overflow-x: hidden"><div id="glow" aria-hidden="true" style="position: absolute; top: 0; left: 50%; width: 500px; height: 200px; background: radial-gradient(#345, transparent)"></div></div>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.filter((found) => found.rule === "layout/reflow")).toEqual([]);
+});
+
+test("a decoration inside a hero section under a clipping wrapper is no reflow failure", async ({
+  page,
+}) => {
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="app" style="overflow-x: hidden"><section style="position: relative"><h2>Velkommen</h2><div aria-hidden="true" style="position: absolute; top: 0; left: 50%; width: 500px; height: 200px"></div></section></div>',
       );
   });
   await installPageHelpers(page);
