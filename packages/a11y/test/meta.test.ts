@@ -84,6 +84,8 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "axe wiring: an incomplete result is listed",
   ],
   "a second axe version": ["e2e/axe.spec.ts", "a second axe version stops the route test"],
+  "an axe entry covers its finding in every theme": ["fixtures/variants.mjs", 'name: "axe-known"'],
+  "a fixed axe defect leaves a stale entry": ["fixtures/variants.mjs", 'name: "axe-stale"'],
   "an axe bump that changes the rules that can fail": [
     "test/axe.test.ts",
     "the axe rules under the five tags are the snapshot",

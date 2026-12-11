@@ -1,6 +1,8 @@
 import { dirname } from "node:path";
 import { errors, type Page, type TestInfo } from "@playwright/test";
+import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
+import { checkAxe } from "./checks/axe.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, registerRecord } from "./guard.ts";
@@ -15,13 +17,25 @@ interface Check {
   name: string;
   // False for a group that runs in the primary theme only.
   everyTheme: boolean;
+  // The rule ids the group covers when they are not its entries in RULES:
+  // axe's ids come from axe. A baseline entry for a rule that never ran on its
+  // route is skipped, not stale, so a group must name every rule it covers.
+  rules?: () => readonly string[];
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
 }
 
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
 // goes first when it lands, because a screenshot with animations disabled
 // changes what getAnimations() returns.
-const CHECKS: Check[] = [{ name: "structure", everyTheme: false, run: checkStructure }];
+const CHECKS: Check[] = [
+  { name: "structure", everyTheme: false, run: checkStructure },
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: () => AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
+];
 
 const READY_TIMEOUT = 15_000;
 const READY_GAP = 500;
@@ -238,7 +252,7 @@ async function checkRoute(
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       findings.push(...(await check.run(page, ctx)));
-      ran.push(...rulesOf(check.name));
+      ran.push(...(check.rules?.() ?? rulesOf(check.name)));
     }
   }
   const title = await page.title();

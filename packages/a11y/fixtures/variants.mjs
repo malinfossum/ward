@@ -42,6 +42,12 @@ const BASE = {
 
 const SKIPPED_LEVEL = page({ body: "<main><h1>Om</h1><h3>Hopper over h2</h3></main>" });
 
+// An image with no alt text: axe's image-alt, a WCAG 1.1.1 failure. The image
+// is an inline SVG, so the fixture site needs no image file.
+const NO_ALT = page({
+  body: `<main><h1>Om</h1><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E"></main>`,
+});
+
 const FOREIGN =
   'import { defineConfig } from "@playwright/test";\n\nexport default defineConfig({ testDir: "e2e/a11y" });\n';
 
@@ -121,6 +127,54 @@ export const VARIANTS = [
     },
     exit: 0,
     output: [/\b16 passed\b/],
+  },
+  {
+    // axe runs in every theme, so both projects fail on the same element.
+    name: "axe-defect",
+    files: { "site/about/index.html": NO_ALT },
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 1\.1\.1 {2}axe\/image-alt {2}body > main > img/,
+      /"rule": "axe\/image-alt"/,
+      /^::error title=ward-a11y axe\/image-alt::WCAG 1\.1\.1: 1 finding on 1 route\./m,
+    ],
+    summary: [/\| \/about \| WCAG 1\.1\.1 \| axe\/image-alt \| 1 \|/],
+  },
+  {
+    // One entry covers the finding in every theme.
+    name: "axe-known",
+    files: {
+      "site/about/index.html": NO_ALT,
+      "a11y-baseline.json": baseline({ rule: "axe/image-alt", target: "body > main > img" }),
+    },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    summary: [/No new findings\. 1 is listed in the baseline\./],
+  },
+  {
+    // The defect is fixed and the entry stayed: axe's rules count as run, so
+    // the entry is stale and not "skipped".
+    name: "axe-stale",
+    files: {
+      "a11y-baseline.json": baseline({ rule: "axe/image-alt", target: "body > main > img" }),
+    },
+    exit: 1,
+    output: [/\/about axe\/image-alt body > main > img matches no finding/],
+  },
+  {
+    // A best-practice rule warns and never fails the run.
+    name: "axe-warning",
+    files: {
+      "site/about/index.html": page({
+        body: "<p>Utenfor landemerkene.</p><main><h1>Om</h1><p>Tekst.</p></main>",
+      }),
+    },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    summary: [/\| \/about \| warning \| axe\/region \| 1 \|/],
   },
   {
     name: "theme-ignored",
