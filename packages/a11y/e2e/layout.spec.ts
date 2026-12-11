@@ -1,5 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { atViewport, checkLayout, NARROW, VIEWPORT } from "../src/checks/layout.ts";
+import {
+  atViewport,
+  checkLayout,
+  NARROW,
+  undersizedTargets,
+  VIEWPORT,
+} from "../src/checks/layout.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers, pageState } from "../src/inpage.ts";
 import type { Finding } from "../src/rules.ts";
@@ -16,7 +22,14 @@ async function rulesOn(page: Page, path: string): Promise<string[]> {
   return [...new Set((await findingsOn(page, path)).map((found) => found.rule))];
 }
 
-const RULES_HERE = ["layout/reflow", "layout/reflow-excepted", "layout/text-spacing"];
+const RULES_HERE = [
+  "layout/reflow",
+  "layout/reflow-excepted",
+  "layout/text-spacing",
+  "layout/target-44",
+  "layout/zoom-200",
+  "layout/text-overlap",
+];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -293,9 +306,12 @@ test("an input pushed below its box under text spacing fails on the box", async 
       '<input aria-label="Navn" style="display: block; box-sizing: border-box; height: 20px; margin: 0">',
     ),
   );
-  expect(findings.map((found) => [found.rule, found.target])).toEqual([
-    ["layout/text-spacing", "#box"],
-  ]);
+  // The 20 px input is also an undersized target; this test is about the clip.
+  expect(
+    findings
+      .filter((found) => found.rule !== "layout/target-44")
+      .map((found) => [found.rule, found.target]),
+  ).toEqual([["layout/text-spacing", "#box"]]);
 });
 
 const CLAMP_TEXT = "Det her er en tekst som brytes over to linjer";
@@ -319,5 +335,55 @@ test("a box newly clamped under text spacing fails on text inside a span", async
   );
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["layout/text-spacing", "#clamped"],
+  ]);
+});
+
+test("a 32 px button and a hidden checkbox in a 20 px label are target findings", async ({
+  page,
+}) => {
+  const findings = await findingsOn(page, "/layout/target-44/fail");
+  // The checkbox's input is .sr-only: its label is what the pointer hits.
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/target-44", "#add"],
+    ["layout/target-44", "#tiny"],
+  ]);
+  expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
+  expect(findings[1]?.message).toMatch(/× 20 px at 320 px and \d+ × 20 px at 1280 px/);
+});
+
+test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {
+  await page.goto("/layout/target-44/pass");
+  await page.addStyleTag({
+    content:
+      "#grow { width: 32px; height: 32px; padding: 0; } @media (min-width: 768px) { #grow { width: 44px; height: 44px; } }",
+  });
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<button id="grow" type="button" aria-label="Mer">+</button>',
+      );
+  });
+  await installPageHelpers(page);
+  const findings = await checkLayout(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/target-44", "#grow"],
+  ]);
+  expect(findings[0]?.message).toContain("at 320 px.");
+  expect(findings[0]?.message).not.toContain("1280");
+});
+
+test("a skip link, a link in a sentence and a checkbox in a 44 px label, shown or hidden, are not undersized", async ({
+  page,
+}) => {
+  await page.goto("/layout/target-44/pass");
+  expect(await undersizedTargets(page)).toEqual([]);
+});
+
+test("overlapping text names the other element and both widths", async ({ page }) => {
+  const findings = await findingsOn(page, "/layout/text-overlap/fail");
+  expect(findings.map((found) => [found.rule, found.target, found.message])).toEqual([
+    ["layout/text-overlap", "#over", "Its text overlaps the text of #under at 320 px and 1280 px."],
   ]);
 });

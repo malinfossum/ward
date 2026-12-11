@@ -59,6 +59,54 @@ const stored = (title) =>
     head: `${THEME}<script>{ const lang = localStorage.getItem("lang") ?? "nb"; document.documentElement.lang = lang; document.title = "${title} " + lang; }</script>`,
   });
 
+// A header that swaps its links for a menu button below 768 px, re-rendered
+// by a matchMedia listener the way a React header is. The layout checks
+// resize the page; if they did not put it back at 1280 x 720, the route
+// would count a different number of tab stops at the end and fail as
+// suite/not-ready.
+const RESPONSIVE = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const wide = matchMedia("(min-width: 768px)");
+      const draw = () => {
+        document.querySelector("#top").innerHTML = wide.matches
+          ? '<a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      wide.addEventListener("change", draw);
+      draw();
+    </script>`,
+});
+
+// A header re-rendered from a resize handler debounced by 200 ms, as the
+// usual useWindowSize hook does it. Its desktop row of links does not wrap,
+// so it runs past the right edge at 320 px: a read that comes before the
+// swap to the menu button reports a reflow failure the page does not have.
+// Two animation frames after a resize are not enough for it; settle() waits
+// until the page has stopped changing.
+const RESPONSIVE_DEBOUNCED = page({
+  title: "Forside",
+  head: `${THEME}<style>header { display: flex; gap: 24px; white-space: nowrap; } header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const draw = () => {
+        document.querySelector("#top").innerHTML = innerWidth >= 768
+          ? '<a href="/">Forside</a><a href="/about">Om oss</a><a href="/#tjenester">Tjenester</a><a href="/#kontakt">Kontakt</a><a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      let timer;
+      addEventListener("resize", () => {
+        clearTimeout(timer);
+        timer = setTimeout(draw, 200);
+      });
+      draw();
+    </script>`,
+});
+
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 const baseline = (over = {}) =>
@@ -497,5 +545,19 @@ defineSuite((title, body) =>
       /ward-a11y cannot start: The build folder site does not exist\. Run "npm run build" first\./,
     ],
     absent: [/ENOENT/, /\d+ passed/],
+  },
+  {
+    name: "responsive-header",
+    files: { "site/index.html": RESPONSIVE },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/],
+  },
+  {
+    name: "responsive-debounced",
+    files: { "site/index.html": RESPONSIVE_DEBOUNCED },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
   },
 ];

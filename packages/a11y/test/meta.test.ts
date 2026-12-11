@@ -113,6 +113,14 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "a skipped route test": ["fixtures/variants.mjs", 'name: "suite-skipped"'],
   "a filtered run with CI set": ["fixtures/variants.mjs", 'name: "filtered-ci"'],
   "a test.only with CI set": ["fixtures/variants.mjs", 'name: "only-ci"'],
+  "the layout checks leaving the page at another size": [
+    "fixtures/variants.mjs",
+    'name: "responsive-header"',
+  ],
+  "a page that re-renders after a debounced resize": [
+    "fixtures/variants.mjs",
+    'name: "responsive-debounced"',
+  ],
   "a route test that catches its own error": ["fixtures/variants.mjs", 'name: "suite-swallows"'],
   "a route test outside the package's test": ["fixtures/variants.mjs", 'name: "suite-plain-test"'],
   "a route test marked to fail": ["fixtures/variants.mjs", 'name: "suite-test-fail"'],

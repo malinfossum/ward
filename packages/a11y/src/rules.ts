@@ -56,6 +56,15 @@ export const RULES = {
     criterion: "1.4.12",
     title: "No content is cut off with the WCAG text spacing applied",
   },
+  "layout/target-44": {
+    label: "house",
+    title: "Every standalone target is at least 44 by 44 px at 320 px and at 1280 px",
+  },
+  "layout/zoom-200": {
+    label: "warning",
+    title: "No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom",
+  },
+  "layout/text-overlap": { label: "warning", title: "No two pieces of text overlap" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newlyClipped, reflowFindings, spacingFindings } from "../src/checks/layout.ts";
+import {
+  newlyClipped,
+  overlapFindings,
+  reflowFindings,
+  spacingFindings,
+  targetFindings,
+  zoomFindings,
+} from "../src/checks/layout.ts";
 import type { Clip } from "../src/inpage.ts";
 
 const clip = (over: Partial<Clip> = {}): Clip => ({
@@ -105,4 +112,52 @@ test("text that starts to end in an ellipsis under the override counts", () => {
 
 test("content that only starts to scroll under the override is not lost", () => {
   assert.deepEqual(spacingFindings("/", [], [clip({ kind: "scroll" })]), []);
+});
+
+test("a target too small at both widths is one finding that names both sizes", () => {
+  const findings = targetFindings(
+    "/",
+    [{ target: "#add", width: 32, height: 32 }],
+    [{ target: "#add", width: 32, height: 32 }],
+  );
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/target-44", "house", "#add"]],
+  );
+  assert.match(
+    findings[0]?.message ?? "",
+    /32 × 32 px at 320 px and 32 × 32 px at 1280 px\. A standalone target is at least 44 × 44 px\./,
+  );
+});
+
+test("a target too small at 320 px only names 320 px only", () => {
+  const findings = targetFindings("/", [{ target: "#grow", width: 32, height: 32 }], []);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0]?.message ?? "", /at 320 px\./);
+  assert.doesNotMatch(findings[0]?.message ?? "", /1280/);
+});
+
+test("zoom warns about what is newly cut off at 640 x 360, never about scrolling", () => {
+  const wide = [clip({ target: "#teaser", axis: "y" })];
+  const zoomed = [
+    clip({ target: "#teaser", axis: "y" }),
+    clip({ target: "#box", axis: "y" }),
+    clip({ target: "#list", axis: "y", kind: "scroll" }),
+  ];
+  const findings = zoomFindings("/", wide, zoomed);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/zoom-200", "warning", "#box"]],
+  );
+  assert.match(findings[0]?.message ?? "", /At 640 × 360/);
+});
+
+test("overlapping text is one finding per element, naming the other and both widths", () => {
+  const pair = { target: "#s", other: "#p" };
+  const findings = overlapFindings("/", [pair], [pair]);
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["layout/text-overlap", "warning", "#s"]],
+  );
+  assert.equal(findings[0]?.message, "Its text overlaps the text of #p at 320 px and 1280 px.");
 });

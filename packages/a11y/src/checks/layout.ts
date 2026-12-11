@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
-import { type Clip, nextFrames, type OverflowRoot, pageState } from "../inpage.ts";
+import {
+  type Clip,
+  installPageHelpers,
+  nextFrames,
+  type OverflowRoot,
+  pageState,
+} from "../inpage.ts";
 import { type Finding, finding, type RuleId } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -201,17 +207,202 @@ export function spacingFindings(where: string, before: Clip[], after: Clip[]): F
   );
 }
 
+export interface Target {
+  target: string;
+  width: number;
+  height: number;
+}
+
+export interface Overlap {
+  target: string;
+  other: string;
+}
+
+// Runs inside the page, through page.evaluate, so it uses nothing from
+// outside its own braces. The standalone targets under 44 x 44 px at the
+// current viewport.
+function measureTargets(): Target[] {
+  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  const TARGETS =
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
+  const words = (el: Element | null): string => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  // A link in running text: shown inline, in a block that holds more text
+  // than the link. A link alone in a paragraph is a standalone target.
+  const inRunningText = (el: Element): boolean => {
+    if (getComputedStyle(el).display !== "inline") return false;
+    let block = el.parentElement;
+    while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
+    return words(block).length > words(el).length;
+  };
+  // A click on a label activates its control, so the largest box counts. A
+  // control that is visually hidden or at opacity 0 (a styled checkbox, radio
+  // or switch) is hit through its label alone. A hidden control with no
+  // rendered label, such as a skip link until it takes focus, is no target:
+  // an <a> has no labels.
+  const boxOf = (el: Element): DOMRect | null => {
+    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])]
+      .filter((label) => rendered(label) && !visuallyHidden(label))
+      .map((label) => label.getBoundingClientRect());
+    const unseen = visuallyHidden(el) || getComputedStyle(el).opacity === "0";
+    const boxes = unseen ? labels : [el.getBoundingClientRect(), ...labels];
+    let best: DOMRect | null = null;
+    for (const box of boxes) {
+      if (!best || box.width * box.height > best.width * best.height) best = box;
+    }
+    return best;
+  };
+  const out: Target[] = [];
+  for (const el of document.querySelectorAll(TARGETS)) {
+    if (!rendered(el) || el.matches(":disabled")) continue;
+    if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
+    const box = boxOf(el);
+    if (!box || box.width === 0 || box.height === 0) continue;
+    const width = Math.round(box.width);
+    const height = Math.round(box.height);
+    if (width >= 44 && height >= 44) continue;
+    out.push({ target: selector(el), width, height });
+  }
+  return out;
+}
+
+// Runs inside the page. Text of two different elements whose line boxes
+// overlap by more than 2 px across and by more than a quarter of the smaller
+// box's height down, once per element. At line-height 1 the boxes of two
+// wrapped lines overlap by a few pixels, because the font's ascent and
+// descent are taller than the line; that is not overlapping text.
+function findOverlaps(): Overlap[] {
+  const { selector, rendered, visuallyHidden } = globalThis.__wardA11y;
+  // Enough for a long page; past it the rest is not read.
+  const LIMIT = 5000;
+  const boxes: Array<{ owner: Element; left: number; top: number; right: number; bottom: number }> =
+    [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node && boxes.length < LIMIT; node = walker.nextNode()) {
+    const owner = node.parentElement;
+    if (!owner || (node.textContent ?? "").trim() === "") continue;
+    if (!rendered(owner) || visuallyHidden(owner)) continue;
+    range.selectNodeContents(node);
+    for (const box of range.getClientRects()) {
+      if (box.width > 0 && box.height > 0) {
+        boxes.push({ owner, left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+      }
+    }
+  }
+  // Top to bottom, each box against the boxes still open at its top only.
+  boxes.sort((a, b) => a.top - b.top);
+  const found = new Map<string, Overlap>();
+  let open: typeof boxes = [];
+  for (const box of boxes) {
+    open = open.filter((other) => other.bottom > box.top + 2);
+    for (const other of open) {
+      if (other.owner === box.owner) continue;
+      const across = Math.min(other.right, box.right) - Math.max(other.left, box.left);
+      const down = Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top);
+      const shorter = Math.min(other.bottom - other.top, box.bottom - box.top);
+      if (across <= 2 || down <= Math.max(2, shorter / 4)) continue;
+      // The element later in the document is the finding; the message names the other.
+      const follows =
+        other.owner.compareDocumentPosition(box.owner) & Node.DOCUMENT_POSITION_FOLLOWING;
+      const later = follows ? box.owner : other.owner;
+      const earlier = follows ? other.owner : box.owner;
+      const target = selector(later);
+      if (!found.has(target)) found.set(target, { target, other: selector(earlier) });
+    }
+    open.push(box);
+  }
+  return [...found.values()];
+}
+
+// The targets under 44 x 44 px at the size the page is now. Plan 4's
+// audit() measures a scenario's state with it.
+export async function undersizedTargets(page: Page): Promise<Target[]> {
+  await installPageHelpers(page);
+  return page.evaluate(measureTargets);
+}
+
+// What two widths found, by element, in the order the widths are given.
+function perElement<T extends { target: string }>(
+  found: Array<[width: string, items: T[]]>,
+): Array<{ target: string; seen: Array<[string, T]> }> {
+  const byTarget = new Map<string, Array<[string, T]>>();
+  for (const [width, items] of found) {
+    for (const item of items) {
+      const seen = byTarget.get(item.target) ?? [];
+      byTarget.set(item.target, seen);
+      seen.push([width, item]);
+    }
+  }
+  return [...byTarget]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([target, seen]) => ({ target, seen }));
+}
+
+export function targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[] {
+  return perElement([
+    ["320 px", narrow],
+    ["1280 px", wide],
+  ]).map(({ target, seen }) => {
+    const sizes = seen.map(([width, size]) => `${size.width} × ${size.height} px at ${width}`);
+    return finding(
+      "layout/target-44",
+      where,
+      target,
+      `It measures ${sizes.join(" and ")}. A standalone target is at least 44 × 44 px.`,
+    );
+  });
+}
+
+export function zoomFindings(where: string, wide: Clip[], zoomed: Clip[]): Finding[] {
+  const reasons = new Reasons();
+  for (const clip of newlyClipped(wide, zoomed, lost)) {
+    reasons.add("layout/zoom-200", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
+  }
+  return reasons.findings(
+    where,
+    (_rule, list) =>
+      `At 640 × 360, the size of a 1280 × 720 screen at 200 % zoom, this element ${list.join(" and ")}. It does not at 1280 × 720.`,
+  );
+}
+
+export function overlapFindings(where: string, narrow: Overlap[], wide: Overlap[]): Finding[] {
+  return perElement([
+    ["320 px", narrow],
+    ["1280 px", wide],
+  ]).map(({ target, seen }) => {
+    const others = [...new Set(seen.map(([, pair]) => pair.other))].join(", ");
+    const widths = seen.map(([width]) => width).join(" and ");
+    return finding(
+      "layout/text-overlap",
+      where,
+      target,
+      `Its text overlaps the text of ${others} at ${widths}.`,
+    );
+  });
+}
+
 // Runs in the primary theme only. Each read waits for the page to settle;
 // the page is back at the size it had when this returns.
 export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const read = (): Promise<Clip[]> => page.evaluate(() => globalThis.__wardA11y.clippedNow());
   const wide = await read();
   const spaced = await withTextSpacing(page, read);
-  const narrow = await atViewport(page, NARROW, () =>
-    page.evaluate(() => {
+  const wideTargets = await page.evaluate(measureTargets);
+  const wideOverlaps = await page.evaluate(findOverlaps);
+  const narrow = await atViewport(page, NARROW, async () => ({
+    facts: await page.evaluate(() => {
       const helpers = globalThis.__wardA11y;
       return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
     }),
-  );
-  return [...reflowFindings(ctx.where, narrow, wide), ...spacingFindings(ctx.where, wide, spaced)];
+    targets: await page.evaluate(measureTargets),
+    overlaps: await page.evaluate(findOverlaps),
+  }));
+  const zoomed = await atViewport(page, ZOOM, read);
+  return [
+    ...reflowFindings(ctx.where, narrow.facts, wide),
+    ...spacingFindings(ctx.where, wide, spaced),
+    ...targetFindings(ctx.where, narrow.targets, wideTargets),
+    ...zoomFindings(ctx.where, wide, zoomed),
+    ...overlapFindings(ctx.where, narrow.overlaps, wideOverlaps),
+  ];
 }
