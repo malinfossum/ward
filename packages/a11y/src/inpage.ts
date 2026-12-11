@@ -146,6 +146,40 @@ function pageHelpers(): PageHelpers {
     });
   }
 
+  // Whether something an element clips at the bottom is content: its own
+  // text, or a rendered, on-screen descendant that holds content, ends below
+  // the element's visible bottom. The last child's bottom margin counts in
+  // scrollHeight and holds nothing, so margins never count.
+  function losesContentY(el: Element): boolean {
+    const box = el.getBoundingClientRect();
+    const bottom = box.top + el.clientTop + el.clientHeight + 1;
+    const range = document.createRange();
+    const texts = [...el.childNodes].filter(
+      (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+    );
+    for (const text of texts) {
+      range.selectNodeContents(text);
+      // A glyph rect sits inside its line box: add the half-leading under it.
+      const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight);
+      const under = (line: DOMRect): number =>
+        Number.isNaN(lineHeight) ? 0 : Math.max(0, (lineHeight - line.height) / 2);
+      if (
+        [...range.getClientRects()].some(
+          (line) => line.height > 0 && line.bottom + under(line) > bottom,
+        )
+      ) {
+        return true;
+      }
+    }
+    return [...el.querySelectorAll("*")].some((inner) => {
+      if (insideSvg(inner)) return false;
+      if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
+      if (!holdsContent(inner)) return false;
+      const rect = inner.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
+    });
+  }
+
   const insideSvg = (el: Element): boolean => el.localName !== "svg" && el.closest("svg") !== null;
   const unread = (el: Element): boolean => el.matches(UNREAD) || insideSvg(el);
 
@@ -223,7 +257,11 @@ function pageHelpers(): PageHelpers {
               : "hidden";
         out.push({ target: selector(el), axis: "x", kind, excepted: exceptedX(el, kind) });
       }
-      if (style.overflowY !== "visible" && el.scrollHeight > el.clientHeight + 1) {
+      if (
+        style.overflowY !== "visible" &&
+        el.scrollHeight > el.clientHeight + 1 &&
+        losesContentY(el)
+      ) {
         const clamp = style.webkitLineClamp;
         const kind: Clip["kind"] =
           clamp !== "" && clamp !== "none"

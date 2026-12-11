@@ -223,3 +223,30 @@ test("the text spacing sheet is gone after the checks", async ({ page }) => {
   ]);
   expect(after).toEqual([0, "normal"]);
 });
+
+async function spacingOnCard(page: Page, html: string): Promise<Finding[]> {
+  await page.goto("/layout/text-spacing/pass");
+  await page.evaluate((card) => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", card);
+  }, html);
+  await installPageHelpers(page);
+  return checkLayout(page, ctx);
+}
+
+test("the 2 em paragraph margin under text spacing is no lost text", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    '<div id="card" style="height: 50px; overflow: hidden"><p style="margin-top: 0">Kort tekst</p></div>',
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([]);
+});
+
+test("text that passes the bottom of its box under text spacing fails", async ({ page }) => {
+  const findings = await spacingOnCard(
+    page,
+    '<div id="card" style="height: 20px; overflow: hidden"><p style="margin: 0; line-height: 20px">Kort tekst</p></div>',
+  );
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["layout/text-spacing", "#card"],
+  ]);
+});
