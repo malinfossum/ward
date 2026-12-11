@@ -15,23 +15,27 @@ const clip = (over: Partial<Clip> = {}): Clip => ({
   axis: "x",
   kind: "hidden",
   excepted: false,
+  known: false,
   ...over,
 });
 
 const none = { clips: [], roots: [], pageScroll: false };
 
-test("newlyClipped keeps only what the second read clips and the first did not", () => {
-  const before = [clip({ target: "#old" })];
-  const after = [clip({ target: "#old" }), clip({ target: "#new" }), clip({ axis: "y" })];
+test("newlyClipped keeps only the clips the page did not know from its remembered read", () => {
+  const after = [
+    clip({ target: "#old", known: true }),
+    clip({ target: "#new" }),
+    clip({ axis: "y" }),
+  ];
   assert.deepEqual(
-    newlyClipped(before, after, () => true).map((found) => `${found.axis} ${found.target}`),
+    newlyClipped(after, () => true).map((found) => `${found.axis} ${found.target}`),
     ["x #new", "y #box"],
   );
 });
 
-test("an element clipped at 320 px and at 1280 px is not a reflow finding", () => {
-  const wide = [clip()];
-  assert.deepEqual(reflowFindings("/", { ...none, clips: [clip()] }, wide), []);
+test("an element clipped at 320 px and at 1280 px is not a reflow finding, whatever its selector", () => {
+  const shifted = clip({ target: "body > main > div:nth-of-type(2)", known: true });
+  assert.deepEqual(reflowFindings("/", { ...none, clips: [shifted] }), []);
 });
 
 test("an element that clips and passes the edge at 320 px is one finding", () => {
@@ -40,7 +44,7 @@ test("an element that clips and passes the edge at 320 px is one finding", () =>
     roots: [{ target: "#box", excepted: false }],
     pageScroll: true,
   };
-  const findings = reflowFindings("/", narrow, []);
+  const findings = reflowFindings("/", narrow);
   assert.equal(findings.length, 1);
   assert.equal(findings[0]?.rule, "layout/reflow");
   assert.equal(findings[0]?.label, "wcag");
@@ -60,7 +64,7 @@ test("excepted content is a reflow-excepted warning, and ellipsis or clamp never
     roots: [],
     pageScroll: false,
   };
-  const findings = reflowFindings("/", narrow, []);
+  const findings = reflowFindings("/", narrow);
   assert.deepEqual(
     findings.map((found) => [found.rule, found.label, found.target]),
     [["layout/reflow-excepted", "warning", "#wrap"]],
@@ -68,7 +72,7 @@ test("excepted content is a reflow-excepted warning, and ellipsis or clamp never
 });
 
 test("a page that scrolls sideways with no element to blame is a finding on html", () => {
-  const findings = reflowFindings("/", { ...none, pageScroll: true }, []);
+  const findings = reflowFindings("/", { ...none, pageScroll: true });
   assert.deepEqual(
     findings.map((found) => [found.rule, found.target]),
     [["layout/reflow", "html"]],
@@ -78,19 +82,18 @@ test("a page that scrolls sideways with no element to blame is a finding on html
 test("a page that scrolls sideways only because of excepted content gets the warning alone", () => {
   const narrow = { clips: [], roots: [{ target: "#t", excepted: true }], pageScroll: true };
   assert.deepEqual(
-    reflowFindings("/", narrow, []).map((found) => [found.rule, found.target]),
+    reflowFindings("/", narrow).map((found) => [found.rule, found.target]),
     [["layout/reflow-excepted", "#t"]],
   );
 });
 
 test("text spacing fails what the override newly cuts off, once per element", () => {
-  const before = [clip({ target: "#teaser", axis: "y", kind: "clamp" })];
   const after = [
-    clip({ target: "#teaser", axis: "y", kind: "clamp" }),
+    clip({ target: "#teaser", axis: "y", kind: "clamp", known: true }),
     clip({ target: "#line" }),
     clip({ target: "#line", axis: "y" }),
   ];
-  const findings = spacingFindings("/", before, after);
+  const findings = spacingFindings("/", after);
   assert.deepEqual(
     findings.map((found) => [found.rule, found.label, found.criterion, found.target]),
     [["layout/text-spacing", "wcag", "1.4.12", "#line"]],
@@ -102,7 +105,7 @@ test("text spacing fails what the override newly cuts off, once per element", ()
 });
 
 test("text that starts to end in an ellipsis under the override counts", () => {
-  const findings = spacingFindings("/", [], [clip({ target: "#name", kind: "ellipsis" })]);
+  const findings = spacingFindings("/", [clip({ target: "#name", kind: "ellipsis" })]);
   assert.deepEqual(
     findings.map((found) => found.target),
     ["#name"],
@@ -111,7 +114,7 @@ test("text that starts to end in an ellipsis under the override counts", () => {
 });
 
 test("content that only starts to scroll under the override is not lost", () => {
-  assert.deepEqual(spacingFindings("/", [], [clip({ kind: "scroll" })]), []);
+  assert.deepEqual(spacingFindings("/", [clip({ kind: "scroll" })]), []);
 });
 
 test("a target too small at both widths is one finding that names both sizes", () => {
@@ -137,14 +140,20 @@ test("a target too small at 320 px only names 320 px only", () => {
   assert.doesNotMatch(findings[0]?.message ?? "", /1280/);
 });
 
+test("a target size is given to one decimal, so a 43.6 px button never reads as 44 px", () => {
+  const findings = targetFindings("/", [{ target: "#almost", width: 43.6, height: 43.62 }], []);
+  assert.match(findings[0]?.message ?? "", /It measures 43\.6 × 43\.6 px at 320 px\./);
+  const close = targetFindings("/", [{ target: "#almost", width: 43.96, height: 120 }], []);
+  assert.match(close[0]?.message ?? "", /It measures 43\.9 × 120 px at 320 px\./);
+});
+
 test("zoom warns about what is newly cut off at 640 x 360, never about scrolling", () => {
-  const wide = [clip({ target: "#teaser", axis: "y" })];
   const zoomed = [
-    clip({ target: "#teaser", axis: "y" }),
+    clip({ target: "#teaser", axis: "y", known: true }),
     clip({ target: "#box", axis: "y" }),
     clip({ target: "#list", axis: "y", kind: "scroll" }),
   ];
-  const findings = zoomFindings("/", wide, zoomed);
+  const findings = zoomFindings("/", zoomed);
   assert.deepEqual(
     findings.map((found) => [found.rule, found.label, found.target]),
     [["layout/zoom-200", "warning", "#box"]],

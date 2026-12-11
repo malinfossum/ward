@@ -9,6 +9,10 @@ export interface Clip {
   kind: "hidden" | "scroll" | "ellipsis" | "clamp";
   // Inside, or caused only by, content WCAG 1.4.10 lets need two dimensions.
   excepted: boolean;
+  // The same element, on the same axis, was clipped at the read the page
+  // remembered: the layout checks' first read, at 1280 px. Told by the
+  // element itself, not its selector, which can shift between widths.
+  known: boolean;
 }
 
 // An element that passes the right edge of the viewport while its parent does not.
@@ -21,7 +25,8 @@ export interface PageHelpers {
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
-  clippedNow(): Clip[];
+  outOfSight(el: Element): boolean;
+  clippedNow(remember?: boolean): Clip[];
   overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean };
 }
 
@@ -87,6 +92,28 @@ function pageHelpers(): PageHelpers {
       const box = node.getBoundingClientRect();
       const hides = style.overflowX !== "visible" || style.overflowY !== "visible";
       if (box.width <= 1 && box.height <= 1 && hides) return true;
+    }
+    return false;
+  }
+
+  // Whether nobody can see an animated element: it, or the outermost shadow
+  // host it sits in, is not rendered or is under visibility: hidden, or an
+  // ancestor (across shadow roots) is at opacity 0, as in a loader that
+  // faded out. Its own opacity is not read: an animation that moves and
+  // fades in starts at opacity 0 and is still seen.
+  function outOfSight(el: Element): boolean {
+    const parentOf = (node: Element): Element | null => {
+      if (node.parentElement) return node.parentElement;
+      const root = node.getRootNode();
+      return root instanceof ShadowRoot ? root.host : null;
+    };
+    let host = el;
+    while (host.getRootNode() instanceof ShadowRoot) {
+      host = (host.getRootNode() as ShadowRoot).host;
+    }
+    if (!rendered(el) || !rendered(host)) return true;
+    for (let up = parentOf(el); up; up = parentOf(up)) {
+      if (getComputedStyle(up).opacity === "0") return true;
     }
     return false;
   }
@@ -210,6 +237,32 @@ function pageHelpers(): PageHelpers {
       : box.width;
   }
 
+  // Whether a clipper and its panels look like a carousel: a panel shown
+  // wholly inside the clip box from side to side, and a signal that the
+  // hidden panels are slides. Every panel as wide as the clip box (one per
+  // view, within 1 px), scroll snapping on the clipper, or
+  // aria-roledescription saying carousel or slide on the clipper, an
+  // ancestor or a panel. Only the sideways extent is read: what a clipper
+  // cuts off at the bottom is its own finding on the y axis.
+  function carousel(el: Element, panels: Element[]): boolean {
+    const left = el.getBoundingClientRect().left + el.clientLeft;
+    const inside = (panel: Element): boolean => {
+      const rect = panel.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= left - 1 && rect.right <= left + el.clientWidth + 1;
+    };
+    if (!panels.some(inside)) return false;
+    const ROLE = /carousel|slide/i;
+    const described = (node: Element): boolean =>
+      ROLE.test(node.getAttribute("aria-roledescription") ?? "");
+    let named = panels.some(described);
+    for (let up: Element | null = el; up && !named; up = up.parentElement) named = described(up);
+    return (
+      named ||
+      getComputedStyle(el).scrollSnapType !== "none" ||
+      panels.every((panel) => panel.getBoundingClientRect().width >= el.clientWidth - 1)
+    );
+  }
+
   function exceptedX(el: Element, kind: Clip["kind"]): boolean {
     if (el.closest(EXCEPTED) !== null) return true;
     // The panels are the children of the first element that has more than
@@ -232,12 +285,16 @@ function pageHelpers(): PageHelpers {
     const fit = panels.length > 0 && panels.every((panel) => extent(panel) <= NARROWEST + 0.5);
     // A sideways scroller whose panels each fit the narrowest screen.
     if (kind === "scroll" && fit) return true;
-    // A carousel that clips: the same panels, where everything with content
-    // past the clipping edge lies wholly past it. The boxes that hold the
-    // panels (a flex row as wide as all slides) are not content of their
-    // own. A content column that is only partly past the edge is cut off,
-    // and so is a line of text that spills across it.
-    if (kind === "hidden" && fit) {
+    // A carousel that clips: the same panels, at least one of them shown
+    // wholly inside the clip box, and everything with content past the
+    // clipping edge lies wholly past it. The boxes that hold the panels (a
+    // flex row as wide as all slides) are not content of their own. A
+    // content column that is only partly past the edge is cut off, and so is
+    // a line of text that spills across it. A row of links or columns whose
+    // edge falls in a gap looks the same, so it also needs a carousel
+    // signal: one panel per view, scroll snapping, or a role description
+    // that says carousel or slide.
+    if (kind === "hidden" && fit && carousel(el, panels)) {
       const clipEdge = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
       const straddles = (rect: DOMRect): boolean =>
         rect.width > 0 && rect.right > clipEdge + 1 && rect.left < clipEdge - 1;
@@ -279,10 +336,22 @@ function pageHelpers(): PageHelpers {
     );
   }
 
+  // The elements the remembered read clipped, by axis. They stay in the page,
+  // on this helpers object, in WeakSets: an attribute on the element could
+  // wake the page's own MutationObserver, and a selector can name another
+  // element once a responsive page adds a sibling of the same tag.
+  let remembered = { x: new WeakSet<Element>(), y: new WeakSet<Element>() };
+
   // Every element that cuts off or scrolls its content right now. The checks
-  // compare two reads, so what counts as lost is decided there.
-  function clippedNow(): Clip[] {
+  // compare two reads, so what counts as lost is decided there. With
+  // remember, this read is the one later reads are told apart from.
+  function clippedNow(remember = false): Clip[] {
     const out: Clip[] = [];
+    const seen = { x: new WeakSet<Element>(), y: new WeakSet<Element>() };
+    const add = (el: Element, clip: Omit<Clip, "target" | "known">): void => {
+      seen[clip.axis].add(el);
+      out.push({ target: selector(el), ...clip, known: remembered[clip.axis].has(el) });
+    };
     for (const el of document.querySelectorAll("body *")) {
       const style = getComputedStyle(el);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
@@ -299,7 +368,7 @@ function pageHelpers(): PageHelpers {
             : scrolls(style.overflowX)
               ? "scroll"
               : "hidden";
-        out.push({ target: selector(el), axis: "x", kind, excepted: exceptedX(el, kind) });
+        add(el, { axis: "x", kind, excepted: exceptedX(el, kind) });
       }
       if (
         style.overflowY !== "visible" &&
@@ -313,14 +382,10 @@ function pageHelpers(): PageHelpers {
             : scrolls(style.overflowY)
               ? "scroll"
               : "hidden";
-        out.push({
-          target: selector(el),
-          axis: "y",
-          kind,
-          excepted: el.closest(EXCEPTED) !== null,
-        });
+        add(el, { axis: "y", kind, excepted: el.closest(EXCEPTED) !== null });
       }
     }
+    if (remember) remembered = seen;
     return out;
   }
 
@@ -385,7 +450,7 @@ function pageHelpers(): PageHelpers {
     return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
   }
 
-  return { selector, rendered, visuallyHidden, clippedNow, overflowRoots };
+  return { selector, rendered, visuallyHidden, outOfSight, clippedNow, overflowRoots };
 }
 
 // Evaluating a string goes through the debugger, not a script element, so a
@@ -418,6 +483,25 @@ export function pageState(): { hasMain: boolean; stops: number } {
     if (el.checkVisibility({ visibilityProperty: true })) stops++;
   }
   return { hasMain, stops };
+}
+
+const contextDestroyed = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes("Execution context was destroyed");
+
+// Runs fn in the page. A client redirect that lands while fn runs destroys
+// the page's context mid-call; then the read waits for the new page and runs
+// again there, so the route fails on the URL check with the package's own
+// words and never with Playwright's context error. Every read the route test
+// makes after it waited for the page goes through here.
+export async function readPage<T>(page: Page, fn: () => T | Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.evaluate(fn);
+    } catch (error) {
+      if (!contextDestroyed(error) || attempt >= 3) throw error;
+      await page.waitForLoadState("load");
+    }
+  }
 }
 
 // Resolves after two animation frames: the first lets the page apply a change

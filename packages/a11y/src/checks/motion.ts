@@ -87,12 +87,13 @@ export async function recordAnimations(page: Page): Promise<void> {
 // Runs inside the page. The elements that started an animation or a
 // transition under reduced motion since the load and are still in the
 // document. A paused one that never moved from its start is left out, as the
-// running read leaves it out.
+// running read leaves it out, and so is one nobody can see now (the same
+// test as the running read's).
 function startedAnimations(): Started[] {
-  const { selector } = globalThis.__wardA11y;
+  const { selector, outOfSight } = globalThis.__wardA11y;
   const out: Started[] = [];
   for (const [el, list] of globalThis.__wardA11yStarted ?? new Map<Element, Map<string, Seen>>()) {
-    if (!el.isConnected) continue;
+    if (!el.isConnected || outOfSight(el)) continue;
     for (const [what, { name, pseudo, transition }] of list) {
       const now = el.getAnimations({ subtree: true }).find((animation) => {
         const effect = animation.effect as KeyframeEffect | null;
@@ -109,9 +110,10 @@ function startedAnimations(): Started[] {
 }
 
 // Runs inside the page. It is sent as text, so it uses nothing from outside
-// its own braces except the helpers on globalThis.__wardA11y.
+// its own braces except the helpers on globalThis.__wardA11y. An animation
+// nobody can see (a spinner in a loader that faded out) is left out.
 function runningAnimations(limit: number): Running[] {
-  const { selector } = globalThis.__wardA11y;
+  const { selector, outOfSight } = globalThis.__wardA11y;
   // document.getAnimations() leaves out every shadow root, so each open root
   // is asked on its own. Closed roots are not seen.
   const roots: (Document | ShadowRoot)[] = [document];
@@ -128,7 +130,7 @@ function runningAnimations(limit: number): Running[] {
       seen.add(animation);
       const effect = animation.effect as KeyframeEffect | null;
       const el = effect?.target;
-      if (!effect || !el) continue;
+      if (!effect || !el || outOfSight(el)) continue;
       // An element inside a shadow root has no selector from the document, so
       // the finding names its outermost host.
       let host: Element = el;
@@ -145,13 +147,15 @@ function runningAnimations(limit: number): Running[] {
         effect.pseudoElement ? ` on ${effect.pseudoElement}` : "",
         host === el ? "" : ` on <${el.localName}> in its shadow root`,
       ].join("");
-      const end = effect.getComputedTiming().endTime;
-      // A scroll-driven animation has no end in time and is never long.
-      const forever = end === Number.POSITIVE_INFINITY;
+      // How long it moves: the active duration, without the delay before it
+      // or the end delay after it. A scroll-driven animation has no duration
+      // in time and is never long.
+      const active = effect.getComputedTiming().activeDuration;
+      const forever = active === Number.POSITIVE_INFINITY;
       out.push({
         target: selector(host),
         what: `${name}${where}`,
-        long: forever || (typeof end === "number" && end > limit),
+        long: forever || (typeof active === "number" && active > limit),
         forever,
       });
     }

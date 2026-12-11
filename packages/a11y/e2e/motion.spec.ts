@@ -101,6 +101,64 @@ test("a finished or paused animation is not running", async ({ page }) => {
   expect(await checkMotion(page, ctx)).toEqual([]);
 });
 
+test("a spinner inside an opacity 0 wrapper and one under visibility hidden are not motion", async ({
+  page,
+}) => {
+  // A loader that faded out, and one hidden by visibility: both spin on
+  // under reduced motion, and nobody sees them.
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@keyframes spin { to { transform: rotate(1turn); } } .spinner { animation: spin 1s linear infinite; }</style>",
+    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="faded" style="opacity: 0"><div><p class="spinner">Laster.</p></div></div><div id="unseen" style="visibility: hidden"><p class="spinner">Laster.</p></div>',
+      );
+  });
+  await installPageHelpers(page);
+  expect(await checkMotion(page, ctx)).toEqual([]);
+});
+
+test("an element whose own keyframes start at opacity 0 and move still counts", async ({
+  page,
+}) => {
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@keyframes enter { from { opacity: 0; transform: translateY(2rem); } to { opacity: 1; transform: none; } } #enter { animation: enter 4s linear; }</style>",
+    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<p id="enter">Kommer inn.</p>');
+  });
+  await installPageHelpers(page);
+  const findings = await checkMotion(page, ctx);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["motion/reduced", "#enter"],
+  ]);
+});
+
+test("motion/long reads the active duration, not the delay before it", async ({ page }) => {
+  // 2 s of delay and 4 s of motion end at 6 s; it moves for 4 s.
+  await open(page, "/motion/long/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@media (prefers-reduced-motion: no-preference) { #late { animation: spin 4s linear 2s; } }</style>",
+    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<p id="late">Kommer senere.</p>');
+  });
+  await installPageHelpers(page);
+  expect(await checkMotion(page, ctx)).toEqual([]);
+});
+
 test("an entrance animation that ignores reduced motion fails, however soon the read comes", async ({
   page,
 }) => {

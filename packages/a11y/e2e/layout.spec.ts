@@ -303,6 +303,75 @@ test("a content column only partly past its clipper still fails layout/reflow", 
   ]);
 });
 
+test("a nav row in a clipping box whose edge falls in a gap still fails layout/reflow", async ({
+  page,
+}) => {
+  // At 320 px the box runs from 8 to 312 px, the second item ends at 292 px
+  // and the third starts at 316 px: the edge lies in the gap, and the third
+  // item is still on the screen, in the body's margin.
+  const findings = await layoutOf(
+    page,
+    "#bar { overflow: hidden } #bar ul { display: flex; gap: 24px; margin: 0; padding: 0; list-style: none } #bar li { flex: 0 0 130px }",
+    `<nav id="bar"><ul>${["Tjenester", "Om oss", "Kontakt", "Presse"].map((name) => `<li><a href="#">${name}</a></li>`).join("")}</ul></nav>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#bar" }),
+  ]);
+});
+
+test("the same row with scroll snapping or a carousel role description is a warning", async ({
+  page,
+}) => {
+  const items = ["Én", "To", "Tre", "Fire"].map((name) => `<li><p>${name}</p></li>`).join("");
+  const findings = await layoutOf(
+    page,
+    "#snap, #named { overflow: hidden } #snap { scroll-snap-type: x mandatory } #snap ul, #named ul { display: flex; gap: 24px; margin: 0; padding: 0; list-style: none } #snap li, #named li { flex: 0 0 130px }",
+    `<div id="snap"><ul>${items}</ul></div><section aria-roledescription="carousel"><div id="named"><ul>${items}</ul></div></section>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow-excepted", target: "#named" }),
+    expect.objectContaining({ rule: "layout/reflow-excepted", target: "#snap" }),
+  ]);
+});
+
+test("a single column moved into the gutter by a transform still fails layout/reflow", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    `${CAROUSEL_CSS} .column { flex: 0 0 100%; transform: translateX(100%) }`,
+    '<div id="frame"><div id="track"><div id="row"><div class="column"><p>Første avsnitt</p><p>Andre avsnitt</p></div></div></div></div>',
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#track" }),
+  ]);
+});
+
+test("a clip at both widths is not new when the page adds a sibling of the same tag before it at 320 px", async ({
+  page,
+}) => {
+  // The selector of the clipping box shifts from main > div to
+  // main > div:nth-of-type(2) below 768 px; the element is the same.
+  await page.goto("/layout/reflow/pass");
+  await page.evaluate(() => {
+    const main = document.querySelector("main");
+    if (!main) return;
+    main.insertAdjacentHTML(
+      "beforeend",
+      '<div style="height: 1.5em; overflow: hidden"><p>Første linje</p><p>Andre linje</p></div>',
+    );
+    const box = main.lastElementChild;
+    const narrow = matchMedia("(max-width: 767px)");
+    const apply = (): void => {
+      if (narrow.matches) box?.insertAdjacentHTML("beforebegin", '<div class="extra"></div>');
+      else main.querySelector(".extra")?.remove();
+    };
+    narrow.addEventListener("change", apply);
+  });
+  await installPageHelpers(page);
+  expect(await checkLayout(page, ctx)).toEqual([]);
+});
+
 test("text spacing is checked under a strict Content-Security-Policy", async ({ page }) => {
   const findings = await findingsOn(page, "/layout/text-spacing/csp");
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
@@ -455,7 +524,7 @@ test("a 32 px button and a hidden checkbox in a 20 px label are target findings"
     ["layout/target-44", "#tiny"],
   ]);
   expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
-  expect(findings[6]?.message).toMatch(/× 20 px at 320 px and \d+ × 20 px at 1280 px/);
+  expect(findings[6]?.message).toMatch(/× 20 px at 320 px and [\d.]+ × 20 px at 1280 px/);
 });
 
 test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {
@@ -479,6 +548,23 @@ test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ 
   ]);
   expect(findings[0]?.message).toContain("at 320 px.");
   expect(findings[0]?.message).not.toContain("1280");
+});
+
+test("a 43.6 px button is under 44 px, and the message gives its size to one decimal", async ({
+  page,
+}) => {
+  await page.goto("/layout/target-44/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<button id="almost" type="button" aria-label="Mer" style="width: 43.6px; height: 43.6px; padding: 0; box-sizing: border-box">+</button>',
+      );
+  });
+  const found = await undersizedTargets(page);
+  expect(found.map((target) => target.target)).toEqual(["#almost"]);
+  expect(found[0]?.width).toBeCloseTo(43.6, 1);
 });
 
 test("a skip link, a link in a sentence and a checkbox in a 44 px label, shown or hidden, are not undersized", async ({

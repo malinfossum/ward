@@ -5,6 +5,7 @@ import {
   nextFrames,
   type OverflowRoot,
   pageState,
+  readPage,
 } from "../inpage.ts";
 import { type Finding, finding, type RuleId } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
@@ -31,8 +32,8 @@ const SETTLE_LIMIT = 2000;
 // size while it moves. An animation that runs forever never ends, so it
 // never holds the read back.
 async function shapeOf(page: Page): Promise<{ shape: string; moving: boolean }> {
-  const { stops } = await page.evaluate(pageState);
-  const { size, moving } = await page.evaluate(() => {
+  const { stops } = await readPage(page, pageState);
+  const { size, moving } = await readPage(page, () => {
     const root = document.documentElement;
     const ends = (animation: Animation): boolean =>
       Number.isFinite(Number(animation.effect?.getComputedTiming().endTime));
@@ -90,16 +91,11 @@ export interface NarrowFacts {
   pageScroll: boolean;
 }
 
-const clipKey = (clip: Clip): string => `${clip.axis}\n${clip.target}`;
-
-// What the second read clips that the first did not, by element and axis.
-export function newlyClipped(
-  before: Clip[],
-  after: Clip[],
-  counts: (clip: Clip) => boolean,
-): Clip[] {
-  const seen = new Set(before.map(clipKey));
-  return after.filter((clip) => counts(clip) && !seen.has(clipKey(clip)));
+// What a later read clips that the remembered read (1280 px) did not, by
+// element and axis. The page tells the elements apart, so a selector that
+// shifts between widths never makes an old clip look new.
+export function newlyClipped(after: Clip[], counts: (clip: Clip) => boolean): Clip[] {
+  return after.filter((clip) => counts(clip) && !clip.known);
 }
 
 // Collects reasons per rule and element, so one element is one finding.
@@ -139,14 +135,14 @@ const CLIP_REASON: Record<string, string> = {
   "y hidden": "cuts off its content at the bottom",
 };
 
-export function reflowFindings(where: string, narrow: NarrowFacts, wide: Clip[]): Finding[] {
+export function reflowFindings(where: string, narrow: NarrowFacts): Finding[] {
   const reasons = new Reasons();
   const ruleFor = (excepted: boolean): RuleId =>
     excepted ? "layout/reflow-excepted" : "layout/reflow";
   for (const root of narrow.roots) {
     reasons.add(ruleFor(root.excepted), root.target, "passes the right edge of the screen");
   }
-  for (const clip of newlyClipped(wide, narrow.clips, reflowLoss)) {
+  for (const clip of newlyClipped(narrow.clips, reflowLoss)) {
     reasons.add(
       ruleFor(clip.excepted),
       clip.target,
@@ -207,9 +203,9 @@ const LOSS: Record<string, string> = {
 
 const lost = (clip: Clip): boolean => clip.kind !== "scroll";
 
-export function spacingFindings(where: string, before: Clip[], after: Clip[]): Finding[] {
+export function spacingFindings(where: string, after: Clip[]): Finding[] {
   const reasons = new Reasons();
-  for (const clip of newlyClipped(before, after, lost)) {
+  for (const clip of newlyClipped(after, lost)) {
     reasons.add("layout/text-spacing", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
   }
   return reasons.findings(
@@ -280,10 +276,10 @@ function measureTargets(): Target[] {
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
     const box = boxOf(el);
     if (!box || box.width === 0 || box.height === 0) continue;
-    const width = Math.round(box.width);
-    const height = Math.round(box.height);
-    if (width >= 44 && height >= 44) continue;
-    out.push({ target: selector(el), width, height });
+    // Unrounded: a 43.6 px button is under 44 px. The 0.01 px absorbs
+    // layout rounding on a box that is 44 px by its CSS.
+    if (box.width >= 44 - 0.01 && box.height >= 44 - 0.01) continue;
+    out.push({ target: selector(el), width: box.width, height: box.height });
   }
   return out;
 }
@@ -388,12 +384,21 @@ function perElement<T extends { target: string }>(
     .map(([target, seen]) => ({ target, seen }));
 }
 
+// A size in the message, to one decimal. A side under 44 px never reads as
+// 44: 43.96 px shows as 43.9.
+const px = (value: number): string => {
+  const shown = Math.round(value * 10) / 10;
+  return String(value < 44 - 0.01 ? Math.min(shown, 43.9) : shown);
+};
+
 export function targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[] {
   return perElement([
     ["320 px", narrow],
     ["1280 px", wide],
   ]).map(({ target, seen }) => {
-    const sizes = seen.map(([width, size]) => `${size.width} × ${size.height} px at ${width}`);
+    const sizes = seen.map(
+      ([width, size]) => `${px(size.width)} × ${px(size.height)} px at ${width}`,
+    );
     return finding(
       "layout/target-44",
       where,
@@ -403,9 +408,9 @@ export function targetFindings(where: string, narrow: Target[], wide: Target[]):
   });
 }
 
-export function zoomFindings(where: string, wide: Clip[], zoomed: Clip[]): Finding[] {
+export function zoomFindings(where: string, zoomed: Clip[]): Finding[] {
   const reasons = new Reasons();
-  for (const clip of newlyClipped(wide, zoomed, lost)) {
+  for (const clip of newlyClipped(zoomed, lost)) {
     reasons.add("layout/zoom-200", clip.target, LOSS[`${clip.axis} ${clip.kind}`] ?? "");
   }
   return reasons.findings(
@@ -435,7 +440,8 @@ export function overlapFindings(where: string, narrow: Overlap[], wide: Overlap[
 // the page is back at the size it had when this returns.
 export async function checkLayout(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const read = (): Promise<Clip[]> => page.evaluate(() => globalThis.__wardA11y.clippedNow());
-  const wide = await read();
+  // Every later read tells its clips apart from this one, element by element.
+  await page.evaluate(() => globalThis.__wardA11y.clippedNow(true));
   const spaced = await withTextSpacing(page, read);
   const wideTargets = await page.evaluate(measureTargets);
   const wideOverlaps = await page.evaluate(findOverlaps);
@@ -449,10 +455,10 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
   }));
   const zoomed = await atViewport(page, ZOOM, read);
   return [
-    ...reflowFindings(ctx.where, narrow.facts, wide),
-    ...spacingFindings(ctx.where, wide, spaced),
+    ...reflowFindings(ctx.where, narrow.facts),
+    ...spacingFindings(ctx.where, spaced),
     ...targetFindings(ctx.where, narrow.targets, wideTargets),
-    ...zoomFindings(ctx.where, wide, zoomed),
+    ...zoomFindings(ctx.where, zoomed),
     ...overlapFindings(ctx.where, narrow.overlaps, wideOverlaps),
   ];
 }
