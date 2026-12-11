@@ -46,9 +46,78 @@ export function duplicateTitles(records: RunRecord[]): Finding[] {
   return [...byRoute.values()].sort((a, b) => a.where.localeCompare(b.where));
 }
 
-// The checks that need the whole run. They only mean something when every
-// route ran in every project.
-export function wholeRun({ expected, records, entries, ci }: WholeRunInput): {
+const firstOf = (runs: RunRecord[]): string => {
+  const [first] = [...runs].sort(
+    (a, b) => a.project.localeCompare(b.project) || a.where.localeCompare(b.where),
+  );
+  return `${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}`;
+};
+
+const SUITE_LINE = "defineSuite((title, body) => test(title, body));";
+
+// What the suite file did to the route tests, one line per kind. These hold
+// whether or not the run was complete: a suite file that hides failures is
+// wrong on a filtered run on my machine too. A record with no status makes no
+// claim, because a worker that died wrote none.
+export function guardErrors(records: RunRecord[]): string[] {
+  const errors: string[] = [];
+  const report = (runs: RunRecord[], what: string, fix: string): void => {
+    if (runs.length > 0) {
+      errors.push(
+        `${plural(runs.length, "route test")} ${what} The first is ${firstOf(runs)}. ${fix}`,
+      );
+    }
+  };
+  const oneLineSuite = `The suite file is one line: ${SUITE_LINE}`;
+  report(
+    records.filter((run) => run.guarded === false),
+    "ran outside the package's test, so an error caught on the way would pass unseen.",
+    `e2e/a11y/suite.spec.ts must import test from @malinfossum/ward-a11y: import { defineSuite, test } from "@malinfossum/ward-a11y"; ${SUITE_LINE}`,
+  );
+  const guarded = records.filter((run) => run.guarded);
+  // test.skip() and test.fixme() also set the expected status, to skipped;
+  // the skip line below covers those, so this line is for test.fail().
+  report(
+    guarded.filter(
+      (run) =>
+        run.expectedStatus !== undefined &&
+        run.expectedStatus !== "passed" &&
+        run.status !== "skipped",
+    ),
+    "ran marked as expected to fail, so a failing route counted as a pass.",
+    `Nothing in e2e/a11y/suite.spec.ts may call test.fail(). ${oneLineSuite}`,
+  );
+  // The config sets retries: 0, so a retry means the suite file or the
+  // command line asked for one, and a pass on the second try hides the first.
+  report(
+    guarded.filter((run) => (run.retry ?? 0) > 0),
+    "ran again after a failure, so a route that fails only now and then would pass.",
+    "A route test runs once: no retries in e2e/a11y/suite.spec.ts and no --retries on the command line.",
+  );
+  report(
+    guarded.filter((run) => run.status === "skipped"),
+    "skipped itself after it started, so something in e2e/a11y/suite.spec.ts turns a failing route into a skip.",
+    oneLineSuite,
+  );
+  // A caught error leaves threw set. A body that is not awaited passes while
+  // the route still runs, so its record never finishes; once Playwright closes
+  // the page the route throws too, so the two causes share one line.
+  report(
+    guarded.filter((run) => run.status === "passed" && (run.threw || !run.finished)),
+    "passed while the route threw or was still running, so something in e2e/a11y/suite.spec.ts catches the error or does not await the route.",
+    oneLineSuite,
+  );
+  return errors;
+}
+
+// The checks that need the whole run. The guard errors come first and always
+// count; the rest only mean something when every route ran in every project.
+export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
+  const rest = afterRun(input);
+  return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
+}
+
+function afterRun({ expected, records, entries, ci }: WholeRunInput): {
   errors: string[];
   notes: string[];
 } {

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Paste blocked, pass</title></head>
+  <body>
+    <main>
+      <h1>Logg inn</h1>
+      <form>
+        <label for="password">Passord</label>
+        <input id="password" type="password" autocomplete="current-password">
+      </form>
+    </main>
+    <script>
+      document.querySelector("#password").addEventListener("paste", () => {
+        document.body.dataset.pasted = "yes";
+      });
+    </script>
+  </body>
+</html>

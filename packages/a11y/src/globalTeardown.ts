@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
-import { expectedRoutes, getRunOptions } from "./options.ts";
+import { expectedRoutes, getRunOptions, isCI } from "./options.ts";
 import { readBaselineText, readRecords, wasRefused } from "./records.ts";
 import { annotate } from "./report.ts";
 import { wholeRun } from "./wholeRun.ts";
@@ -17,7 +17,7 @@ export default async function globalTeardown(config: FullConfig): Promise<void> 
     expected: expectedRoutes(getRunOptions()),
     records: readRecords(configDir),
     entries,
-    ci: Boolean(process.env.CI),
+    ci: isCI(),
   });
   for (const note of notes) console.log(note);
   if (process.env.GITHUB_ACTIONS) {

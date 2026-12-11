@@ -1,3 +1,5 @@
+import { AXE_RULES } from "./axeRules.ts";
+
 export type Label = "wcag" | "house" | "warning";
 
 export interface Finding {
@@ -33,6 +35,36 @@ export const RULES = {
     label: "house",
     title: "At most one status region and one alert region, both empty at load",
   },
+  "motion/reduced": { label: "house", title: "Nothing moves when reduced motion is on" },
+  "motion/long": { label: "warning", title: "No animation runs longer than 5 s or forever" },
+  "forms/autocomplete": {
+    label: "house",
+    title: "Email, phone and password fields say what they ask for",
+  },
+  "forms/paste-blocked": { label: "house", title: "Password fields accept a paste" },
+  "layout/reflow": {
+    label: "wcag",
+    criterion: "1.4.10",
+    title: "Content reflows at 320 px without scrolling sideways or being cut off",
+  },
+  "layout/reflow-excepted": {
+    label: "warning",
+    title: "Content that may need two dimensions scrolls sideways or is cut off at 320 px",
+  },
+  "layout/text-spacing": {
+    label: "wcag",
+    criterion: "1.4.12",
+    title: "No content is cut off with the WCAG text spacing applied",
+  },
+  "layout/target-44": {
+    label: "house",
+    title: "Every standalone target is at least 44 by 44 px at 320 px and at 1280 px",
+  },
+  "layout/zoom-200": {
+    label: "warning",
+    title: "No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom",
+  },
+  "layout/text-overlap": { label: "warning", title: "No two pieces of text overlap" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
@@ -73,9 +105,13 @@ export function finding(rule: RuleId, where: string, target: string, message: st
 }
 
 export function canBaseline(rule: string): boolean {
+  // An axe rule under the five WCAG tags can be listed. A best-practice rule is
+  // a warning and an incomplete result (axe-review/) is a manual look, and
+  // neither can.
+  if (rule.startsWith("axe/")) return AXE_RULES.includes(rule.slice("axe/".length));
   if (!Object.hasOwn(RULES, rule)) return false;
-  // Read through RuleDef: no rule in this plan is a warning yet, and the
-  // narrow type would call the comparison impossible.
+  // Read through RuleDef, so the label is the wide type and not the union of
+  // the labels RULES happens to hold.
   const def: RuleDef = RULES[rule as RuleId];
   return def.label !== "warning";
 }

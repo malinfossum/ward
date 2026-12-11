@@ -42,7 +42,7 @@ jobs:
 
   # The accessibility package goes through the same gate as any repo that
   # uses it: its fixture suite is test:e2e, and test:a11y packs the package,
-  # installs the tarball into a small consumer site and runs its 18 variants,
+  # installs the tarball into a small consumer site and runs every variant,
   # each with the exit code and output it must produce.
   ward-a11y:
     uses: ./.github/workflows/ci.yml

@@ -1,26 +1,79 @@
 import { dirname } from "node:path";
 import { errors, type Page, type TestInfo } from "@playwright/test";
+import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
+import { checkAxe } from "./checks/axe.ts";
+import { checkForms } from "./checks/forms.ts";
+import { checkLayout } from "./checks/layout.ts";
+import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
-import { installPageHelpers, pageState } from "./inpage.ts";
+import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
+import { installPageHelpers, pageState, readPage } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
-import { readBaselineText, writeRecord } from "./records.ts";
-import { ATTACHMENT, failureMessage, type RouteReport } from "./report.ts";
+import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
+import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
-interface Check {
+export interface Check {
   name: string;
   // False for a group that runs in the primary theme only.
   everyTheme: boolean;
+  // The rule ids the group covers when they are not its entries in RULES:
+  // axe's ids come from axe. A baseline entry for a rule that never ran on its
+  // route is skipped, not stale, so a group must name every rule it covers.
+  rules?: readonly string[];
+  // True for a group that may leave the page changed on purpose: forms
+  // pastes into fields, and a handler may add a toast. The route test counts
+  // its tab stops for the last time before the first such group, so a defect
+  // the group reports never turns into a run error that cannot be listed.
+  changesPage?: boolean;
+  // True for a group that resizes the page and puts the size back. The route
+  // test counts its tab stops right before it, so a page that does not come
+  // back from the resize is told apart from a page that was still loading.
+  resizes?: boolean;
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
 }
 
+// Runs one check group. An error from inside it (Playwright's, the page's, or
+// my own) names the group and the route, on one line, with the original
+// error kept as its cause. `shown` is the route already through oneLine.
+export async function runCheck(
+  check: Check,
+  page: Page,
+  ctx: CheckContext,
+  shown: string,
+): Promise<Finding[]> {
+  try {
+    return await check.run(page, ctx);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    // My own errors start with the package name already.
+    const reason = text.replace(/^ward-a11y: /, "");
+    throw new Error(oneLine(`ward-a11y: the ${check.name} check failed on ${shown}: ${reason}`), {
+      cause: error,
+    });
+  }
+}
+
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
-// goes first when it lands, because a screenshot with animations disabled
-// changes what getAnimations() returns.
-const CHECKS: Check[] = [{ name: "structure", everyTheme: false, run: checkStructure }];
+// goes first, because a screenshot with animations disabled changes what
+// getAnimations() returns. Plan 3 puts the keyboard walk between axe and
+// layout. Layout resizes the page and puts back the size it found before the
+// route test counts its tab stops for the last time, right before forms.
+const CHECKS: Check[] = [
+  { name: "motion", everyTheme: false, run: checkMotion },
+  { name: "structure", everyTheme: false, run: checkStructure },
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
+  { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
+  { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
+];
 
 const READY_TIMEOUT = 15_000;
 const READY_GAP = 500;
@@ -30,6 +83,12 @@ function notFoundError(route: string, selector: string): RunError {
     "suite/not-found",
     `${oneLine(route)} rendered the not-found view (${selector}). The server answered 200, so the route is listed and does not exist.`,
   );
+}
+
+// The not-found view counts only when it shows: an app may keep it in the
+// DOM, hidden, on every route.
+export async function showsNotFound(page: Page, selector: string): Promise<boolean> {
+  return (await page.locator(selector).filter({ visible: true }).count()) > 0;
 }
 
 // The rule ids a check group owns, by the group's name.
@@ -68,7 +127,7 @@ export async function waitUntilReady(
       await page.locator(selector).first().waitFor({ state: "attached", timeout });
     } catch (error) {
       if (!(error instanceof errors.TimeoutError)) throw error;
-      if (notFound && (await page.locator(notFound).count()) > 0) {
+      if (notFound && (await showsNotFound(page, notFound))) {
         throw notFoundError(route, notFound);
       }
       throw new RunError(
@@ -76,31 +135,42 @@ export async function waitUntilReady(
         `${oneLine(route)} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
       );
     }
-    return (await page.evaluate(pageState)).stops;
+    return (await readPage(page, pageState)).stops;
   }
   const deadline = Date.now() + timeout;
   let previous = -1;
   while (Date.now() < deadline) {
-    const { hasMain, stops } = await page.evaluate(pageState);
+    const { hasMain, stops } = await readPage(page, pageState);
     if (hasMain && stops === previous) return stops;
     previous = hasMain ? stops : -1;
     await page.waitForTimeout(READY_GAP);
   }
   // A page that never renders a main falls through to structure/main.
-  return (await page.evaluate(pageState)).stops;
+  return (await readPage(page, pageState)).stops;
 }
 
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
-// counted once more when the checks are done.
+// counted once more when the checks are done. resize holds the counts right
+// before and right after the layout checks resized the page and put it back:
+// when the start still held before and the count moved across them, the
+// change came with the resize, and a ready selector would not help. A change
+// that first shows after them keeps the ready advice.
 export async function assertStillReady(
   page: Page,
   stops: number,
   route: string,
   hasReady = false,
+  resize?: { before: number; after: number },
 ): Promise<void> {
-  const now = (await page.evaluate(pageState)).stops;
+  const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
+  if (resize !== undefined && resize.before === stops && resize.after !== resize.before) {
+    throw new RunError(
+      "suite/not-ready",
+      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${resize.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
+    );
+  }
   const advice = hasReady
     ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
     : "Add a ready selector for this route in playwright.a11y.config.ts.";
@@ -116,23 +186,63 @@ export async function runRoute(
   lang: string,
   route: string,
 ): Promise<void> {
+  const at: RecordAt = {
+    configDir: dirname(testInfo.config.configFile ?? ""),
+    project: testInfo.project.name,
+    where: normalizeRoute(route),
+  };
+  // The guard in the package's test writes the final status into this record.
+  registerRecord(testInfo.testId, at);
+  try {
+    await checkRoute(page, testInfo, at, lang, route, isGuarded(testInfo.testId));
+  } catch (error) {
+    // The teardown holds this against the final status: a route test that
+    // threw and still passed had its error caught on the way.
+    updateRecord(at.configDir, at.project, at.where, { threw: true });
+    throw error;
+  }
+}
+
+async function checkRoute(
+  page: Page,
+  testInfo: TestInfo,
+  at: RecordAt,
+  lang: string,
+  route: string,
+  guarded: boolean,
+): Promise<void> {
   const options = getRunOptions();
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
-  const where = normalizeRoute(route);
-  const configDir = dirname(testInfo.config.configFile ?? "");
+  const { configDir, project, where } = at;
   const blank: RouteReport = {
-    project: testInfo.project.name,
+    project,
     where,
     failing: [],
     known: [],
     warnings: [],
+    doubled: [],
   };
   // Left behind if anything below throws, so the teardown can tell a route
-  // that failed from a route that never ran.
-  writeRecord(configDir, { ...blank, lang, title: "", matched: [], ran: [], finished: false });
+  // that failed from a route that never ran. Written before the first await,
+  // as registerRecord() in runRoute is: a body the suite file calls without
+  // await returns at that await, and the guard must find this record to
+  // write the test's status into. Nothing awaited may move above it.
+  writeRecord(configDir, {
+    ...blank,
+    lang,
+    title: "",
+    matched: [],
+    ran: [],
+    finished: false,
+    guarded,
+    threw: false,
+  });
 
   await addStorage(page, storageFor(options, meta.theme, lang));
+  // Before the first load too: motion/reduced counts what started while the
+  // page loaded, not only what still runs when the checks read it.
+  await recordAnimations(page);
   const response = await page.goto(route);
   // The not-found page is a page of the build, listed like any other. It
   // renders the not-found view by design, and some preview servers answer 404
@@ -155,16 +265,16 @@ export async function runRoute(
   const landed = routeOfUrl(page.url());
   if (landed !== where) {
     throw new Error(
-      `ward-a11y: ${shown} ended on ${landed}. A listed route must stay on its own URL.`,
+      `ward-a11y: ${shown} ended on ${oneLine(landed)}. A listed route must stay on its own URL.`,
     );
   }
-  const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
+  const theme = await readPage(page, () => document.documentElement.dataset.theme ?? null);
   if (theme !== meta.theme) {
     throw new Error(
       `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
     );
   }
-  if (!notFoundPage && options.notFound && (await page.locator(options.notFound).count()) > 0) {
+  if (!notFoundPage && options.notFound && (await showsNotFound(page, options.notFound))) {
     throw notFoundError(route, options.notFound);
   }
 
@@ -172,15 +282,27 @@ export async function runRoute(
   const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary };
   const findings = await checkMain(page, ctx);
   const ran = ["structure/main"];
+  const hasReady = readyFor(options, route) !== undefined;
+  // The last count of tab stops comes before the first group that may leave
+  // the page changed, or after every check when no such group runs here (it
+  // runs in the primary theme only). Every group before it puts the page back.
+  let counted = false;
+  let resize: { before: number; after: number } | undefined;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
-      findings.push(...(await check.run(page, ctx)));
-      ran.push(...rulesOf(check.name));
+      if (check.changesPage && !counted) {
+        await assertStillReady(page, stops, route, hasReady, resize);
+        counted = true;
+      }
+      const before = check.resizes ? (await readPage(page, pageState)).stops : undefined;
+      findings.push(...(await runCheck(check, page, ctx, shown)));
+      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      ran.push(...(check.rules ?? rulesOf(check.name)));
     }
   }
-  const title = await page.title();
-  await assertStillReady(page, stops, route, readyFor(options, route) !== undefined);
+  const title = await readPage(page, () => document.title);
+  if (!counted) await assertStillReady(page, stops, route, hasReady, resize);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }
@@ -196,8 +318,18 @@ export async function runRoute(
     failing: unlisted,
     known,
     warnings: findings.filter((found) => found.label === "warning"),
+    doubled: multi.map(describeEntry),
   };
-  writeRecord(configDir, { ...report, lang, title, matched, ran, finished: true });
+  writeRecord(configDir, {
+    ...report,
+    lang,
+    title,
+    matched,
+    ran,
+    finished: true,
+    guarded,
+    threw: false,
+  });
   await testInfo.attach(ATTACHMENT, {
     body: JSON.stringify(report),
     contentType: "application/json",

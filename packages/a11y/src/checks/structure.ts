@@ -1,18 +1,18 @@
 import type { Page } from "@playwright/test";
-import { pageState } from "../inpage.ts";
+import { pageState, readPage } from "../inpage.ts";
 import { type Finding, finding } from "../rules.ts";
 import type { CheckContext } from "./types.ts";
 
 // The precondition for every other check: a blank page would pass them all.
 export async function checkMain(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const { hasMain } = await page.evaluate(pageState);
+  const { hasMain } = await readPage(page, pageState);
   if (hasMain) return [];
   return [
     finding(
       "structure/main",
       ctx.where,
       "main",
-      "The page rendered no <main> with content, so nothing else on it was checked.",
+      'The page rendered no main landmark (<main> or role="main") with content, so nothing else on it was checked.',
     ),
   ];
 }

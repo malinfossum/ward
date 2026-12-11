@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { cleanup, playwright, probe } from "./helpers.ts";
 
@@ -95,6 +97,74 @@ test("a --grep on the command line narrows inside each project's own filter", ()
       "dark-en | a11y:en /en/ | passed",
       "dark-nb | a11y:nb / | passed",
     ]);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("an auto fixture sees the final status after use(): passed when the body caught its own error", () => {
+  const dir = probe({
+    "playwright.config.mjs": 'export default { testDir: ".", reporter: "line" };\n',
+    "a.spec.mjs": [
+      'import { test as base } from "@playwright/test";',
+      "const test = base.extend({",
+      "  guard: [",
+      "    async ({}, use, testInfo) => {",
+      "      await use();",
+      '      console.log("STATUS " + testInfo.title + ": " + testInfo.status);',
+      "    },",
+      "    { auto: true },",
+      "  ],",
+      "});",
+      'test("swallows", async () => {',
+      "  try {",
+      '    throw new Error("caught");',
+      "  } catch {}",
+      "});",
+      'test("fails", async () => {',
+      '  throw new Error("real");',
+      "});",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const { status, output } = playwright(dir, ["--workers=1"]);
+    assert.equal(status, 1, output);
+    assert.match(output, /STATUS swallows: passed/);
+    assert.match(output, /STATUS fails: failed/);
+    assert.match(output, /\b1 passed\b/);
+    assert.match(output, /\b1 failed\b/);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("Playwright starts the web server before the global setup, and prints what it wrote to stderr", () => {
+  const dir = probe({
+    "playwright.config.mjs": [
+      "export default {",
+      '  testDir: ".",',
+      '  reporter: "line",',
+      '  globalSetup: "./setup.mjs",',
+      '  webServer: { command: "node server.mjs", url: "http://localhost:4199", reuseExistingServer: false },',
+      "};",
+      "",
+    ].join("\n"),
+    "setup.mjs": [
+      'import { writeFileSync } from "node:fs";',
+      "export default async function setup() {",
+      '  writeFileSync("setup-ran.txt", "");',
+      "}",
+      "",
+    ].join("\n"),
+    "server.mjs": 'console.error("the preview server refuses");\nprocess.exit(1);\n',
+    "a.spec.mjs": 'import { test } from "@playwright/test";\ntest("passes", () => {});\n',
+  });
+  try {
+    const { status, output } = playwright(dir);
+    assert.equal(status, 1, output);
+    assert.match(output, /\[WebServer\] the preview server refuses/);
+    assert.equal(existsSync(join(dir, "setup-ran.txt")), false, output);
   } finally {
     cleanup(dir);
   }

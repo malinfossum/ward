@@ -35,11 +35,29 @@ test("every rule has a page that fails and a page that passes, or a named test e
   }
 });
 
+// axe's own rules cannot each have a page, so its folder holds wiring pages:
+// three folders that each fail with one axe result and pass clean, and three
+// single pages for a strict policy, changing class names and a shadow root.
+const AXE_WIRING = ["best-practice", "incomplete", "wcag"];
+const AXE_PAGES = [...AXE_WIRING, "classes.html", "csp.html", "shadow.html"];
+
 test("no fixture folder is left behind for a rule that is gone", () => {
   for (const group of readdirSync(site, { withFileTypes: true })) {
     if (!group.isDirectory()) continue;
     for (const name of readdirSync(join(site, group.name))) {
+      if (group.name === "axe") {
+        assert.ok(AXE_PAGES.includes(name), `axe/${name} is no wiring page`);
+        continue;
+      }
       assert.ok(Object.hasOwn(RULES, `${group.name}/${name}`), `${group.name}/${name} is no rule`);
+    }
+  }
+});
+
+test("every axe wiring folder has a page that fails and a page that passes", () => {
+  for (const folder of AXE_WIRING) {
+    for (const page of ["fail.html", "pass.html"]) {
+      assert.ok(existsSync(join(site, "axe", folder, page)), `axe/${folder} has no ${page}`);
     }
   }
 });
@@ -47,11 +65,31 @@ test("no fixture folder is left behind for a rule that is gone", () => {
 // Every guard outside the rule list has a case that must go red: the file
 // that holds it and a text that file must contain.
 const GUARDS: Record<string, [file: string, text: string]> = {
+  "a missing build folder, ahead of the web server": [
+    "fixtures/variants.mjs",
+    'name: "build-missing"',
+  ],
   "the theme not following": ["fixtures/variants.mjs", 'name: "theme-ignored"'],
   "suite/not-found": ["fixtures/variants.mjs", 'name: "not-found"'],
   "suite/not-ready": ["e2e/ready.spec.ts", "suite\\/not-ready"],
   "the fixture under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config"'],
   "the suite under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config-suite"'],
+  "axe: a tagged rule fails as WCAG with its criterion": [
+    "e2e/axe.spec.ts",
+    "axe wiring: a tagged rule fails as WCAG with its criterion",
+  ],
+  "axe: a best-practice rule warns": ["e2e/axe.spec.ts", "axe wiring: a best-practice rule warns"],
+  "axe: an incomplete result is listed": [
+    "e2e/axe.spec.ts",
+    "axe wiring: an incomplete result is listed",
+  ],
+  "a second axe version": ["e2e/axe.spec.ts", "a second axe version stops the route test"],
+  "an axe entry covers its finding in every theme": ["fixtures/variants.mjs", 'name: "axe-known"'],
+  "a fixed axe defect leaves a stale entry": ["fixtures/variants.mjs", 'name: "axe-stale"'],
+  "an axe bump that changes the rules that can fail": [
+    "test/axe.test.ts",
+    "the axe rules under the five tags are the snapshot",
+  ],
   "structure/main skipping the other checks": ["fixtures/variants.mjs", 'name: "main-missing"'],
   "an unlisted .html page": ["fixtures/variants.mjs", 'name: "unlisted-page"'],
   "a finding with no entry": ["fixtures/variants.mjs", 'name: "seeded-defect"'],
@@ -75,6 +113,26 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "a skipped route test": ["fixtures/variants.mjs", 'name: "suite-skipped"'],
   "a filtered run with CI set": ["fixtures/variants.mjs", 'name: "filtered-ci"'],
   "a test.only with CI set": ["fixtures/variants.mjs", 'name: "only-ci"'],
+  "the layout checks leaving the page at another size": [
+    "fixtures/variants.mjs",
+    'name: "responsive-header"',
+  ],
+  "a page that re-renders after a debounced resize": [
+    "fixtures/variants.mjs",
+    'name: "responsive-debounced"',
+  ],
+  "a route test that catches its own error": ["fixtures/variants.mjs", 'name: "suite-swallows"'],
+  "a route test outside the package's test": ["fixtures/variants.mjs", 'name: "suite-plain-test"'],
+  "a route test marked to fail": ["fixtures/variants.mjs", 'name: "suite-test-fail"'],
+  "a route test that turns its error into a skip": [
+    "fixtures/variants.mjs",
+    'name: "suite-skip-on-error"',
+  ],
+  "a route test the suite file does not await": ["fixtures/variants.mjs", 'name: "suite-no-await"'],
+  "a route test that runs again after a failure": [
+    "fixtures/variants.mjs",
+    'name: "suite-retries"',
+  ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
     "a page name with a line break",

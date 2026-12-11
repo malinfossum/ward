@@ -26,6 +26,7 @@ const report = (over: Partial<RouteReport> = {}): RouteReport => ({
   failing: [],
   known: [],
   warnings: [],
+  doubled: [],
   ...over,
 });
 
@@ -233,4 +234,41 @@ test("a green run with baselined findings says so, and one with none says No fin
   assert.match(two, /No new findings\. 2 are listed in the baseline\./);
   assert.doesNotMatch(two, /No findings\./);
   assert.match(summaryTable([report()]), /No findings\./);
+});
+
+test("a project name with a line break never starts a line of the failure message", () => {
+  const message = failureMessage(
+    report({ project: "dark\n::error::spoofed", failing: [lang] }),
+    [],
+  );
+  assert.doesNotMatch(message, startsACommand);
+  assert.match(message, /^\/about \(dark ::error::spoofed\): 1 finding not in the baseline$/m);
+});
+
+test("an entry that matches two findings is listed once under its route in the terminal", () => {
+  const lines = terminalLines([
+    report({ doubled: ["structure/one-h1 h1"] }),
+    report({ project: "light-nb", doubled: ["structure/one-h1 h1"] }),
+  ]).join("\n");
+  assert.match(lines, /^ward-a11y findings$/m);
+  assert.match(lines, /^\/about$/m);
+  assert.equal(
+    lines.match(/The baseline entry structure\/one-h1 h1 matches more than one finding\./g)?.length,
+    1,
+  );
+});
+
+test("a run red only from a double match never says No findings or No new findings", () => {
+  const onlyDoubled = summaryTable([report({ known: [lang], doubled: ["structure/one-h1 h1"] })]);
+  assert.doesNotMatch(onlyDoubled, /No findings\.|No new findings/);
+  assert.match(onlyDoubled, /^### ward-a11y$/m);
+  assert.match(onlyDoubled, /match more than one finding each/);
+  assert.match(onlyDoubled, /^- \/about: structure\/one-h1 h1$/m);
+
+  const withRows = summaryTable([report({ failing: [h1], doubled: ["structure/lang html"] })]);
+  assert.match(withRows, /^\| \/about \| house rule \| structure\/one-h1 \| 1 \|$/m);
+  assert.match(withRows, /^- \/about: structure\/lang html$/m);
+
+  const spoofed = summaryTable([report({ doubled: ["a\n::error::x"] })]);
+  assert.doesNotMatch(spoofed, startsACommand);
 });

@@ -42,6 +42,12 @@ const BASE = {
 
 const SKIPPED_LEVEL = page({ body: "<main><h1>Om</h1><h3>Hopper over h2</h3></main>" });
 
+// An image with no alt text: axe's image-alt, a WCAG 1.1.1 failure. The image
+// is an inline SVG, so the fixture site needs no image file.
+const NO_ALT = page({
+  body: `<main><h1>Om</h1><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/%3E"></main>`,
+});
+
 const FOREIGN =
   'import { defineConfig } from "@playwright/test";\n\nexport default defineConfig({ testDir: "e2e/a11y" });\n';
 
@@ -52,6 +58,70 @@ const stored = (title) =>
     title,
     head: `${THEME}<script>{ const lang = localStorage.getItem("lang") ?? "nb"; document.documentElement.lang = lang; document.title = "${title} " + lang; }</script>`,
   });
+
+// A header that swaps its links for a menu button below 768 px, re-rendered
+// by a matchMedia listener the way a React header is. The layout checks
+// resize the page; if they did not put it back at 1280 x 720, the route
+// would count a different number of tab stops at the end and fail as
+// suite/not-ready.
+const RESPONSIVE = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const wide = matchMedia("(min-width: 768px)");
+      const draw = () => {
+        document.querySelector("#top").innerHTML = wide.matches
+          ? '<a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      wide.addEventListener("change", draw);
+      draw();
+    </script>`,
+});
+
+// A header re-rendered from a resize handler debounced by 200 ms, as the
+// usual useWindowSize hook does it. Its desktop row of links does not wrap,
+// so it runs past the right edge at 320 px: a read that comes before the
+// swap to the menu button reports a reflow failure the page does not have.
+// Two animation frames after a resize are not enough for it; settle() waits
+// until the page has stopped changing.
+const RESPONSIVE_DEBOUNCED = page({
+  title: "Forside",
+  head: `${THEME}<style>header { display: flex; gap: 24px; white-space: nowrap; } header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      const draw = () => {
+        document.querySelector("#top").innerHTML = innerWidth >= 768
+          ? '<a href="/">Forside</a><a href="/about">Om oss</a><a href="/#tjenester">Tjenester</a><a href="/#kontakt">Kontakt</a><a href="/en/">English</a>'
+          : '<button type="button">Meny</button>';
+      };
+      let timer;
+      addEventListener("resize", () => {
+        clearTimeout(timer);
+        timer = setTimeout(draw, 200);
+      });
+      draw();
+    </script>`,
+});
+
+// A header that swaps its links for a menu button the first time the screen
+// is narrow and never swaps back. The layout checks resize the page and put
+// the size back, and the route ends with fewer tab stops than it started
+// with. That is the resize, not a page that was still loading.
+const RESIZE_STICKS = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"><a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a></header>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      matchMedia("(max-width: 767px)").addEventListener("change", (event) => {
+        if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
+      });
+    </script>`,
+});
 
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
@@ -123,6 +193,77 @@ export const VARIANTS = [
     output: [/\b16 passed\b/],
   },
   {
+    // axe runs in every theme, so both projects fail on the same element.
+    name: "axe-defect",
+    files: { "site/about/index.html": NO_ALT },
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 1\.1\.1 {2}axe\/image-alt {2}body > main > img/,
+      /"rule": "axe\/image-alt"/,
+      /^::error title=ward-a11y axe\/image-alt::WCAG 1\.1\.1: 1 finding on 1 route\./m,
+    ],
+    summary: [/\| \/about \| WCAG 1\.1\.1 \| axe\/image-alt \| 1 \|/],
+  },
+  {
+    // One entry covers the finding in every theme.
+    name: "axe-known",
+    files: {
+      "site/about/index.html": NO_ALT,
+      "a11y-baseline.json": baseline({ rule: "axe/image-alt", target: "body > main > img" }),
+    },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    summary: [/No new findings\. 1 is listed in the baseline\./],
+  },
+  {
+    // The defect is fixed and the entry stayed: axe's rules count as run, so
+    // the entry is stale and not "skipped".
+    name: "axe-stale",
+    files: {
+      "a11y-baseline.json": baseline({ rule: "axe/image-alt", target: "body > main > img" }),
+    },
+    exit: 1,
+    output: [/\/about axe\/image-alt body > main > img matches no finding/],
+  },
+  {
+    // A best-practice rule warns and never fails the run.
+    name: "axe-warning",
+    files: {
+      "site/about/index.html": page({
+        body: "<p>Utenfor landemerkene.</p><main><h1>Om</h1><p>Tekst.</p></main>",
+      }),
+    },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    summary: [/\| \/about \| warning \| axe\/region \| 1 \|/],
+  },
+  {
+    // A password field that blocks paste and shows a toast with a close
+    // button. The button is a new tab stop: the route must fail with the
+    // finding, never as suite/not-ready, which cannot be listed.
+    name: "paste-toast",
+    files: {
+      "site/about/index.html": page({
+        body: `<main><h1>Om</h1><form><label for="password">Passord</label><input id="password" type="password" autocomplete="current-password" style="height: 44px"></form></main>
+    <script>
+      document.querySelector("#password").addEventListener("paste", (event) => {
+        event.preventDefault();
+        document.querySelector("main").insertAdjacentHTML("beforeend", '<div class="toast">Lim inn er slått av. <button type="button">Lukk</button></div>');
+      });
+    </script>`,
+      }),
+    },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}forms\/paste-blocked {2}#password/,
+    ],
+    absent: [/suite\/not-ready/],
+  },
+  {
     name: "theme-ignored",
     files: { "site/index.html": page({ title: "Forside", head: "" }) },
     exit: 1,
@@ -191,6 +332,34 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     output: [/\b10 passed\b/],
   },
   {
+    name: "client-redirect",
+    // A client router that sends /about on to / after the load. The route
+    // fails with the package's own words, never Playwright's context error.
+    files: {
+      "site/about/index.html": page({
+        body: '<main><h1>Om</h1><p>Tekst.</p></main><script>setTimeout(() => location.replace("/"), 200);</script>',
+      }),
+    },
+    exit: 1,
+    output: [/ward-a11y: \/about ended on \/\. A listed route must stay on its own URL\./],
+    absent: [/Execution context was destroyed/],
+  },
+  {
+    name: "scenario-mjs",
+    // A scenario in a .mjs file runs like one in .spec.ts: once per language
+    // in the primary theme, so 2 more tests than clean's 10.
+    files: {
+      "e2e/a11y/extra.spec.mjs": `import { expect, test } from "@malinfossum/ward-a11y";
+
+test("a scenario in a .mjs file runs", async ({ a11y }) => {
+  expect(["nb", "en"]).toContain(a11y.lang);
+});
+`,
+    },
+    exit: 0,
+    output: [/\b12 passed\b/],
+  },
+  {
     name: "stale-entry",
     files: { "a11y-baseline.json": baseline() },
     env: { GITHUB_ACTIONS: "true" },
@@ -257,5 +426,192 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     args: ["--project", "dark-nb"],
     exit: 0,
     output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
+  },
+  {
+    // The closure catches what the route test throws. The seeded defect makes
+    // /about in dark-nb throw, and its test still passes.
+    name: "suite-swallows",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b10 passed\b/,
+      /1 route test passed while the route threw or was still running/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // Playwright's own test, not the package's: nothing sees the route tests' status.
+    name: "suite-plain-test",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { test } from "@playwright/test";
+import { defineSuite } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) => test(title, body));
+`,
+    },
+    exit: 1,
+    output: [/\b10 passed\b/, /8 route tests ran outside the package's test/],
+  },
+  {
+    // The failing route is marked as expected to fail, so Playwright counts
+    // its failure as a pass.
+    name: "suite-test-fail",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.project.name === "dark-nb") test.fail();
+    await body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b10 passed\b/,
+      /1 route test ran marked as expected to fail/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The route's error turns into a skip, and a skip fails nothing.
+    name: "suite-skip-on-error",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    await body({ page }, testInfo).catch(() => test.skip());
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b1 skipped\b/,
+      /1 route test skipped itself after it started/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // The body is called and never awaited: every test is over before its
+    // route has loaded, so it passes with its record still unfinished.
+    name: "suite-no-await",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [/route tests? passed while the route threw or was still running/],
+  },
+  {
+    // One test runs every route body and swallows their errors. Only one
+    // route's status can reach the run records from one test, so a second
+    // route in the same test is an error, and the guard fails the test with
+    // it even when the suite file catches it.
+    name: "suite-one-test",
+    files: {
+      "site/about/index.html": SKIPPED_LEVEL,
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+const bodies = [];
+defineSuite((_title, body) => {
+  bodies.push(body);
+});
+
+test("every route", async ({ page }, testInfo) => {
+  for (const body of bodies) {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }
+});
+`,
+    },
+    exit: 1,
+    output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
+  },
+  {
+    // A retry stands in for a route that fails now and then: /about fails on
+    // the first try only, in both nb projects, and passes on the second.
+    name: "suite-retries",
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+test.describe.configure({ retries: 2 });
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (title === "a11y:nb /about" && testInfo.retry === 0) throw new Error("Flaky on the first try.");
+    await body({ page }, testInfo);
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 flaky\b/,
+      /2 route tests ran again after a failure/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
+    // Playwright starts the web server before the global setup, and the
+    // fixture's server crashes on a missing folder the way vite preview does.
+    name: "build-missing",
+    remove: ["site"],
+    exit: 1,
+    output: [
+      /ward-a11y cannot start: The build folder site does not exist\. Run "npm run build" first\./,
+    ],
+    absent: [/ENOENT/, /\d+ passed/],
+  },
+  {
+    name: "responsive-header",
+    files: { "site/index.html": RESPONSIVE },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/],
+  },
+  {
+    name: "responsive-debounced",
+    files: { "site/index.html": RESPONSIVE_DEBOUNCED },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
+  },
+  {
+    name: "resize-sticks",
+    files: { "site/index.html": RESIZE_STICKS },
+    exit: 1,
+    output: [
+      /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
+    ],
+    absent: [/Add a ready selector/],
   },
 ];

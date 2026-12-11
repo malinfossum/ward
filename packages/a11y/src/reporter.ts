@@ -28,7 +28,9 @@ export default class WardA11yReporter implements Reporter {
       // more than one finding, which leaves nothing in `failing`.
       if (result.status !== "passed") this.#routeFailed = true;
       try {
-        this.#reports.push(JSON.parse(attachment.body.toString("utf8")) as RouteReport);
+        // A report from an older package version has no doubled list.
+        const parsed = JSON.parse(attachment.body.toString("utf8")) as RouteReport;
+        this.#reports.push({ ...parsed, doubled: parsed.doubled ?? [] });
       } catch {
         // A report that cannot be read is left out; the test's own error stands.
       }

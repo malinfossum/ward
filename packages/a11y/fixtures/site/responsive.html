@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Responsive</title>
+    <style>
+      header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <main><h1>Responsive</h1><p>Tekst.</p></main>
+    <script>
+      const wide = matchMedia("(min-width: 768px)");
+      const draw = () => {
+        document.querySelector("#top").innerHTML = wide.matches
+          ? '<a href="/">Forside</a> <a href="/responsive">Responsive</a> <a href="/layout/reflow/pass">Reflow</a>'
+          : '<button type="button">Meny</button>';
+      };
+      wide.addEventListener("change", draw);
+      draw();
+    </script>
+  </body>
+</html>

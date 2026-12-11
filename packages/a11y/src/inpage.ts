@@ -1,8 +1,48 @@
 import type { Page } from "@playwright/test";
 
+// An element that cuts off or scrolls its content, on one axis.
+export interface Clip {
+  target: string;
+  axis: "x" | "y";
+  // hidden: cut off. scroll: reachable by scrolling inside the element.
+  // ellipsis and clamp: cut off on purpose, with a visible sign.
+  kind: "hidden" | "scroll" | "ellipsis" | "clamp";
+  // Inside, or caused only by, content WCAG 1.4.10 lets need two dimensions.
+  // Always false for a known clip: no check reads it there, so it is not
+  // worked out.
+  excepted: boolean;
+  // The same element, on the same axis, was clipped at the read the page
+  // remembered: the layout checks' first read, at 1280 px. Told by the
+  // element itself, not its selector, which can shift between widths. An
+  // element mounted after that read is told by its selector, axis and kind.
+  known: boolean;
+}
+
+// An element that passes the right edge of the viewport while its parent does not.
+export interface OverflowRoot {
+  target: string;
+  excepted: boolean;
+}
+
+// A box in viewport coordinates, by its four edges.
+export interface Edges {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface PageHelpers {
   selector(el: Element): string;
   rendered(el: Element): boolean;
+  visuallyHidden(el: Element): boolean;
+  hostOf(el: Element): Element;
+  outOfSight(el: Element): boolean;
+  offScreen(el: Element, stop?: Element | null): boolean;
+  clippers(from: Element | null): DOMRect[];
+  clipTo(box: DOMRect, clips: DOMRect[]): Edges;
+  clippedNow(remember?: boolean): Clip[];
+  overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean };
 }
 
 declare global {
@@ -12,13 +52,27 @@ declare global {
 // Runs inside the page. It is sent as text, so it must not use anything from
 // outside its own braces.
 function pageHelpers(): PageHelpers {
-  // A selector that matches exactly this element: the nearest unique id, or a
-  // path of tag names from body. One baseline entry covers one element.
+  // An id a library generates while rendering shifts when a component is
+  // added earlier in the tree, so a target built from it stops matching on
+  // the next build. React's useId writes ":r3:" in 18 and 19.0, "«r3»" in
+  // 19.1 and "_r_3_" since 19.2 (R for an id from the server, H and a number
+  // for a second id in one component, the number in base 32). Radix, Headless
+  // UI and React Aria put their name in front of theirs. React's
+  // identifierPrefix goes inside the delimiters (":app-r1:", "«app-r1»",
+  // "_app-r_1_"). The useId forms must not follow a letter or digit, so a
+  // hand-written id like "nav:rail:" is not read as generated.
+  const GENERATED_ID =
+    /^(?:radix-|headlessui-|react-aria)|(?<![A-Za-z0-9]):[\w-]*[rR][0-9a-vH]+:|(?<![A-Za-z0-9])«[\w-]*[rR][0-9a-vH]+»|(?<![A-Za-z0-9])_[\w-]*[rR]_[0-9a-vH]+_/;
+
+  // A selector that matches exactly this element: the nearest unique id that
+  // no library generated, or a path of tag names from body. One baseline
+  // entry covers one element.
   function selector(el: Element): string {
     const parts: string[] = [];
     let node: Element | null = el;
     while (node && node !== document.documentElement && node !== document.body) {
-      const id = node.id === "" ? "" : `#${CSS.escape(node.id)}`;
+      const own = node.id !== "" && !GENERATED_ID.test(node.id);
+      const id = own ? `#${CSS.escape(node.id)}` : "";
       if (id !== "" && document.querySelectorAll(id).length === 1) {
         parts.unshift(id);
         return parts.join(" > ");
@@ -27,7 +81,10 @@ function pageHelpers(): PageHelpers {
       const twins = [...(node.parentElement?.children ?? [])].filter(
         (child) => child.localName === tag,
       );
-      parts.unshift(twins.length > 1 ? `${tag}:nth-of-type(${twins.indexOf(node) + 1})` : tag);
+      // A custom element's name may hold characters a selector reads as
+      // syntax: x-a.b is the tag x-a with the class b unless it is escaped.
+      const name = CSS.escape(tag);
+      parts.unshift(twins.length > 1 ? `${name}:nth-of-type(${twins.indexOf(node) + 1})` : name);
       node = node.parentElement;
     }
     parts.unshift(node === document.documentElement ? "html" : "body");
@@ -38,22 +95,565 @@ function pageHelpers(): PageHelpers {
     return el.checkVisibility({ visibilityProperty: true });
   }
 
-  return { selector, rendered };
+  // The .sr-only pattern, on the element or an ancestor: a box of at most
+  // 1 x 1 px that hides its overflow, or a clip that shows nothing. A screen
+  // reader reads it and the eye is not meant to see it, so it is neither a
+  // target nor lost content.
+  function visuallyHidden(el: Element): boolean {
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
+        return true;
+      }
+      const box = node.getBoundingClientRect();
+      const hides = style.overflowX !== "visible" || style.overflowY !== "visible";
+      if (box.width <= 1 && box.height <= 1 && hides) return true;
+    }
+    return false;
+  }
+
+  // The outermost shadow host an element sits in, or the element itself when
+  // it is in the document.
+  function hostOf(el: Element): Element {
+    let host = el;
+    while (host.getRootNode() instanceof ShadowRoot) {
+      host = (host.getRootNode() as ShadowRoot).host;
+    }
+    return host;
+  }
+
+  // Whether nobody can see an animated element: it, or the outermost shadow
+  // host it sits in, is not rendered or is under visibility: hidden, or an
+  // ancestor (across shadow roots) is at opacity 0, as in a loader that
+  // faded out. Its own opacity is not read: an animation that moves and
+  // fades in starts at opacity 0 and is still seen.
+  function outOfSight(el: Element): boolean {
+    const parentOf = (node: Element): Element | null => {
+      if (node.parentElement) return node.parentElement;
+      const root = node.getRootNode();
+      return root instanceof ShadowRoot ? root.host : null;
+    };
+    const host = hostOf(el);
+    if (!rendered(el) || !rendered(host)) return true;
+    for (let up = parentOf(el); up; up = parentOf(up)) {
+      if (getComputedStyle(up).opacity === "0") return true;
+    }
+    return false;
+  }
+
+  // An element's padding box in viewport coordinates: inside its borders,
+  // without its scroll bars.
+  function paddingBox(el: Element): DOMRect {
+    const edge = el.getBoundingClientRect();
+    return new DOMRect(
+      edge.left + el.clientLeft,
+      edge.top + el.clientTop,
+      el.clientWidth,
+      el.clientHeight,
+    );
+  }
+
+  // The padding boxes of from and of every element above it, up to body,
+  // that does not show its overflow. What lies inside them shows only where
+  // all of them overlap.
+  function clippers(from: Element | null): DOMRect[] {
+    const out: DOMRect[] = [];
+    for (
+      let up = from;
+      up && up !== document.body && up !== document.documentElement;
+      up = up.parentElement
+    ) {
+      const style = getComputedStyle(up);
+      if (
+        style.display !== "inline" &&
+        (style.overflowX !== "visible" || style.overflowY !== "visible")
+      ) {
+        out.push(paddingBox(up));
+      }
+    }
+    return out;
+  }
+
+  // The part of a box that every clipper shows. Nothing shows when right is
+  // not past left or bottom is not past top.
+  function clipTo(box: DOMRect, clips: DOMRect[]): Edges {
+    let { left, top, right, bottom } = box;
+    for (const clip of clips) {
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, top, right, bottom };
+  }
+
+  // WCAG 1.4.10 excepts content that needs two dimensions. A finding caused
+  // only by one of these is a warning: I cannot tell whether it needs the width.
+  const EXCEPTED =
+    'table:not([role="presentation"]):not([role="none"]), img, svg, video, canvas, pre, [role="toolbar"]';
+  const NARROWEST = 320;
+  // A text field scrolls its own value, and an svg is excepted as a whole.
+  const UNREAD = "input, select, textarea, iframe, option";
+
+  // Placed out of reach on purpose: an off-canvas drawer, a skip link that
+  // waits above the page, a toast slid out by a transform. The element lies
+  // wholly past the right edge of the viewport, above the top of the
+  // document or before its left edge, and so does a box from it up to stop
+  // (a clipper; body when there is none) that is fixed, absolutely
+  // positioned or moved by a transform. In-flow content past an edge is
+  // lost wherever it starts, and a transform on a box still in view (a
+  // layer hint such as translateZ(0)) puts nothing out of view.
+  function offScreen(el: Element, stop: Element | null = null): boolean {
+    const width = document.documentElement.clientWidth;
+    const near = el.getBoundingClientRect();
+    if (near.left < width && near.bottom > 0 && near.right > 0) return false;
+    // A box in a fixed one is placed against the viewport, which scrolling
+    // does not move. Any other is placed in the document.
+    let fixed = false;
+    for (let up: Element | null = el; up && !fixed; up = up.parentElement) {
+      fixed = getComputedStyle(up).position === "fixed";
+    }
+    const x = fixed ? 0 : scrollX;
+    const y = fixed ? 0 : scrollY;
+    const out = (node: Element): boolean => {
+      const box = node.getBoundingClientRect();
+      return box.left >= width || box.bottom + y <= 0 || box.right + x <= 0;
+    };
+    if (!out(el)) return false;
+    for (
+      let up: Element | null = el;
+      up && up !== stop && up !== document.body && up !== document.documentElement;
+      up = up.parentElement
+    ) {
+      const style = getComputedStyle(up);
+      const placed =
+        style.position === "fixed" ||
+        style.position === "absolute" ||
+        style.transform !== "none" ||
+        style.translate !== "none";
+      if (placed && out(up)) return true;
+    }
+    return false;
+  }
+  // Not painted: opacity 0 or visibility hidden, on the element or an
+  // ancestor, as in a toast that faded out.
+  const unpainted = (el: Element): boolean =>
+    !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  // Whether a person could see a node inside stop, a clipper: not a shape in
+  // an svg, rendered and painted, not placed out of reach on purpose, and not
+  // visually hidden.
+  function reachable(node: Element, stop: Element): boolean {
+    return (
+      !insideSvg(node) &&
+      rendered(node) &&
+      !unpainted(node) &&
+      !offScreen(node, stop) &&
+      !visuallyHidden(node)
+    );
+  }
+  // What a person can lose: text, something that takes focus, or an image
+  // that is not marked as decoration. A shape that bleeds off the edge
+  // under body { overflow-x: hidden } holds none of it.
+  const CONTENT =
+    'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable], img:not([alt=""]), [role="img"][aria-label], [role="img"][aria-labelledby], svg[aria-label], svg[aria-labelledby]';
+  const holdsContent = (el: Element): boolean =>
+    (el.textContent ?? "").trim() !== "" ||
+    el.matches(CONTENT) ||
+    el.querySelector(CONTENT) !== null;
+
+  const ownText = (el: Element): Text[] =>
+    [...el.childNodes].filter(
+      (node): node is Text =>
+        node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+    );
+  // Whether a line of an element's own text ends past an x position. A
+  // nowrap heading with a decorative icon after it spills its words past the
+  // edge, and the icon passes the edge too. Text an element clips itself (an
+  // ellipsis) is that element's own clip, and a line's rect ignores clipping.
+  // With clipped, the element is the clip being judged, and the words it
+  // cuts off count too.
+  const ownTextPasses = (el: Element, edge: number, clipped = false): boolean => {
+    if (!clipped && getComputedStyle(el).overflowX !== "visible") return false;
+    const range = document.createRange();
+    return ownText(el).some((text) => {
+      range.selectNodeContents(text);
+      return [...range.getClientRects()].some((line) => line.width > 0 && line.right > edge);
+    });
+  };
+
+  // Whether an element's box ends past an x position.
+  const passes = (node: Element, edge: number): boolean => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > edge;
+  };
+  // Whether what an element shows spills past an x position. A text field's
+  // value scrolls inside it, so a field only counts by its box.
+  const spills = (node: Element, edge: number): boolean =>
+    !node.matches(UNREAD) &&
+    getComputedStyle(node).overflowX === "visible" &&
+    node.getBoundingClientRect().left + node.scrollWidth > edge;
+  // scrollWidth includes an absolutely positioned decoration inside the box,
+  // so a spill counts only at the deepest box: when no rendered child passes
+  // or spills itself.
+  const childGoesPast = (node: Element, edge: number): boolean =>
+    [...node.children].some(
+      (child) => rendered(child) && (passes(child, edge) || spills(child, edge)),
+    );
+
+  // Whether something an element clips on the right is content: text of its
+  // own, or a rendered, on-screen descendant that holds content and passes
+  // the element's right edge or spills text past it. A decoration that
+  // bleeds out of a wrapper loses nothing.
+  function losesContentX(el: Element): boolean {
+    if (ownText(el).length > 0) return true;
+    const right = el.getBoundingClientRect().right + 1;
+    // The geometry comes first: it is cheaper than the filters after it.
+    return [...el.querySelectorAll("*")].some((inner) => {
+      // A decoration that passes the edge still stops a spill at the deepest
+      // box: the words beside it count by their own lines.
+      const past =
+        passes(inner, right) ||
+        ownTextPasses(inner, right) ||
+        (spills(inner, right) && !childGoesPast(inner, right));
+      return past && reachable(inner, el) && holdsContent(inner);
+    });
+  }
+
+  // Whether something an element clips at the bottom is content: a glyph
+  // rect of its text, or the box of a focusable, replaced or labeled
+  // descendant, ends below the element's visible bottom. Margins and empty
+  // leading hold nothing and never count. A box wholly past the element's
+  // left or right edge is a sideways loss, which losesContentX and the
+  // carousel rule judge: the next slide of a carousel whose height follows
+  // the shown one is no loss at the bottom.
+  function losesContentY(el: Element): boolean {
+    const pad = paddingBox(el);
+    const bottom = pad.bottom + 1;
+    const { left, right } = pad;
+    const beside = (node: Element): boolean => {
+      const rect = node.getBoundingClientRect();
+      return rect.left >= right || rect.right <= left;
+    };
+    const shown = (node: Element): boolean => !beside(node) && reachable(node, el);
+    // A box inside el that clips vertically reports its own loss through
+    // clippedNow, so what it holds is never el's. A content descendant is
+    // checked from its parent up: Chromium gives img and input overflow clip
+    // and textarea overflow auto, which clip only what is inside them.
+    const inInnerClipper = (node: Element): boolean => {
+      for (let up: Element | null = node; up && up !== el; up = up.parentElement) {
+        if (getComputedStyle(up).overflowY !== "visible") return true;
+      }
+      return false;
+    };
+    const range = document.createRange();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    // The geometry comes first: it is cheaper than the filters after it.
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const parent = text.parentElement;
+      if ((text.textContent ?? "").trim() === "" || !parent) continue;
+      range.selectNodeContents(text);
+      const below = [...range.getClientRects()].some(
+        (line) => line.height > 0 && line.bottom > bottom,
+      );
+      if (below && shown(parent) && !inInnerClipper(parent)) return true;
+    }
+    return [...el.querySelectorAll(CONTENT)].some((inner) => {
+      const rect = inner.getBoundingClientRect();
+      const below = rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
+      const parent = inner.parentElement;
+      return below && shown(inner) && !(parent !== null && inInnerClipper(parent));
+    });
+  }
+
+  const insideSvg = (el: Element): boolean => el.localName !== "svg" && el.closest("svg") !== null;
+  const unread = (el: Element): boolean => el.matches(UNREAD) || insideSvg(el);
+
+  // How wide an element's content is: its box, or what spills out of it.
+  function extent(el: Element): number {
+    const box = el.getBoundingClientRect();
+    return getComputedStyle(el).overflowX === "visible"
+      ? Math.max(box.width, el.scrollWidth)
+      : box.width;
+  }
+
+  // Whether a clipper and its panels look like a carousel: a panel shown
+  // wholly inside the clip box from side to side, and a signal that the
+  // hidden panels are slides. Every panel as wide as the clip box (one per
+  // view, within 1 px), scroll snapping on the clipper, or
+  // aria-roledescription saying carousel or slide (or the Norwegian karusell
+  // or lysbilde) on the clipper, an ancestor or a panel. Only the sideways
+  // extent is read: what a clipper cuts off at the bottom is its own finding
+  // on the y axis.
+  function carousel(el: Element, panels: Element[]): boolean {
+    const { left, right } = paddingBox(el);
+    const inside = (panel: Element): boolean => {
+      const rect = panel.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= left - 1 && rect.right <= right + 1;
+    };
+    if (!panels.some(inside)) return false;
+    const ROLE = /carousel|slide|karusell|lysbilde/i;
+    const described = (node: Element): boolean =>
+      ROLE.test(node.getAttribute("aria-roledescription") ?? "");
+    let named = panels.some(described);
+    for (let up: Element | null = el; up && !named; up = up.parentElement) named = described(up);
+    return (
+      named ||
+      getComputedStyle(el).scrollSnapType !== "none" ||
+      panels.every((panel) => panel.getBoundingClientRect().width >= el.clientWidth - 1)
+    );
+  }
+
+  // Whether all an element holds past an x position is content WCAG 1.4.10
+  // excepts. No line of its own text, or of a descendant's outside an
+  // excepted element, ends past it. Every rendered box with content that
+  // passes it or spills past it is inside an excepted element, or holds one
+  // that is past it too (a frame around a wide image). And at least one is
+  // past it. A decoration holds no content and never counts.
+  function onlyExceptedPast(el: Element, edge: number): boolean {
+    const inside = [...el.querySelectorAll("*")];
+    const excepted = (node: Element): boolean => node.closest(EXCEPTED) !== null;
+    const textPast = [el, ...inside].some(
+      (inner) => rendered(inner) && !excepted(inner) && ownTextPasses(inner, edge, inner === el),
+    );
+    if (textPast) return false;
+    const past = inside.filter(
+      (inner) =>
+        rendered(inner) &&
+        !visuallyHidden(inner) &&
+        holdsContent(inner) &&
+        (passes(inner, edge) || spills(inner, edge)),
+    );
+    return (
+      past.length > 0 &&
+      past.every(
+        (inner) =>
+          excepted(inner) ||
+          past.some((other) => other !== inner && inner.contains(other) && excepted(other)),
+      )
+    );
+  }
+
+  function exceptedX(el: Element, kind: Clip["kind"]): boolean {
+    if (el.closest(EXCEPTED) !== null) return true;
+    // The panels are the children of the first element that has more than
+    // one: a scroller often holds one list, and the list holds the cards. A
+    // lone child with no children of its own (a paragraph) leaves no panels.
+    // Only block-level boxes are panels: a container with text of its own or
+    // an inline child (a link in a paragraph) has none.
+    const panelsOf = (container: Element): Element[] => {
+      const kids = [...container.children].filter(rendered);
+      const hasText = ownText(container).length > 0;
+      const inline = kids.some((kid) => getComputedStyle(kid).display === "inline");
+      return hasText || inline ? [] : kids;
+    };
+    let panels = panelsOf(el);
+    for (let only = panels[0]; panels.length === 1 && only; only = panels[0]) {
+      panels = panelsOf(only);
+    }
+    const fit = panels.length > 0 && panels.every((panel) => extent(panel) <= NARROWEST + 0.5);
+    // A sideways scroller whose panels each fit the narrowest screen.
+    if (kind === "scroll" && fit) return true;
+    // A carousel that clips: the same panels, at least one of them shown
+    // wholly inside the clip box, and everything with content past the
+    // clipping edge lies wholly past it. The boxes that hold the panels (a
+    // flex row as wide as all slides) are not content of their own. A
+    // content column that is only partly past the edge is cut off, and so is
+    // a line of text that spills across it. A row of links or columns whose
+    // edge falls in a gap looks the same, so it also needs a carousel
+    // signal: one panel per view, scroll snapping, or a role description
+    // that says carousel or slide.
+    if (kind === "hidden" && fit && carousel(el, panels)) {
+      const clipEdge = paddingBox(el).right;
+      const straddles = (rect: DOMRect): boolean =>
+        rect.width > 0 && rect.right > clipEdge + 1 && rect.left < clipEdge - 1;
+      const wrapsPanel = (inner: Element): boolean =>
+        panels.some((panel) => panel !== inner && inner.contains(panel));
+      const range = document.createRange();
+      // The geometry comes first: it is cheaper than the filters after it.
+      const cut = [...el.querySelectorAll("*")].some((inner) => {
+        const rect = inner.getBoundingClientRect();
+        const across =
+          (rect.height > 0 && straddles(rect)) ||
+          ownText(inner).some((text) => {
+            range.selectNodeContents(text);
+            return [...range.getClientRects()].some(straddles);
+          });
+        return across && !wrapsPanel(inner) && reachable(inner, el) && holdsContent(inner);
+      });
+      if (!cut) return true;
+    }
+    // Text that spills leaves no box past the edge, so it is never excepted,
+    // also when an image or an icon after it passes the edge as well.
+    return onlyExceptedPast(el, el.getBoundingClientRect().right + 1);
+  }
+
+  // What the remembered read saw. The elements it clipped, by axis, and
+  // every element in the document then. They stay in the page, on this
+  // helpers object, in WeakSets: an attribute on the element could wake the
+  // page's own MutationObserver, and a selector can name another element
+  // once a responsive page adds a sibling of the same tag. And its clips by
+  // axis, kind and selector, for an element a component mounted anew on the
+  // resize, which has no element to compare.
+  const memory = () => ({
+    x: new WeakSet<Element>(),
+    y: new WeakSet<Element>(),
+    all: new WeakSet<Element>(),
+    clips: new Set<string>(),
+  });
+  let remembered = memory();
+
+  // Every element that cuts off or scrolls its content right now. The checks
+  // compare two reads, so what counts as lost is decided there. With
+  // remember, this read is the one later reads are told apart from.
+  //
+  // A clip is known when the remembered read clipped the same element on
+  // the same axis. An element that did not exist then (a component that
+  // remounts on resize) is known by a clip with the same selector, axis and
+  // kind. An element that existed then and was not clipped is never known
+  // by its selector, which may have moved to it from another element.
+  //
+  // A clipper that shows less than 1 px on an axis (a menu folded shut with
+  // max-height: 0) hides its content on purpose there, and loses nothing.
+  function clippedNow(remember = false): Clip[] {
+    const out: Clip[] = [];
+    const seen = memory();
+    // excepted runs only for a clip that is not known.
+    const add = (
+      el: Element,
+      axis: Clip["axis"],
+      kind: Clip["kind"],
+      excepted: () => boolean,
+    ): void => {
+      const target = selector(el);
+      const key = `${axis} ${kind} ${target}`;
+      seen[axis].add(el);
+      seen.clips.add(key);
+      const known =
+        remembered[axis].has(el) || (!remembered.all.has(el) && remembered.clips.has(key));
+      out.push({ target, axis, kind, excepted: !known && excepted(), known });
+    };
+    for (const el of document.querySelectorAll("body *")) {
+      const style = getComputedStyle(el);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      if (unread(el) || !rendered(el) || visuallyHidden(el)) continue;
+      const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
+      if (
+        style.overflowX !== "visible" &&
+        el.clientWidth >= 1 &&
+        el.scrollWidth > el.clientWidth + 1 &&
+        losesContentX(el)
+      ) {
+        const kind: Clip["kind"] =
+          style.textOverflow === "ellipsis"
+            ? "ellipsis"
+            : scrolls(style.overflowX)
+              ? "scroll"
+              : "hidden";
+        add(el, "x", kind, () => exceptedX(el, kind));
+      }
+      if (
+        style.overflowY !== "visible" &&
+        el.clientHeight >= 1 &&
+        el.scrollHeight > el.clientHeight + 1 &&
+        losesContentY(el)
+      ) {
+        const clamp = style.webkitLineClamp;
+        const kind: Clip["kind"] =
+          clamp !== "" && clamp !== "none"
+            ? "clamp"
+            : scrolls(style.overflowY)
+              ? "scroll"
+              : "hidden";
+        add(el, "y", kind, () => el.closest(EXCEPTED) !== null);
+      }
+    }
+    if (remember) {
+      for (const el of document.querySelectorAll("*")) seen.all.add(el);
+      remembered = seen;
+    }
+    return out;
+  }
+
+  // The elements that push past the right edge of the viewport: a box that
+  // passes it while its parent's box does not, or the deepest element whose
+  // text spills past it. Content inside an element that clips or scrolls
+  // sideways is that element's finding, from clippedNow(). Overflow on body
+  // and html clips the viewport itself, which is what this looks for. A root
+  // that is not painted, is placed out of view on purpose, or holds nothing a
+  // person could lose, is left out: a page that conforms must not trip the
+  // WCAG rule.
+  function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
+    const width = document.documentElement.clientWidth;
+    const edge = width + 1;
+    const insideClipper = (el: Element): boolean => {
+      for (
+        let up = el.parentElement;
+        up && up !== document.body && up !== document.documentElement;
+        up = up.parentElement
+      ) {
+        if (getComputedStyle(up).overflowX !== "visible") return true;
+      }
+      return false;
+    };
+    const roots: OverflowRoot[] = [];
+    for (const el of document.querySelectorAll("body *")) {
+      if (!passes(el, edge) && !spills(el, edge)) continue;
+      if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
+      if (unpainted(el) || offScreen(el) || !holdsContent(el)) continue;
+      const parent = el.parentElement;
+      const boxRoot =
+        passes(el, edge) && !(parent !== null && parent !== document.body && passes(parent, edge));
+      // Its own words past the edge, or a spill no child accounts for. A
+      // decorative icon after nowrap text passes the edge too, so the words
+      // count by their own lines. A decoration alone never makes its
+      // positioned parent a root: the parent's scrollWidth includes it.
+      const spillRoot = !passes(el, edge) && (ownTextPasses(el, edge) || !childGoesPast(el, edge));
+      if (!boxRoot && !spillRoot) continue;
+      // An image past the edge excuses no paragraph past it in the same
+      // root, and its own words past the edge are lost whatever passes with
+      // them.
+      const excepted = el.closest(EXCEPTED) !== null || onlyExceptedPast(el, edge);
+      roots.push({ target: selector(el), excepted });
+    }
+    const root = document.documentElement;
+    // Overflow on body moves to the viewport when html leaves its own
+    // visible. Hidden or clip there means the page cannot scroll sideways.
+    const own = getComputedStyle(root).overflowX;
+    const viewport = own !== "visible" ? own : getComputedStyle(document.body).overflowX;
+    const scrolls = viewport !== "hidden" && viewport !== "clip";
+    return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
+  }
+
+  return {
+    selector,
+    rendered,
+    visuallyHidden,
+    hostOf,
+    outOfSight,
+    offScreen,
+    clippers,
+    clipTo,
+    clippedNow,
+    overflowRoots,
+  };
 }
 
 // Evaluating a string goes through the debugger, not a script element, so a
-// strict Content-Security-Policy on the page does not block it.
+// strict Content-Security-Policy on the page does not block it. Through
+// readPage, so a client redirect that lands meanwhile installs them on the
+// page it landed on.
 export async function installPageHelpers(page: Page): Promise<void> {
-  await page.evaluate(`globalThis.__wardA11y ??= (${pageHelpers.toString()})()`);
+  await readPage(page, `globalThis.__wardA11y ??= (${pageHelpers.toString()})(), undefined`);
 }
 
 // Whether the page rendered a main with content, and how many elements could
 // take focus by Tab right now. The count is a signal that the page has stopped
 // changing, not the keyboard walk.
 export function pageState(): { hasMain: boolean; stops: number } {
-  // The first main that is rendered: a hidden one is not a landmark.
+  // The first main landmark that is rendered, as <main> or role="main": a
+  // hidden one is not a landmark.
   const main =
-    [...document.querySelectorAll("main")].find((el) =>
+    [...document.querySelectorAll<HTMLElement>('main, [role="main"]')].find((el) =>
       el.checkVisibility({ visibilityProperty: true }),
     ) ?? null;
   const hasMain =
@@ -70,4 +670,55 @@ export function pageState(): { hasMain: boolean; stops: number } {
     if (el.checkVisibility({ visibilityProperty: true })) stops++;
   }
   return { hasMain, stops };
+}
+
+const contextDestroyed = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes("Execution context was destroyed");
+
+// Runs fn in the page. A client redirect that lands while fn runs destroys
+// the page's context mid-call; then the read waits for the new page and runs
+// again there, so the route fails on the URL check with the package's own
+// words and never with Playwright's context error. The route test's own
+// reads after the wait (the theme, main, the tab stops, the title, settle's
+// shape, and installing the page helpers) go through here. A string is
+// evaluated as an expression.
+export async function readPage<T>(page: Page, fn: string | (() => T | Promise<T>)): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return (await page.evaluate(fn)) as T;
+    } catch (error) {
+      if (!contextDestroyed(error) || attempt >= 3) throw error;
+      await page.waitForLoadState("load");
+    }
+  }
+}
+
+// Runs run, then restore, whether run threw or not. When run threw, an error
+// from restore is dropped and run's error is the one thrown: a page that
+// closed during a read fails both, and the read's error says what went wrong
+// first. With no error in flight, an error from restore is thrown.
+export async function restoreAfter<T>(
+  run: () => Promise<T>,
+  restore: () => Promise<void>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    await restore().catch(() => undefined);
+    throw error;
+  }
+  await restore();
+  return result;
+}
+
+// Resolves after two animation frames: the first lets the page apply a change
+// (an emulated media feature, a new viewport), the second lets it paint.
+export async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
 }

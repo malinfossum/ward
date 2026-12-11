@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
 import { type A11yOptions, getRunOptions } from "./options.ts";
-import { pagesInBuild, unlistedPages } from "./pages.ts";
+import { missingBuild, pagesInBuild, unlistedPages } from "./pages.ts";
 import { clearRecords, markRefused, readBaselineText } from "./records.ts";
 import { annotate } from "./report.ts";
 import { oneLine } from "./rules.ts";
@@ -14,9 +14,7 @@ import { versionWarning } from "./version.ts";
 // so they go through oneLine.
 export function buildProblems(options: A11yOptions, pages: string[] | null): string[] {
   const folder = oneLine(options.build);
-  if (pages === null) {
-    return [`The build folder ${folder} does not exist. Run "npm run build" first.`];
-  }
+  if (pages === null) return [missingBuild(options.build)];
   return unlistedPages(pages, options).map(
     (page) =>
       `${oneLine(page)} is in ${folder} and no language lists it as a route. A page cannot ship unchecked: add it in playwright.a11y.config.ts.`,
