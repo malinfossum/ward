@@ -18,18 +18,21 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
       .filter((field) => personal.includes(field.type) && !field.hasAttribute("autocomplete"))
       .map((field) => ({ target: selector(field), type: field.type }));
 
-    // A synthetic paste inserts no text, and the field's value is put back in
-    // case a handler wrote it. A field is blocked only when the paste was
-    // canceled and the text did not arrive anyway: a handler that cancels the
-    // paste and writes the text itself (a PIN or one-time-code field) lets
-    // paste work. A handler that ignores events whose isTrusted is false is
-    // not caught: a known limit.
+    // A synthetic paste inserts no text. Every input's value is read before
+    // each dispatch and every input that changed is put back, in case a
+    // handler wrote text. A field is blocked only when the paste was canceled
+    // and the text did not arrive anyway: it arrived when the field holds the
+    // pasted text or any other input changed value, which is a handler that
+    // cancels the paste and writes the text itself, or splits it across
+    // boxes (a PIN or one-time-code field). A handler that ignores events
+    // whose isTrusted is false is not caught: a known limit.
     const pasted = "ward-a11y";
     const blocked = fields
       .filter((field) => field.type === "password" && rendered(field))
       .filter((field) => !field.matches(":disabled"))
       .filter((field) => {
-        const before = field.value;
+        const inputs = [...document.querySelectorAll("input")];
+        const before = inputs.map((input) => input.value);
         const data = new DataTransfer();
         data.setData("text/plain", pasted);
         const paste = new ClipboardEvent("paste", {
@@ -39,8 +42,9 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
           clipboardData: data,
         });
         field.dispatchEvent(paste);
-        const arrived = field.value.includes(pasted);
-        field.value = before;
+        const changed = inputs.filter((input, index) => input.value !== before[index]);
+        const arrived = field.value.includes(pasted) || changed.length > 0;
+        for (const input of changed) input.value = before[inputs.indexOf(input)] ?? "";
         return paste.defaultPrevented && !arrived;
       })
       .map((field) => selector(field));

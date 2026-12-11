@@ -131,3 +131,32 @@ test("a disabled or hidden password field is not pasted into", async ({ page }) 
   await installPageHelpers(page);
   expect(await checkForms(page, ctx)).toEqual([]);
 });
+
+test("a handler that splits the paste across three boxes lets paste work, and every box is put back", async ({
+  page,
+}) => {
+  await page.goto("/forms/paste-blocked/pass");
+  await page.evaluate(() => {
+    const form = document.querySelector("form");
+    if (!form) return;
+    form.innerHTML = [1, 2, 3]
+      .map(
+        (n) =>
+          `<label for="box${n}">Kode ${n}</label><input id="box${n}" type="password" maxlength="1" autocomplete="one-time-code" value="${n}">`,
+      )
+      .join("");
+    const boxes = [...form.querySelectorAll<HTMLInputElement>("input")];
+    boxes[0]?.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      boxes.forEach((box, index) => {
+        box.value = text[index] ?? "";
+      });
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkForms(page, ctx)).toEqual([]);
+  expect(
+    await page.locator("input").evaluateAll((all) => all.map((i) => (i as HTMLInputElement).value)),
+  ).toEqual(["1", "2", "3"]);
+});
