@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,6 +84,30 @@ function reset(pristine, base) {
   });
 }
 
+// The port the package's preview server listens on. A variant whose server
+// outlived its run keeps it bound, and every variant after it then tests that
+// old server or fails to start its own.
+const PREVIEW_PORT = 4173;
+
+// Whether anything answers on the preview port, over IPv4 or IPv6.
+function portTaken() {
+  const probe = (host) =>
+    new Promise((resolve) => {
+      const socket = connect({ host, port: PREVIEW_PORT });
+      socket.setTimeout(1000);
+      socket.once("connect", () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once("timeout", () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once("error", () => resolve(false));
+    });
+  return Promise.all([probe("127.0.0.1"), probe("::1")]).then((hits) => hits.includes(true));
+}
+
 function runVariant(variant, work, pristine, base) {
   reset(pristine, base);
   for (const path of variant.remove ?? [])
@@ -145,7 +170,7 @@ function runVariant(variant, work, pristine, base) {
   console.log(tail.map((line) => `     | ${line}`).join("\n"));
 }
 
-function main() {
+async function main() {
   const npmCli = process.env.npm_execpath;
   if (!npmCli) throw new Error("Run this through npm: npm run test:a11y");
   const work = mkdtempSync(join(tmpdir(), "ward-a11y-"));
@@ -153,7 +178,20 @@ function main() {
   const base = join(work, "consumer");
   try {
     install(npmCli, work, pristine, base);
-    for (const variant of variants) runVariant(variant, work, pristine, base);
+    let previous = null;
+    for (const variant of variants) {
+      if (await portTaken()) {
+        failed++;
+        const holder = previous
+          ? `The variant before it, ${previous}, left its server bound.`
+          : "No variant has run yet, so another program holds it.";
+        console.log(`FAIL ${variant.name}`);
+        console.log(`     port ${PREVIEW_PORT} was taken before it started. ${holder}`);
+      } else {
+        runVariant(variant, work, pristine, base);
+      }
+      previous = variant.name;
+    }
   } finally {
     if (!process.env.KEEP_WORK) rmSync(work, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -161,7 +199,7 @@ function main() {
 
 // A helper that throws ends the run with its message, not a stack trace.
 try {
-  main();
+  await main();
   console.log(
     failed ? `${failed} of ${variants.length} variants failed` : `${variants.length} variants ok`,
   );
