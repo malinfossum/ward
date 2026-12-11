@@ -99,6 +99,43 @@ function pageHelpers(): PageHelpers {
   // A text field scrolls its own value, and an svg is excepted as a whole.
   const UNREAD = "input, select, textarea, iframe, option";
 
+  // Moved out past the right edge (an off-canvas drawer, a toast slid out
+  // by transform), or not painted: opacity 0 or visibility hidden, on the
+  // element or an ancestor.
+  const offScreen = (el: Element): boolean =>
+    el.getBoundingClientRect().left >= document.documentElement.clientWidth ||
+    !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  // What a person can lose: text, something that takes focus, or an image
+  // that is not marked as decoration. A shape that bleeds off the edge
+  // under body { overflow-x: hidden } holds none of it.
+  const CONTENT =
+    'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable], img:not([alt=""]), [role="img"][aria-label], [role="img"][aria-labelledby], svg[aria-label], svg[aria-labelledby]';
+  const holdsContent = (el: Element): boolean =>
+    (el.textContent ?? "").trim() !== "" ||
+    el.matches(CONTENT) ||
+    el.querySelector(CONTENT) !== null;
+
+  // Whether something an element clips on the right is content: text of its
+  // own, or a rendered, on-screen descendant that holds content and passes
+  // the element's right edge or spills text past it. A decoration that
+  // bleeds out of a wrapper loses nothing.
+  function losesContentX(el: Element): boolean {
+    const hasOwnText = [...el.childNodes].some(
+      (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+    );
+    if (hasOwnText) return true;
+    const right = el.getBoundingClientRect().right + 1;
+    return [...el.querySelectorAll("*")].some((inner) => {
+      if (insideSvg(inner)) return false;
+      if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
+      if (!holdsContent(inner)) return false;
+      const box = inner.getBoundingClientRect();
+      const spills =
+        getComputedStyle(inner).overflowX === "visible" && box.left + inner.scrollWidth > right;
+      return (box.width > 0 && box.height > 0 && box.right > right) || spills;
+    });
+  }
+
   const insideSvg = (el: Element): boolean => el.localName !== "svg" && el.closest("svg") !== null;
   const unread = (el: Element): boolean => el.matches(UNREAD) || insideSvg(el);
 
@@ -115,9 +152,19 @@ function pageHelpers(): PageHelpers {
     // The panels are the children of the first element that has more than
     // one: a scroller often holds one list, and the list holds the cards. A
     // lone child with no children of its own (a paragraph) leaves no panels.
-    let panels = [...el.children].filter(rendered);
+    // Only block-level boxes are panels: a container with text of its own or
+    // an inline child (a link in a paragraph) has none.
+    const panelsOf = (container: Element): Element[] => {
+      const kids = [...container.children].filter(rendered);
+      const hasText = [...container.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+      );
+      const inline = kids.some((kid) => getComputedStyle(kid).display === "inline");
+      return hasText || inline ? [] : kids;
+    };
+    let panels = panelsOf(el);
     for (let only = panels[0]; panels.length === 1 && only; only = panels[0]) {
-      panels = [...only.children].filter(rendered);
+      panels = panelsOf(only);
     }
     // A sideways scroller whose panels each fit the narrowest screen.
     if (
@@ -153,7 +200,11 @@ function pageHelpers(): PageHelpers {
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
       if (unread(el) || !rendered(el) || visuallyHidden(el)) continue;
       const scrolls = (value: string): boolean => value === "auto" || value === "scroll";
-      if (style.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1) {
+      if (
+        style.overflowX !== "visible" &&
+        el.scrollWidth > el.clientWidth + 1 &&
+        losesContentX(el)
+      ) {
         const kind: Clip["kind"] =
           style.textOverflow === "ellipsis"
             ? "ellipsis"
@@ -210,21 +261,6 @@ function pageHelpers(): PageHelpers {
       }
       return false;
     };
-    // Moved out past the right edge (an off-canvas drawer, a toast slid out
-    // by transform), or not painted: opacity 0 or visibility hidden, on the
-    // element or an ancestor.
-    const offScreen = (el: Element): boolean =>
-      el.getBoundingClientRect().left >= width ||
-      !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    // What a person can lose: text, something that takes focus, or an image
-    // that is not marked as decoration. A shape that bleeds off the edge
-    // under body { overflow-x: hidden } holds none of it.
-    const CONTENT =
-      'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable], img:not([alt=""]), [role="img"][aria-label], [role="img"][aria-labelledby], svg[aria-label], svg[aria-labelledby]';
-    const holdsContent = (el: Element): boolean =>
-      (el.textContent ?? "").trim() !== "" ||
-      el.matches(CONTENT) ||
-      el.querySelector(CONTENT) !== null;
     const roots: OverflowRoot[] = [];
     for (const el of document.querySelectorAll("body *")) {
       if (!passes(el) && !spills(el)) continue;

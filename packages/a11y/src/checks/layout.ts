@@ -56,9 +56,9 @@ export async function settle(page: Page): Promise<void> {
 // counts different ones.
 export async function atViewport<T>(page: Page, size: Size, run: () => Promise<T>): Promise<T> {
   const before = page.viewportSize() ?? VIEWPORT;
-  await page.setViewportSize(size);
-  await settle(page);
   try {
+    await page.setViewportSize(size);
+    await settle(page);
     return await run();
   } finally {
     await page.setViewportSize(before);
