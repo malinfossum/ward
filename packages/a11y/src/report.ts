@@ -13,7 +13,15 @@ export interface RouteReport {
   failing: Finding[];
   known: Finding[];
   warnings: Finding[];
+  // One line per baseline entry that matched more than one finding in this
+  // route test. That alone fails the route, and leaves nothing in failing.
+  doubled: string[];
 }
+
+// The words a message uses for a baseline entry. Its parts come from a file a
+// pull request controls.
+export const describeEntry = (entry: { rule: string; target: string }): string =>
+  oneLine(`${entry.rule} ${entry.target}`);
 
 // Workflow commands end at a line break and decode %, so both are escaped. A
 // property also ends at a colon or a comma.
@@ -47,7 +55,7 @@ function findingLines(found: Finding, indent: string, suffix = ""): string[] {
 // What a route test throws. It is complete without the reporter, because
 // --reporter on the command line replaces mine.
 export function failureMessage(report: RouteReport, multi: BaselineEntry[]): string {
-  const head = `${oneLine(report.where)} (${report.project})`;
+  const head = `${oneLine(report.where)} (${oneLine(report.project)})`;
   const first =
     report.failing.length === 0 && multi.length > 0
       ? multi.length === 1
@@ -58,7 +66,7 @@ export function failureMessage(report: RouteReport, multi: BaselineEntry[]): str
   for (const found of report.failing) lines.push(...findingLines(found, "  "));
   for (const entry of multi) {
     lines.push(
-      `  The baseline entry ${oneLine(`${entry.rule} ${entry.target}`)} matches more than one finding here. One entry covers one element.`,
+      `  The baseline entry ${describeEntry(entry)} matches more than one finding here. One entry covers one element.`,
     );
   }
   if (report.failing.length > 0) {
@@ -96,24 +104,53 @@ function byRoute(reports: RouteReport[]): Map<string, Map<string, Row>> {
 export function terminalLines(reports: RouteReport[]): string[] {
   const lines: string[] = [];
   const known = new Map<string, Set<string>>();
+  const doubled = new Map<string, Set<string>>();
   for (const report of reports) {
     for (const found of report.known) {
       const keys = known.get(report.where) ?? new Set<string>();
       known.set(report.where, keys);
       keys.add(entryKey(found));
     }
+    for (const line of report.doubled) {
+      const entries = doubled.get(report.where) ?? new Set<string>();
+      doubled.set(report.where, entries);
+      entries.add(line);
+    }
   }
   const routes = byRoute(reports);
-  for (const where of new Set([...routes.keys(), ...known.keys()])) {
+  for (const where of new Set([...routes.keys(), ...doubled.keys(), ...known.keys()])) {
     lines.push("", oneLine(where));
     for (const row of routes.get(where)?.values() ?? []) {
       lines.push(...findingLines(row.found, "  ", `  (${row.projects.join(", ")})`));
+    }
+    for (const line of doubled.get(where) ?? []) {
+      lines.push(
+        `  The baseline entry ${oneLine(line)} matches more than one finding. One entry covers one element.`,
+      );
     }
     const count = known.get(where)?.size ?? 0;
     if (count > 0) lines.push(`  ${plural(count, "known finding")}, listed in the baseline`);
   }
   if (lines.length > 0) lines.unshift("ward-a11y findings");
   return lines;
+}
+
+// The baseline entries that matched more than one finding, each route and
+// entry once across projects. Empty when there are none.
+function doubledBlock(reports: RouteReport[]): string[] {
+  const items = new Set<string>();
+  for (const report of reports) {
+    for (const line of report.doubled) {
+      items.add(`- ${escapeCell(report.where)}: ${escapeCell(line)}`);
+    }
+  }
+  if (items.size === 0) return [];
+  return [
+    "",
+    "These baseline entries match more than one finding each. One entry covers one element:",
+    "",
+    ...items,
+  ];
 }
 
 export function summaryTable(reports: RouteReport[]): string {
@@ -126,7 +163,10 @@ export function summaryTable(reports: RouteReport[]): string {
     rows.set(key, row);
     row.targets.add(found.target);
   }
+  const doubled = doubledBlock(reports);
   if (rows.size === 0) {
+    // A run red only from a double match has no rows and must not read as clean.
+    if (doubled.length > 0) return ["### ward-a11y", ...doubled, ""].join("\n");
     const baselined = new Set(
       reports.flatMap((r) => r.known.map((found) => `${r.where}|${entryKey(found)}`)),
     ).size;
@@ -146,6 +186,7 @@ export function summaryTable(reports: RouteReport[]): string {
       (row) =>
         `| ${escapeCell(row.where)} | ${escapeCell(labelText(row.found))} | ${escapeCell(row.found.rule)} | ${row.targets.size} |`,
     ),
+    ...doubled,
     "",
   ].join("\n");
 }

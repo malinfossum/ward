@@ -86,3 +86,16 @@ test("the setup and the teardown are named by the path of a file that exists", (
     assert.ok(existsSync(String(path)), String(path));
   }
 });
+
+test("CI=false, CI=0 and an empty CI are not CI, so a test.only runs on my machine", () => {
+  const before = process.env.CI;
+  try {
+    for (const value of ["false", "0", ""]) {
+      process.env.CI = value;
+      assert.equal(defineA11yConfig(options).forbidOnly, false, JSON.stringify(value));
+    }
+  } finally {
+    if (before === undefined) delete process.env.CI;
+    else process.env.CI = before;
+  }
+});

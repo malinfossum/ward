@@ -1,4 +1,5 @@
 import { normalizeRoute } from "./paths.ts";
+import { oneLine } from "./rules.ts";
 
 export interface LanguageOptions {
   routes: string[];
@@ -41,9 +42,18 @@ export function getRunOptions(): A11yOptions {
   return current;
 }
 
+// CI is on when it holds anything but nothing, 0 or false. Boolean() alone
+// would read CI=false as on.
+export function isCI(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = (env.CI ?? "").trim().toLowerCase();
+  return value !== "" && value !== "0" && value !== "false";
+}
+
 export function validateOptions(options: A11yOptions): void {
+  // The reasons quote routes, themes and language keys from the config, which
+  // a pull request controls, so the whole line goes through oneLine.
   const stop = (reason: string): never => {
-    throw new Error(`ward-a11y config: ${reason}`);
+    throw new Error(`ward-a11y config: ${oneLine(reason)}`);
   };
   if (typeof options.build !== "string" || options.build === "") {
     stop("build must name the folder of the production build.");

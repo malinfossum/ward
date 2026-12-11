@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import type { PlaywrightTestConfig } from "@playwright/test";
 import {
   type A11yOptions,
+  isCI,
   otherLanguages,
   type ProjectMeta,
   projectName,
@@ -31,7 +32,7 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
     outputDir: "a11y-results",
     timeout: 120_000,
     // A test.only must not pass a CI run, and a flaky check must not pass on a second try.
-    forbidOnly: Boolean(process.env.CI),
+    forbidOnly: isCI(),
     retries: 0,
     fullyParallel: true,
     globalSetup: sibling("globalSetup"),

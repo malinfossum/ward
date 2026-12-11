@@ -7,7 +7,7 @@ import { installPageHelpers, pageState } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, writeRecord } from "./records.ts";
-import { ATTACHMENT, failureMessage, type RouteReport } from "./report.ts";
+import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
 
 interface Check {
@@ -127,6 +127,7 @@ export async function runRoute(
     failing: [],
     known: [],
     warnings: [],
+    doubled: [],
   };
   // Left behind if anything below throws, so the teardown can tell a route
   // that failed from a route that never ran.
@@ -155,7 +156,7 @@ export async function runRoute(
   const landed = routeOfUrl(page.url());
   if (landed !== where) {
     throw new Error(
-      `ward-a11y: ${shown} ended on ${landed}. A listed route must stay on its own URL.`,
+      `ward-a11y: ${shown} ended on ${oneLine(landed)}. A listed route must stay on its own URL.`,
     );
   }
   const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? null);
@@ -196,6 +197,7 @@ export async function runRoute(
     failing: unlisted,
     known,
     warnings: findings.filter((found) => found.label === "warning"),
+    doubled: multi.map(describeEntry),
   };
   writeRecord(configDir, { ...report, lang, title, matched, ran, finished: true });
   await testInfo.attach(ATTACHMENT, {

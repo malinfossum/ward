@@ -4,6 +4,7 @@ import {
   type A11yOptions,
   expectedRoutes,
   FOREIGN_CONFIG,
+  isCI,
   metaOf,
   otherLanguages,
   perLanguage,
@@ -120,4 +121,33 @@ test("a language key is the primary subtag only", () => {
 test("two language keys that differ only in case are refused, naming both", () => {
   const same = options({ languages: { nb: { routes: ["/"] }, NB: { routes: ["/no"] } } });
   assert.throws(() => validateOptions(same), /language keys "nb" and "NB" are the same language/);
+});
+
+test("CI counts as set only when it holds something other than empty, 0 or false", () => {
+  for (const value of [undefined, "", " ", "0", "false", "FALSE", " False "]) {
+    assert.equal(isCI(value === undefined ? {} : { CI: value }), false, String(value));
+  }
+  for (const value of ["1", "true", "TRUE", "yes"]) {
+    assert.equal(isCI({ CI: value }), true, value);
+  }
+});
+
+test("a config value with a line break never starts a line of the config error", () => {
+  const spoof = "\n::error::spoofed";
+  const cases: Partial<A11yOptions>[] = [
+    { languages: { nb: { routes: [`about${spoof}`] } } },
+    { languages: { nb: { routes: [`/a${spoof}`, `/a${spoof}`] } } },
+    { ready: { [`/missing${spoof}`]: "#x" } },
+    { themes: [`dark${spoof}`, `dark${spoof}`] },
+  ];
+  for (const over of cases) {
+    assert.throws(
+      () => validateOptions(options(over)),
+      (error: Error) => {
+        assert.doesNotMatch(error.message, /^\s*::/m, error.message);
+        assert.match(error.message, / ::error::spoofed/);
+        return true;
+      },
+    );
+  }
 });

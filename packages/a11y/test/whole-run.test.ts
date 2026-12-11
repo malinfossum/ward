@@ -14,6 +14,7 @@ const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   failing: [],
   known: [],
   warnings: [],
+  doubled: [],
   matched: [],
   ran: Object.keys(RULES),
   finished: true,

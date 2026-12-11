@@ -14,6 +14,7 @@ const report: RouteReport = {
   failing: [finding("structure/lang", "/about", "html", "No lang.")],
   known: [],
   warnings: [],
+  doubled: [],
 };
 
 const result = (
@@ -188,4 +189,35 @@ test("a skipped test without a report is not an outside failure", (t) => {
   });
   assert.match(text, /structure\/lang/);
   assert.doesNotMatch(text, /not in this table/);
+});
+
+test("a report attached before doubled existed is read as having none", (t) => {
+  t.mock.method(console, "log", () => {});
+  const older = {
+    project: "dark-nb",
+    where: "/about",
+    failing: report.failing,
+    known: [],
+    warnings: [],
+  };
+  const body = Buffer.from(JSON.stringify(older));
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd(
+      {} as TestCase,
+      result([{ name: ATTACHMENT, contentType: "application/json", body }]),
+    );
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /\| \/about \| WCAG 3\.1\.1 \| structure\/lang \| 1 \|/);
+});
+
+test("a route red only from a double match gets a summary that names the entry", (t) => {
+  t.mock.method(console, "log", () => {});
+  const doubledOnly: RouteReport = { ...report, failing: [], doubled: ["structure/one-h1 h1"] };
+  const text = summaryOf((reporter) => {
+    reporter.onTestEnd({} as TestCase, result([attach(doubledOnly)], "failed"));
+    reporter.onEnd({ status: "failed" } as FullResult);
+  });
+  assert.match(text, /^- \/about: structure\/one-h1 h1$/m);
+  assert.doesNotMatch(text, /No findings\.|No new findings|The run failed|not in this table/);
 });
