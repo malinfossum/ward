@@ -280,9 +280,12 @@ const CAROUSEL_CSS =
 test("a carousel whose next slide lies wholly past its clipper is a warning, not a reflow failure", async ({
   page,
 }) => {
+  // The three slides share the row from 768 px up, so the clip is new below
+  // it. A slide past the clipper at 1280 px is in-flow content and would make
+  // the clip known there.
   const findings = await layoutOf(
     page,
-    `${CAROUSEL_CSS} .slide { flex: 0 0 100% }`,
+    `${CAROUSEL_CSS} .slide { flex: 0 0 100% } @media (min-width: 768px) { .slide { flex-basis: 33.333% } }`,
     `<div id="frame"><div id="track"><div id="row">${'<div class="slide"><p>Et lysbilde med tekst</p></div>'.repeat(3)}</div></div></div>`,
   );
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
@@ -404,6 +407,63 @@ test("a wide image, an image in a wide box, a table and a code block past the ed
     ["layout/reflow-excepted", "#frame"],
     ["layout/reflow-excepted", "#map"],
     ["layout/reflow-excepted", "#numbers"],
+  ]);
+});
+
+// A full-width row of four 160 px links. At 320 px the third starts at the
+// edge and the fourth past it: in-flow content, lost wherever it starts.
+const ROW_CSS =
+  "body { margin: 0 } #row ul { display: flex; margin: 0; padding: 0; list-style: none } #row li { flex: 0 0 160px }";
+const ROW = `<nav id="row"><ul>${["Tjenester", "Om oss", "Kontakt", "Presse"].map((name) => `<li><a href="#">${name}</a></li>`).join("")}</ul></nav>`;
+
+test("a nav row that cuts off links starting at the 320 px edge or past it fails layout/reflow", async ({
+  page,
+}) => {
+  const findings = await layoutOf(page, `${ROW_CSS} #row { overflow: hidden }`, ROW);
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#row" }),
+  ]);
+});
+
+test("the same row under body overflow-x hidden fails layout/reflow, also inside a section with a transform that moves nothing", async ({
+  page,
+}) => {
+  const reflow = async (html: string): Promise<string[][]> =>
+    (await layoutOf(page, `${ROW_CSS} body { overflow-x: hidden }`, html))
+      .filter((found) => found.rule.startsWith("layout/reflow"))
+      .map((found) => [found.rule, found.target]);
+  const lost = [
+    ["layout/reflow", "#row > ul > li:nth-of-type(3)"],
+    ["layout/reflow", "#row > ul > li:nth-of-type(4)"],
+  ];
+  expect(await reflow(ROW)).toEqual(lost);
+  // A layer hint such as translateZ(0) puts nothing out of view on purpose.
+  expect(await reflow(`<section style="transform: translateZ(0)">${ROW}</section>`)).toEqual(lost);
+});
+
+test("a drawer placed past the edge with position absolute is no reflow failure, nor what it holds", async ({
+  page,
+}) => {
+  const drawer = '<p>Meny</p><a href="#">Hjem</a>';
+  const findings = await layoutOf(
+    page,
+    "body { margin: 0; overflow-x: hidden } #app { position: relative; overflow-x: hidden } @media (min-width: 768px) { #side { position: static } }",
+    `<aside id="drawer" style="position: absolute; top: 0; right: -300px; width: 280px">${drawer}</aside>
+     <div id="app"><aside id="side" style="position: absolute; top: 0; left: 100%; width: 280px">${drawer}</aside></div>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([]);
+});
+
+test("a nowrap heading that clips its own words fails, whatever image passes the edge with them", async ({
+  page,
+}) => {
+  const findings = await layoutOf(
+    page,
+    "",
+    `<h2 id="head" style="overflow: hidden; white-space: nowrap">A long heading in several words <img alt="Ny" src="${IMAGE}" style="width: 40px; height: 20px"></h2>`,
+  );
+  expect(findings.filter((found) => found.rule.startsWith("layout/reflow"))).toEqual([
+    expect.objectContaining({ rule: "layout/reflow", target: "#head" }),
   ]);
 });
 
@@ -679,6 +739,27 @@ test("a skip link, a link in a sentence and a checkbox in a 44 px label, shown o
 }) => {
   await page.goto("/layout/target-44/pass");
   expect(await undersizedTargets(page)).toEqual([]);
+});
+
+test("skip links above the page and a button in a drawer slid out are no targets, a 30 px link on the page is", async ({
+  page,
+}) => {
+  // #above waits at top: -40px, #slid is moved up by its own height, and
+  // #close sits in a fixed drawer moved past the right edge.
+  await page.goto("/layout/target-44/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<a id="small" href="#" style="display: inline-block; line-height: 30px">Mer</a>',
+      );
+  });
+  for (const size of [NARROW, VIEWPORT]) {
+    await page.setViewportSize(size);
+    const found = await undersizedTargets(page);
+    expect(found.map((target) => target.target)).toEqual(["#small"]);
+  }
 });
 
 test("overlapping text names the other element and both widths", async ({ page }) => {

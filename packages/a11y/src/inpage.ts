@@ -35,6 +35,7 @@ export interface PageHelpers {
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
   outOfSight(el: Element): boolean;
+  offScreen(el: Element, stop?: Element | null): boolean;
   clippers(from: Element | null): DOMRect[];
   clipTo(box: DOMRect, clips: DOMRect[]): Edges;
   clippedNow(remember?: boolean): Clip[];
@@ -180,11 +181,49 @@ function pageHelpers(): PageHelpers {
   // A text field scrolls its own value, and an svg is excepted as a whole.
   const UNREAD = "input, select, textarea, iframe, option";
 
-  // Moved out past the right edge (an off-canvas drawer, a toast slid out
-  // by transform), or not painted: opacity 0 or visibility hidden, on the
-  // element or an ancestor.
-  const offScreen = (el: Element): boolean =>
-    el.getBoundingClientRect().left >= document.documentElement.clientWidth ||
+  // Placed out of reach on purpose: an off-canvas drawer, a skip link that
+  // waits above the page, a toast slid out by a transform. The element lies
+  // wholly past the right edge of the viewport, above the top of the
+  // document or before its left edge, and so does a box from it up to stop
+  // (a clipper; body when there is none) that is fixed, absolutely
+  // positioned or moved by a transform. In-flow content past an edge is
+  // lost wherever it starts, and a transform on a box still in view (a
+  // layer hint such as translateZ(0)) puts nothing out of view.
+  function offScreen(el: Element, stop: Element | null = null): boolean {
+    const width = document.documentElement.clientWidth;
+    const near = el.getBoundingClientRect();
+    if (near.left < width && near.bottom > 0 && near.right > 0) return false;
+    // A box in a fixed one is placed against the viewport, which scrolling
+    // does not move. Any other is placed in the document.
+    let fixed = false;
+    for (let up: Element | null = el; up && !fixed; up = up.parentElement) {
+      fixed = getComputedStyle(up).position === "fixed";
+    }
+    const x = fixed ? 0 : scrollX;
+    const y = fixed ? 0 : scrollY;
+    const out = (node: Element): boolean => {
+      const box = node.getBoundingClientRect();
+      return box.left >= width || box.bottom + y <= 0 || box.right + x <= 0;
+    };
+    if (!out(el)) return false;
+    for (
+      let up: Element | null = el;
+      up && up !== stop && up !== document.body && up !== document.documentElement;
+      up = up.parentElement
+    ) {
+      const style = getComputedStyle(up);
+      const placed =
+        style.position === "fixed" ||
+        style.position === "absolute" ||
+        style.transform !== "none" ||
+        style.translate !== "none";
+      if (placed && out(up)) return true;
+    }
+    return false;
+  }
+  // Not painted: opacity 0 or visibility hidden, on the element or an
+  // ancestor, as in a toast that faded out.
+  const unpainted = (el: Element): boolean =>
     !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   // What a person can lose: text, something that takes focus, or an image
   // that is not marked as decoration. A shape that bleeds off the edge
@@ -205,8 +244,10 @@ function pageHelpers(): PageHelpers {
   // nowrap heading with a decorative icon after it spills its words past the
   // edge, and the icon passes the edge too. Text an element clips itself (an
   // ellipsis) is that element's own clip, and a line's rect ignores clipping.
-  const ownTextPasses = (el: Element, edge: number): boolean => {
-    if (getComputedStyle(el).overflowX !== "visible") return false;
+  // With clipped, the element is the clip being judged, and the words it
+  // cuts off count too.
+  const ownTextPasses = (el: Element, edge: number, clipped = false): boolean => {
+    if (!clipped && getComputedStyle(el).overflowX !== "visible") return false;
     const range = document.createRange();
     return ownText(el).some((text) => {
       range.selectNodeContents(text);
@@ -230,8 +271,8 @@ function pageHelpers(): PageHelpers {
       node.getBoundingClientRect().left + node.scrollWidth > right;
     return [...el.querySelectorAll("*")].some((inner) => {
       if (insideSvg(inner)) return false;
-      if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
-      if (!holdsContent(inner)) return false;
+      if (!rendered(inner) || unpainted(inner) || offScreen(inner, el)) return false;
+      if (visuallyHidden(inner) || !holdsContent(inner)) return false;
       if (passes(inner) || ownTextPasses(inner, right)) return true;
       // scrollWidth includes an absolutely positioned decoration inside the
       // box, so a spill counts only at the deepest box: when no rendered
@@ -250,7 +291,11 @@ function pageHelpers(): PageHelpers {
   function losesContentY(el: Element): boolean {
     const bottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight + 1;
     const shown = (node: Element): boolean =>
-      !insideSvg(node) && rendered(node) && !offScreen(node) && !visuallyHidden(node);
+      !insideSvg(node) &&
+      rendered(node) &&
+      !unpainted(node) &&
+      !offScreen(node, el) &&
+      !visuallyHidden(node);
     // A box inside el that clips vertically reports its own loss through
     // clippedNow, so what it holds is never el's. A content descendant is
     // checked from its parent up: Chromium gives img and input overflow clip
@@ -327,7 +372,7 @@ function pageHelpers(): PageHelpers {
     const inside = [...el.querySelectorAll("*")];
     const excepted = (node: Element): boolean => node.closest(EXCEPTED) !== null;
     const textPast = [el, ...inside].some(
-      (inner) => rendered(inner) && !excepted(inner) && ownTextPasses(inner, edge),
+      (inner) => rendered(inner) && !excepted(inner) && ownTextPasses(inner, edge, inner === el),
     );
     if (textPast) return false;
     const passes = (node: Element): boolean => {
@@ -395,7 +440,8 @@ function pageHelpers(): PageHelpers {
       const range = document.createRange();
       const cut = [...el.querySelectorAll("*")].some((inner) => {
         if (insideSvg(inner) || wrapsPanel(inner)) return false;
-        if (!rendered(inner) || offScreen(inner) || visuallyHidden(inner)) return false;
+        if (!rendered(inner) || unpainted(inner) || offScreen(inner, el)) return false;
+        if (visuallyHidden(inner)) return false;
         if (!holdsContent(inner)) return false;
         const rect = inner.getBoundingClientRect();
         if (rect.height > 0 && straddles(rect)) return true;
@@ -497,8 +543,9 @@ function pageHelpers(): PageHelpers {
   // text spills past it. Content inside an element that clips or scrolls
   // sideways is that element's finding, from clippedNow(). Overflow on body
   // and html clips the viewport itself, which is what this looks for. A root
-  // that is not on the screen, or holds nothing a person could lose, is left
-  // out: a page that conforms must not trip the WCAG rule.
+  // that is not painted, is placed out of view on purpose, or holds nothing a
+  // person could lose, is left out: a page that conforms must not trip the
+  // WCAG rule.
   function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
     const width = document.documentElement.clientWidth;
     const edge = width + 1;
@@ -525,7 +572,7 @@ function pageHelpers(): PageHelpers {
     for (const el of document.querySelectorAll("body *")) {
       if (!passes(el) && !spills(el)) continue;
       if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
-      if (offScreen(el) || !holdsContent(el)) continue;
+      if (unpainted(el) || offScreen(el) || !holdsContent(el)) continue;
       const parent = el.parentElement;
       const boxRoot =
         passes(el) && !(parent !== null && parent !== document.body && passes(parent));
@@ -558,6 +605,7 @@ function pageHelpers(): PageHelpers {
     rendered,
     visuallyHidden,
     outOfSight,
+    offScreen,
     clippers,
     clipTo,
     clippedNow,

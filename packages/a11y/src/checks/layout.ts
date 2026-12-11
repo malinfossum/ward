@@ -239,7 +239,7 @@ export interface Overlap {
 // outside its own braces. The standalone targets under 44 x 44 px at the
 // current viewport.
 function measureTargets(): Target[] {
-  const { selector, rendered, visuallyHidden, clippers, clipTo } = globalThis.__wardA11y;
+  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo } = globalThis.__wardA11y;
   const TARGETS =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
   // A link in running text: shown inline, in a block that holds words of its
@@ -293,6 +293,9 @@ function measureTargets(): Target[] {
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
     const found = boxOf(el);
     if (!found || found.box.width === 0 || found.box.height === 0 || !shows(found)) continue;
+    // Placed out of reach on purpose: a skip link above the page until it
+    // takes focus, a button in a drawer slid out past the edge.
+    if (offScreen(found.owner)) continue;
     const { box } = found;
     // Unrounded: a 43.6 px button is under 44 px. The 0.01 px absorbs
     // layout rounding on a box that is 44 px by its CSS.
