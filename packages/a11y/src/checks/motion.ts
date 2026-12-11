@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { nextFrames, restoreAfter } from "../inpage.ts";
 import { type Finding, finding } from "../rules.ts";
+import { settle } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
 // An animation longer than this, or one that runs forever, is motion/long.
@@ -197,8 +198,10 @@ export async function checkMotion(page: Page, ctx: CheckContext): Promise<Findin
   const reduced = await page.evaluate(runningAnimations, limits);
   const started = await page.evaluate(startedAnimations, INSTANT_MS);
   // Every later check and the last count of tab stops see the page as it
-  // loaded: with reduced motion on. When the read threw, its error is the
-  // one thrown.
+  // loaded: with reduced motion on. A script may have started a fade while
+  // motion was allowed, and axe reads color contrast next, so the page
+  // settles until nothing that ends is moving. When the read threw, its
+  // error is the one thrown.
   const allowed = await restoreAfter(
     async () => {
       await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -207,7 +210,7 @@ export async function checkMotion(page: Page, ctx: CheckContext): Promise<Findin
     },
     async () => {
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await nextFrames(page);
+      await settle(page);
     },
   );
 

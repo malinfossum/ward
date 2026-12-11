@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { checkAxe } from "../src/checks/axe.ts";
 import { checkMotion, recordAnimations } from "../src/checks/motion.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
@@ -208,4 +209,32 @@ test("an entrance animation that is over before the read still fails", async ({ 
     ["motion/reduced", "#intro"],
   ]);
   expect(findings[0]?.message).toContain("rise");
+});
+
+test("text a script fades in once motion is allowed has finished fading when axe reads it", async ({
+  page,
+}) => {
+  // A library that starts a 600 ms fade when the media query flips to
+  // no-preference, which the motion check does for its second read. The
+  // text passes contrast at full opacity.
+  await open(page, "/motion/reduced/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<p id="faded-in">Tekst som toner inn.</p>');
+    matchMedia("(prefers-reduced-motion: no-preference)").addEventListener("change", (event) => {
+      if (!event.matches) return;
+      document
+        .querySelector("#faded-in")
+        ?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600 });
+    });
+  });
+  await installPageHelpers(page);
+  expect(await checkMotion(page, ctx)).toEqual([]);
+  const findings = await checkAxe(page, ctx);
+  expect(
+    findings
+      .filter((found) => found.target === "#faded-in" || found.rule.endsWith("/color-contrast"))
+      .map((found) => [found.rule, found.target]),
+  ).toEqual([]);
 });
