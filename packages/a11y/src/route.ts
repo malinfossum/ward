@@ -8,7 +8,7 @@ import { checkLayout } from "./checks/layout.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
-import { isGuarded, registerRecord } from "./guard.ts";
+import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
 import { installPageHelpers, pageState, readPage } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
@@ -23,7 +23,7 @@ export interface Check {
   // The rule ids the group covers when they are not its entries in RULES:
   // axe's ids come from axe. A baseline entry for a rule that never ran on its
   // route is skipped, not stale, so a group must name every rule it covers.
-  rules?: () => readonly string[];
+  rules?: readonly string[];
   // True for a group that may leave the page changed on purpose: forms
   // pastes into fields, and a handler may add a toast. The route test counts
   // its tab stops for the last time before the first such group, so a defect
@@ -68,7 +68,7 @@ const CHECKS: Check[] = [
   {
     name: "axe",
     everyTheme: true,
-    rules: () => AXE_RULES.map((id) => `axe/${id}`),
+    rules: AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
   { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
@@ -151,25 +151,24 @@ export async function waitUntilReady(
 
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
-// counted once more when the checks are done. beforeResize and afterResize
-// are the counts right before and right after the layout checks resized the
-// page and put it back: when the start still held before and the count moved
-// across them, the change came with the resize, and a ready selector would
-// not help. A change that first shows after them keeps the ready advice.
+// counted once more when the checks are done. resize holds the counts right
+// before and right after the layout checks resized the page and put it back:
+// when the start still held before and the count moved across them, the
+// change came with the resize, and a ready selector would not help. A change
+// that first shows after them keeps the ready advice.
 export async function assertStillReady(
   page: Page,
   stops: number,
   route: string,
   hasReady = false,
-  beforeResize?: number,
-  afterResize?: number,
+  resize?: { before: number; after: number },
 ): Promise<void> {
   const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
-  if (beforeResize === stops && afterResize !== undefined && afterResize !== beforeResize) {
+  if (resize !== undefined && resize.before === stops && resize.after !== resize.before) {
     throw new RunError(
       "suite/not-ready",
-      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${afterResize} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
+      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${resize.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
     );
   }
   const advice = hasReady
@@ -187,7 +186,7 @@ export async function runRoute(
   lang: string,
   route: string,
 ): Promise<void> {
-  const at = {
+  const at: RecordAt = {
     configDir: dirname(testInfo.config.configFile ?? ""),
     project: testInfo.project.name,
     where: normalizeRoute(route),
@@ -195,7 +194,7 @@ export async function runRoute(
   // The guard in the package's test writes the final status into this record.
   registerRecord(testInfo.testId, at);
   try {
-    await checkRoute(page, testInfo, lang, route, isGuarded(testInfo.testId));
+    await checkRoute(page, testInfo, at, lang, route, isGuarded(testInfo.testId));
   } catch (error) {
     // The teardown holds this against the final status: a route test that
     // threw and still passed had its error caught on the way.
@@ -207,6 +206,7 @@ export async function runRoute(
 async function checkRoute(
   page: Page,
   testInfo: TestInfo,
+  at: RecordAt,
   lang: string,
   route: string,
   guarded: boolean,
@@ -214,10 +214,9 @@ async function checkRoute(
   const options = getRunOptions();
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
-  const where = normalizeRoute(route);
-  const configDir = dirname(testInfo.config.configFile ?? "");
+  const { configDir, project, where } = at;
   const blank: RouteReport = {
-    project: testInfo.project.name,
+    project,
     where,
     failing: [],
     known: [],
@@ -288,23 +287,22 @@ async function checkRoute(
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
   let counted = false;
-  let beforeResize: number | undefined;
-  let afterResize: number | undefined;
+  let resize: { before: number; after: number } | undefined;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       if (check.changesPage && !counted) {
-        await assertStillReady(page, stops, route, hasReady, beforeResize, afterResize);
+        await assertStillReady(page, stops, route, hasReady, resize);
         counted = true;
       }
-      if (check.resizes) beforeResize = (await readPage(page, pageState)).stops;
+      const before = check.resizes ? (await readPage(page, pageState)).stops : undefined;
       findings.push(...(await runCheck(check, page, ctx, shown)));
-      if (check.resizes) afterResize = (await readPage(page, pageState)).stops;
-      ran.push(...(check.rules?.() ?? rulesOf(check.name)));
+      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      ran.push(...(check.rules ?? rulesOf(check.name)));
     }
   }
   const title = await readPage(page, () => document.title);
-  if (!counted) await assertStillReady(page, stops, route, hasReady, beforeResize, afterResize);
+  if (!counted) await assertStillReady(page, stops, route, hasReady, resize);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }

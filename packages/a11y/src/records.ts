@@ -34,6 +34,17 @@ export interface RunRecord extends RouteReport {
 
 const recordsDir = (configDir: string): string => join(configDir, "a11y-results", ".run");
 
+// What read returns, or null when the file or folder it reads is not there.
+// Any other error is real.
+function ifExists<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 // A hash, because a scenario's title can hold what a file name cannot.
 function recordFile(configDir: string, project: string, where: string): string {
   const name = createHash("sha256").update(`${project}\n${where}`).digest("hex");
@@ -54,26 +65,15 @@ export function updateRecord(
   change: Partial<RunRecord>,
 ): void {
   const file = recordFile(configDir, project, where);
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
+  const text = ifExists(() => readFileSync(file, "utf8"));
+  if (text === null) return;
   writeFileSync(file, JSON.stringify({ ...(JSON.parse(text) as RunRecord), ...change }));
 }
 
 // No folder means no test has written a record yet; any other error is real.
 export function readRecords(configDir: string): RunRecord[] {
   const dir = recordsDir(configDir);
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
+  const names = ifExists(() => readdirSync(dir)) ?? [];
   return names
     .filter((name) => name.endsWith(".json"))
     .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as RunRecord);
@@ -98,10 +98,5 @@ export function wasRefused(configDir: string): boolean {
 
 // The text of a11y-baseline.json next to the config, or null when there is no file.
 export function readBaselineText(configDir: string): string | null {
-  try {
-    return readFileSync(join(configDir, "a11y-baseline.json"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
+  return ifExists(() => readFileSync(join(configDir, "a11y-baseline.json"), "utf8"));
 }
