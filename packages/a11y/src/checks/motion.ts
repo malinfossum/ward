@@ -95,8 +95,9 @@ function startedAnimations(instant: number): Started[] {
   const out: Started[] = [];
   for (const [el, list] of globalThis.__wardA11yStarted ?? new Map<Element, Map<string, Seen>>()) {
     if (!el.isConnected || outOfSight(el)) continue;
+    const animations = el.getAnimations({ subtree: true });
     for (const [what, { name, pseudo, transition }] of list) {
-      const now = el.getAnimations({ subtree: true }).find((animation) => {
+      const now = animations.find((animation) => {
         const effect = animation.effect as KeyframeEffect | null;
         if (effect?.target !== el || (effect.pseudoElement ?? "") !== pseudo) return false;
         return transition
@@ -121,7 +122,7 @@ function startedAnimations(instant: number): Started[] {
 // reduced-motion reset (every duration 0.01ms) an animation or a transition
 // that is still in its delay already plays, and it will only jump.
 function runningAnimations({ limit, instant }: { limit: number; instant: number }): Running[] {
-  const { selector, outOfSight } = globalThis.__wardA11y;
+  const { selector, outOfSight, hostOf } = globalThis.__wardA11y;
   // document.getAnimations() leaves out every shadow root, so each open root
   // is asked on its own. Closed roots are not seen.
   const roots: (Document | ShadowRoot)[] = [document];
@@ -141,10 +142,7 @@ function runningAnimations({ limit, instant }: { limit: number; instant: number 
       if (!effect || !el || outOfSight(el)) continue;
       // An element inside a shadow root has no selector from the document, so
       // the finding names its outermost host.
-      let host: Element = el;
-      while (host.getRootNode() instanceof ShadowRoot) {
-        host = (host.getRootNode() as ShadowRoot).host;
-      }
+      const host = hostOf(el);
       const name =
         animation instanceof CSSAnimation
           ? animation.animationName

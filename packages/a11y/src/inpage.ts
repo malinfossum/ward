@@ -8,6 +8,8 @@ export interface Clip {
   // ellipsis and clamp: cut off on purpose, with a visible sign.
   kind: "hidden" | "scroll" | "ellipsis" | "clamp";
   // Inside, or caused only by, content WCAG 1.4.10 lets need two dimensions.
+  // Always false for a known clip: no check reads it there, so it is not
+  // worked out.
   excepted: boolean;
   // The same element, on the same axis, was clipped at the read the page
   // remembered: the layout checks' first read, at 1280 px. Told by the
@@ -34,6 +36,7 @@ export interface PageHelpers {
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
+  hostOf(el: Element): Element;
   outOfSight(el: Element): boolean;
   offScreen(el: Element, stop?: Element | null): boolean;
   clippers(from: Element | null): DOMRect[];
@@ -109,6 +112,16 @@ function pageHelpers(): PageHelpers {
     return false;
   }
 
+  // The outermost shadow host an element sits in, or the element itself when
+  // it is in the document.
+  function hostOf(el: Element): Element {
+    let host = el;
+    while (host.getRootNode() instanceof ShadowRoot) {
+      host = (host.getRootNode() as ShadowRoot).host;
+    }
+    return host;
+  }
+
   // Whether nobody can see an animated element: it, or the outermost shadow
   // host it sits in, is not rendered or is under visibility: hidden, or an
   // ancestor (across shadow roots) is at opacity 0, as in a loader that
@@ -120,15 +133,24 @@ function pageHelpers(): PageHelpers {
       const root = node.getRootNode();
       return root instanceof ShadowRoot ? root.host : null;
     };
-    let host = el;
-    while (host.getRootNode() instanceof ShadowRoot) {
-      host = (host.getRootNode() as ShadowRoot).host;
-    }
+    const host = hostOf(el);
     if (!rendered(el) || !rendered(host)) return true;
     for (let up = parentOf(el); up; up = parentOf(up)) {
       if (getComputedStyle(up).opacity === "0") return true;
     }
     return false;
+  }
+
+  // An element's padding box in viewport coordinates: inside its borders,
+  // without its scroll bars.
+  function paddingBox(el: Element): DOMRect {
+    const edge = el.getBoundingClientRect();
+    return new DOMRect(
+      edge.left + el.clientLeft,
+      edge.top + el.clientTop,
+      el.clientWidth,
+      el.clientHeight,
+    );
   }
 
   // The padding boxes of from and of every element above it, up to body,
@@ -146,15 +168,7 @@ function pageHelpers(): PageHelpers {
         style.display !== "inline" &&
         (style.overflowX !== "visible" || style.overflowY !== "visible")
       ) {
-        const edge = up.getBoundingClientRect();
-        out.push(
-          new DOMRect(
-            edge.left + up.clientLeft,
-            edge.top + up.clientTop,
-            up.clientWidth,
-            up.clientHeight,
-          ),
-        );
+        out.push(paddingBox(up));
       }
     }
     return out;
@@ -225,6 +239,18 @@ function pageHelpers(): PageHelpers {
   // ancestor, as in a toast that faded out.
   const unpainted = (el: Element): boolean =>
     !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  // Whether a person could see a node inside stop, a clipper: not a shape in
+  // an svg, rendered and painted, not placed out of reach on purpose, and not
+  // visually hidden.
+  function reachable(node: Element, stop: Element): boolean {
+    return (
+      !insideSvg(node) &&
+      rendered(node) &&
+      !unpainted(node) &&
+      !offScreen(node, stop) &&
+      !visuallyHidden(node)
+    );
+  }
   // What a person can lose: text, something that takes focus, or an image
   // that is not marked as decoration. A shape that bleeds off the edge
   // under body { overflow-x: hidden } holds none of it.
@@ -255,6 +281,25 @@ function pageHelpers(): PageHelpers {
     });
   };
 
+  // Whether an element's box ends past an x position.
+  const passes = (node: Element, edge: number): boolean => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > edge;
+  };
+  // Whether what an element shows spills past an x position. A text field's
+  // value scrolls inside it, so a field only counts by its box.
+  const spills = (node: Element, edge: number): boolean =>
+    !node.matches(UNREAD) &&
+    getComputedStyle(node).overflowX === "visible" &&
+    node.getBoundingClientRect().left + node.scrollWidth > edge;
+  // scrollWidth includes an absolutely positioned decoration inside the box,
+  // so a spill counts only at the deepest box: when no rendered child passes
+  // or spills itself.
+  const childGoesPast = (node: Element, edge: number): boolean =>
+    [...node.children].some(
+      (child) => rendered(child) && (passes(child, edge) || spills(child, edge)),
+    );
+
   // Whether something an element clips on the right is content: text of its
   // own, or a rendered, on-screen descendant that holds content and passes
   // the element's right edge or spills text past it. A decoration that
@@ -262,25 +307,15 @@ function pageHelpers(): PageHelpers {
   function losesContentX(el: Element): boolean {
     if (ownText(el).length > 0) return true;
     const right = el.getBoundingClientRect().right + 1;
-    const passes = (node: Element): boolean => {
-      const box = node.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.right > right;
-    };
-    const spills = (node: Element): boolean =>
-      getComputedStyle(node).overflowX === "visible" &&
-      node.getBoundingClientRect().left + node.scrollWidth > right;
+    // The geometry comes first: it is cheaper than the filters after it.
     return [...el.querySelectorAll("*")].some((inner) => {
-      if (insideSvg(inner)) return false;
-      if (!rendered(inner) || unpainted(inner) || offScreen(inner, el)) return false;
-      if (visuallyHidden(inner) || !holdsContent(inner)) return false;
-      if (passes(inner) || ownTextPasses(inner, right)) return true;
-      // scrollWidth includes an absolutely positioned decoration inside the
-      // box, so a spill counts only at the deepest box: when no rendered
-      // child passes or spills itself. A decoration that passes the edge
-      // still stops it there: the words beside it count by their own lines.
-      return (
-        spills(inner) && ![...inner.children].some((c) => rendered(c) && (passes(c) || spills(c)))
-      );
+      // A decoration that passes the edge still stops a spill at the deepest
+      // box: the words beside it count by their own lines.
+      const past =
+        passes(inner, right) ||
+        ownTextPasses(inner, right) ||
+        (spills(inner, right) && !childGoesPast(inner, right));
+      return past && reachable(inner, el) && holdsContent(inner);
     });
   }
 
@@ -292,21 +327,14 @@ function pageHelpers(): PageHelpers {
   // carousel rule judge: the next slide of a carousel whose height follows
   // the shown one is no loss at the bottom.
   function losesContentY(el: Element): boolean {
-    const box = el.getBoundingClientRect();
-    const bottom = box.top + el.clientTop + el.clientHeight + 1;
-    const left = box.left + el.clientLeft;
-    const right = left + el.clientWidth;
+    const pad = paddingBox(el);
+    const bottom = pad.bottom + 1;
+    const { left, right } = pad;
     const beside = (node: Element): boolean => {
       const rect = node.getBoundingClientRect();
       return rect.left >= right || rect.right <= left;
     };
-    const shown = (node: Element): boolean =>
-      !insideSvg(node) &&
-      rendered(node) &&
-      !unpainted(node) &&
-      !offScreen(node, el) &&
-      !beside(node) &&
-      !visuallyHidden(node);
+    const shown = (node: Element): boolean => !beside(node) && reachable(node, el);
     // A box inside el that clips vertically reports its own loss through
     // clippedNow, so what it holds is never el's. A content descendant is
     // checked from its parent up: Chromium gives img and input overflow clip
@@ -319,20 +347,21 @@ function pageHelpers(): PageHelpers {
     };
     const range = document.createRange();
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    // The geometry comes first: it is cheaper than the filters after it.
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       const parent = text.parentElement;
-      if ((text.textContent ?? "").trim() === "" || !parent || !shown(parent)) continue;
-      if (inInnerClipper(parent)) continue;
+      if ((text.textContent ?? "").trim() === "" || !parent) continue;
       range.selectNodeContents(text);
-      if ([...range.getClientRects()].some((line) => line.height > 0 && line.bottom > bottom)) {
-        return true;
-      }
+      const below = [...range.getClientRects()].some(
+        (line) => line.height > 0 && line.bottom > bottom,
+      );
+      if (below && shown(parent) && !inInnerClipper(parent)) return true;
     }
     return [...el.querySelectorAll(CONTENT)].some((inner) => {
-      if (!shown(inner)) return false;
-      if (inner.parentElement !== null && inInnerClipper(inner.parentElement)) return false;
       const rect = inner.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
+      const below = rect.width > 0 && rect.height > 0 && rect.bottom > bottom;
+      const parent = inner.parentElement;
+      return below && shown(inner) && !(parent !== null && inInnerClipper(parent));
     });
   }
 
@@ -355,10 +384,10 @@ function pageHelpers(): PageHelpers {
   // ancestor or a panel. Only the sideways extent is read: what a clipper
   // cuts off at the bottom is its own finding on the y axis.
   function carousel(el: Element, panels: Element[]): boolean {
-    const left = el.getBoundingClientRect().left + el.clientLeft;
+    const { left, right } = paddingBox(el);
     const inside = (panel: Element): boolean => {
       const rect = panel.getBoundingClientRect();
-      return rect.width > 0 && rect.left >= left - 1 && rect.right <= left + el.clientWidth + 1;
+      return rect.width > 0 && rect.left >= left - 1 && rect.right <= right + 1;
     };
     if (!panels.some(inside)) return false;
     const ROLE = /carousel|slide/i;
@@ -386,20 +415,12 @@ function pageHelpers(): PageHelpers {
       (inner) => rendered(inner) && !excepted(inner) && ownTextPasses(inner, edge, inner === el),
     );
     if (textPast) return false;
-    const passes = (node: Element): boolean => {
-      const box = node.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.right > edge;
-    };
-    const spills = (node: Element): boolean =>
-      !node.matches(UNREAD) &&
-      getComputedStyle(node).overflowX === "visible" &&
-      node.getBoundingClientRect().left + node.scrollWidth > edge;
     const past = inside.filter(
       (inner) =>
         rendered(inner) &&
         !visuallyHidden(inner) &&
         holdsContent(inner) &&
-        (passes(inner) || spills(inner)),
+        (passes(inner, edge) || spills(inner, edge)),
     );
     return (
       past.length > 0 &&
@@ -420,9 +441,7 @@ function pageHelpers(): PageHelpers {
     // an inline child (a link in a paragraph) has none.
     const panelsOf = (container: Element): Element[] => {
       const kids = [...container.children].filter(rendered);
-      const hasText = [...container.childNodes].some(
-        (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
-      );
+      const hasText = ownText(container).length > 0;
       const inline = kids.some((kid) => getComputedStyle(kid).display === "inline");
       return hasText || inline ? [] : kids;
     };
@@ -443,23 +462,22 @@ function pageHelpers(): PageHelpers {
     // signal: one panel per view, scroll snapping, or a role description
     // that says carousel or slide.
     if (kind === "hidden" && fit && carousel(el, panels)) {
-      const clipEdge = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+      const clipEdge = paddingBox(el).right;
       const straddles = (rect: DOMRect): boolean =>
         rect.width > 0 && rect.right > clipEdge + 1 && rect.left < clipEdge - 1;
       const wrapsPanel = (inner: Element): boolean =>
         panels.some((panel) => panel !== inner && inner.contains(panel));
       const range = document.createRange();
+      // The geometry comes first: it is cheaper than the filters after it.
       const cut = [...el.querySelectorAll("*")].some((inner) => {
-        if (insideSvg(inner) || wrapsPanel(inner)) return false;
-        if (!rendered(inner) || unpainted(inner) || offScreen(inner, el)) return false;
-        if (visuallyHidden(inner)) return false;
-        if (!holdsContent(inner)) return false;
         const rect = inner.getBoundingClientRect();
-        if (rect.height > 0 && straddles(rect)) return true;
-        return ownText(inner).some((text) => {
-          range.selectNodeContents(text);
-          return [...range.getClientRects()].some(straddles);
-        });
+        const across =
+          (rect.height > 0 && straddles(rect)) ||
+          ownText(inner).some((text) => {
+            range.selectNodeContents(text);
+            return [...range.getClientRects()].some(straddles);
+          });
+        return across && !wrapsPanel(inner) && reachable(inner, el) && holdsContent(inner);
       });
       if (!cut) return true;
     }
@@ -498,14 +516,20 @@ function pageHelpers(): PageHelpers {
   function clippedNow(remember = false): Clip[] {
     const out: Clip[] = [];
     const seen = memory();
-    const add = (el: Element, clip: Omit<Clip, "target" | "known">): void => {
+    // excepted runs only for a clip that is not known.
+    const add = (
+      el: Element,
+      axis: Clip["axis"],
+      kind: Clip["kind"],
+      excepted: () => boolean,
+    ): void => {
       const target = selector(el);
-      const key = `${clip.axis} ${clip.kind} ${target}`;
-      seen[clip.axis].add(el);
+      const key = `${axis} ${kind} ${target}`;
+      seen[axis].add(el);
       seen.clips.add(key);
       const known =
-        remembered[clip.axis].has(el) || (!remembered.all.has(el) && remembered.clips.has(key));
-      out.push({ target, ...clip, known });
+        remembered[axis].has(el) || (!remembered.all.has(el) && remembered.clips.has(key));
+      out.push({ target, axis, kind, excepted: !known && excepted(), known });
     };
     for (const el of document.querySelectorAll("body *")) {
       const style = getComputedStyle(el);
@@ -524,7 +548,7 @@ function pageHelpers(): PageHelpers {
             : scrolls(style.overflowX)
               ? "scroll"
               : "hidden";
-        add(el, { axis: "x", kind, excepted: exceptedX(el, kind) });
+        add(el, "x", kind, () => exceptedX(el, kind));
       }
       if (
         style.overflowY !== "visible" &&
@@ -539,7 +563,7 @@ function pageHelpers(): PageHelpers {
             : scrolls(style.overflowY)
               ? "scroll"
               : "hidden";
-        add(el, { axis: "y", kind, excepted: el.closest(EXCEPTED) !== null });
+        add(el, "y", kind, () => el.closest(EXCEPTED) !== null);
       }
     }
     if (remember) {
@@ -560,15 +584,6 @@ function pageHelpers(): PageHelpers {
   function overflowRoots(): { roots: OverflowRoot[]; pageScroll: boolean } {
     const width = document.documentElement.clientWidth;
     const edge = width + 1;
-    const passes = (el: Element): boolean => {
-      const box = el.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.right > edge;
-    };
-    // A text field's value scrolls inside it, so a field only counts by its box.
-    const spills = (el: Element): boolean =>
-      !el.matches(UNREAD) &&
-      getComputedStyle(el).overflowX === "visible" &&
-      el.getBoundingClientRect().left + el.scrollWidth > edge;
     const insideClipper = (el: Element): boolean => {
       for (
         let up = el.parentElement;
@@ -581,20 +596,17 @@ function pageHelpers(): PageHelpers {
     };
     const roots: OverflowRoot[] = [];
     for (const el of document.querySelectorAll("body *")) {
-      if (!passes(el) && !spills(el)) continue;
+      if (!passes(el, edge) && !spills(el, edge)) continue;
       if (insideSvg(el) || !rendered(el) || visuallyHidden(el) || insideClipper(el)) continue;
       if (unpainted(el) || offScreen(el) || !holdsContent(el)) continue;
       const parent = el.parentElement;
       const boxRoot =
-        passes(el) && !(parent !== null && parent !== document.body && passes(parent));
+        passes(el, edge) && !(parent !== null && parent !== document.body && passes(parent, edge));
       // Its own words past the edge, or a spill no child accounts for. A
       // decorative icon after nowrap text passes the edge too, so the words
       // count by their own lines. A decoration alone never makes its
       // positioned parent a root: the parent's scrollWidth includes it.
-      const spillRoot =
-        !passes(el) &&
-        (ownTextPasses(el, edge) ||
-          ![...el.children].some((child) => rendered(child) && (passes(child) || spills(child))));
+      const spillRoot = !passes(el, edge) && (ownTextPasses(el, edge) || !childGoesPast(el, edge));
       if (!boxRoot && !spillRoot) continue;
       // An image past the edge excuses no paragraph past it in the same
       // root, and its own words past the edge are lost whatever passes with
@@ -615,6 +627,7 @@ function pageHelpers(): PageHelpers {
     selector,
     rendered,
     visuallyHidden,
+    hostOf,
     outOfSight,
     offScreen,
     clippers,
