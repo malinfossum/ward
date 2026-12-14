@@ -80,6 +80,11 @@ test("an AI agent's noreply address never counts as a person's", () => {
   assert.ok(!isNoreplyOf("198982749+Copilot@users.noreply.github.com", agent));
 });
 
+test("a person whose login only contains an agent's name still counts", () => {
+  assert.ok(isNoreply("777+jean-claude@users.noreply.github.com"));
+  assert.ok(isNoreply("cursory-dev@users.noreply.github.com"));
+});
+
 test("forkGuest names the PR author only on a pull request from a fork", () => {
   const pr = { login: "kim-dev", id: "4242", repository: "rookdex/rookdex" };
   assert.deepEqual(forkGuest({ ...pr, headRepo: "kim-dev/rookdex" }), {
@@ -88,6 +93,7 @@ test("forkGuest names the PR author only on a pull request from a fork", () => {
   });
   assert.equal(forkGuest({ ...pr, headRepo: "Rookdex/Rookdex" }), undefined);
   assert.equal(forkGuest({ ...pr, login: "", headRepo: "kim-dev/rookdex" }), undefined);
+  assert.equal(forkGuest({ ...pr, repository: "", headRepo: "kim-dev/rookdex" }), undefined);
 });
 
 test("forkGuest still names the PR author once the fork is deleted", () => {

@@ -189,8 +189,8 @@ every pull request from a fork failed `identity` and with it `ward / gate`. On a
 repo is not the repo itself (or is gone, since only a fork can be deleted while its pull request stays
 open), the PR author's own GitHub noreply address now passes as author and committer. Both of GitHub's
 forms count: `<id>+<login>@`, where the id decides so a renamed account keeps passing, and the pre-2017
-`<login>@`. An AI agent's noreply address (a login that names Claude, Copilot or the other agents the
-attribution check knows) never counts. Any other address still fails, and then the job adds a notice
+`<login>@`. An AI agent's noreply address never counts: `[bot]` logins can't match the noreply form, and the
+agents with a plain account (`Copilot`, `claude`) are refused by exact login. Any other address still fails, and then the job adds a notice
 that links GitHub's guide to setting the commit email. The push run on main and the weekly run can't
 name the PR author, so there a commit that a merge commit GitHub made (two parents, committer
 `noreply@github.com`) brought in passes with any person's GitHub noreply address: on main, behind the

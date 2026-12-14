@@ -16,6 +16,9 @@ const ADDRESS = /[^\s<>]+@[^\s<>]+/g;
 // GitHub's noreply address for an account: `<id>+<login>@users.noreply.github.com`,
 // or `<login>@users.noreply.github.com` for accounts made before July 2017.
 const NOREPLY = /^(?:(\d+)\+)?([a-z\d][a-z\d-]*)@users\.noreply\.github\.com$/i;
+// AI agents with a plain account rather than a `[bot]` one, which NOREPLY
+// already refuses. Exact logins, so a person named jean-claude still passes.
+const AI_AGENT_LOGIN = /^(copilot|claude)$/i;
 
 // CI logs on a public repo are public: show enough to recognise an address,
 // not enough to publish it.
@@ -48,7 +51,7 @@ export function parseLog(raw) {
 // agent, never counts.
 function noreplyMatch(address) {
   const match = NOREPLY.exec(address);
-  return match && !AI_COAUTHOR.test(match[2]) ? match : null;
+  return match && !AI_AGENT_LOGIN.test(match[2]) ? match : null;
 }
 
 export const isNoreply = (address) => noreplyMatch(address) !== null;
@@ -68,7 +71,9 @@ export function isNoreplyOf(address, { login, id }) {
 // allowed-emails instead. GitHub empties the head repo when the fork is
 // deleted, which only a fork can be while its pull request stays open.
 export function forkGuest({ login, id, headRepo, repository }) {
-  if (!login || headRepo.toLowerCase() === repository.toLowerCase()) return undefined;
+  if (!login || !repository || headRepo.toLowerCase() === repository.toLowerCase()) {
+    return undefined;
+  }
   return { login, id };
 }
 
