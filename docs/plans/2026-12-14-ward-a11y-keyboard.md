@@ -58,7 +58,7 @@ Mine, for every task (unchanged from Plan 2 unless marked new):
 - At the end of every task, in `packages/a11y`: `npm run lint`, `npm run typecheck`, `npm test` and `npm run test:e2e` are green, and `npm run test:a11y` is green for every task that touches `src/` outside `src/checks/` or wires a group into `CHECKS`. In the Ward root: `npm run lint` and `npm test` are green. Test totals are stated as "previous count + N" and read off the run, never invented.
 - Text that comes from the page under test never reaches the terminal, an annotation or the summary with a line break in it.
 - A function that runs inside the page is sent as text, so it uses nothing from outside its own braces. The shared in-page helpers live in `pageHelpers()` in `src/inpage.ts` and are reached as `globalThis.__wardA11y`. Every target string comes from its `selector()`.
-- A check that changes the page (viewport, emulated media, focus, scroll, the URL hash) puts it back before it returns, in a `finally`, and settles after putting it back.
+- A check that changes the page (viewport, emulated media, focus, scroll, the URL hash) puts it back before it returns, in a `finally`, and settles after putting it back. **New:** a step whose next step changes the page again and settles skips its own settle (call 16): the walks and the skip-link probe put focus and the scroll back without settling.
 - One finding per element per rule in a route test. When a check sees the same element fail one rule twice (two widths, two passes), it reports it once and names both in the message.
 - **New:** the mouse is never moved by the keyboard group, and the group never clicks. Keys only.
 
@@ -107,7 +107,7 @@ Her calls of 14.12.2026 are marked **(hers)**; the rest are mine.
 1. **(hers) The walk at 320 px checks every walk rule but the pixel compare:** trap, focus-dropped, positive-tabindex, invisible-stop, hidden-attribute, obscured, partly-obscured and order. A finding with the same rule and target at both widths is one finding whose message names both widths.
 2. **(hers) A component that only Shift+Tab leaves is not a trap,** as WCAG 2.1.2 reads. The walk focuses the first focusable element after it in DOM order and goes on, so the stops after it are still checked. The jump is written to the test's log.
 3. **(hers) Linux numbers came from a throwaway spike workflow** on `spike/linux-measure`, deleted after this plan recorded them.
-4. **`keyboard/order`, "clearly above or before":** a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left. Mirrored when the document's direction is `rtl`. A footer's next column (up and to the right) does not warn. Stops that are fixed or sticky, stop 0, and the stop after a jump or a restart are skipped.
+4. **`keyboard/order`, "clearly above or before":** a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left. Mirrored when the document's direction is `rtl`. A footer's next column (up and to the right) does not warn. Stops that are fixed or sticky, stop 0, and the stop after a jump, a restart or an escape key are skipped.
 5. **The skip-link probe runs once, after the walk at 1280 px, in the primary theme only,** and only when the first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter, then Tab, then puts the hash back with `history.replaceState` and the scroll position back. A hash router never sees a navigation.
 6. **A modal that opens with the page:** when Escape closes it and focus lands on `<body>` with `hasFocus()` true, the walk starts over from the top of the page. That is a restart, not `keyboard/focus-dropped`.
 7. **The group tells the route test when it changed the page on purpose.** Escape or an arrow key may close a dialog or move a widget, which changes the tab-stop count the route test compares at the end. `CheckContext` gains `changedPage?: boolean`; the keyboard group sets it when a walk event other than `dropped` happened (an escape key, a jump, a restart), and the route test then counts the tab stops again after the group, so layout and forms compare against the page the walk left. The skip-link probe's Enter does not set it: the probe puts the hash, the scroll and focus back, and a recount after it would weaken the late-load check on every route with a skip link.
@@ -136,15 +136,17 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | `src/rules.ts` | 3 to 9 | the new rules; `suite/walk-limit` |
 | `src/checks/types.ts` | 4 | `changedPage` |
 | `src/inpage.ts` | 3, 4, 5, 9 | the stop read, the per-stop facts, the cover read |
-| `src/checks/keyboard.ts` | 3 to 6, 9, 10 | the walk, the walk rules, the skip-link probe, the obscured findings, the widths |
+| `src/checks/keyboard.ts` | 3 to 10 | the walk, the walk rules, the skip-link probe, the compare and forced-colors walks, the obscured findings, the widths |
 | `src/checks/focus.ts` | 7, 8, 9 | the pixel compare and the forced-colors pass; covered stops skipped |
 | `src/pngjs.d.ts` (new) | 7 | types for the one `pngjs` call |
 | `package.json`, `package-lock.json` | 7 | `pixelmatch` and `pngjs` |
 | `test/*.test.ts` | every task | unit tests |
-| `e2e/keyboard.spec.ts`, `e2e/focus.spec.ts`, `e2e/carry.spec.ts` | 3 to 10 | the fixture suite |
-| `fixtures/site/keyboard/**`, `fixtures/site/focus/**` | 3 to 9 | one failing and one passing page per rule |
-| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 11 | new consumer variants |
-| `test/meta.test.ts` | 1, 3 to 9 | new rules, the `suite/walk-limit` guard |
+| `e2e/keyboard.spec.ts` (new), `e2e/focus.spec.ts` (new) | 3 to 10 | the fixture suite |
+| `e2e/ready.spec.ts`, `e2e/layout.spec.ts`, `e2e/forms.spec.ts` | 1, 2, 3, 10 | the cause on one line, `RunError` through `runCheck`, `assertOnRoute`, the resize list; the Plan 2 minors |
+| `fixtures/site/keyboard/**`, `fixtures/site/focus/**`, `fixtures/site/walk-limit.html`, `fixtures/site/redirect-on-key.html` | 3 to 9 | one failing and one passing page per rule; the walk-limit and redirect pages |
+| `fixtures/site/layout/target-44/pass.html`, `fixtures/site/forms/autocomplete/*.html` | 2 | the opacity-0 wrapper, the empty and `on` values |
+| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 4, 10, 11 | new consumer variants; `resize-sticks` names the keyboard group |
+| `test/meta.test.ts` | 1, 3, 11 | `GUARDS` entries: `repeat-swallowed`, the `suite/walk-limit` guard, the walk-limit variant (new rules need no edit: the meta-test reads `RULES`) |
 | `docs/specs/2026-12-01-a11y-package-design.md` | 2, 11 | the autocomplete row; the Keyboard section and Not proven yet updated from the Linux numbers |
 
 ## The tasks
@@ -189,7 +191,7 @@ Each task's interfaces are in its own **Interfaces** block, which is the source 
   - The entry `{ name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard }` sits between axe and layout (3); Task 10 adds `resizes: [NARROW.width]`.
   - `Check.resizes?: readonly number[]` (10): the widths a group resizes to, `[NARROW.width]` for keyboard and `[NARROW.width, ZOOM.width]` for layout. `export interface Resize { group: string; widths: readonly number[]; before: number; after: number }`; `assertStillReady(page, stops, route, hasReady = false, resizes: readonly Resize[] = [])` blames the first group whose count changed across its resize, naming the group, its widths, and late content as the other cause. A resize is recorded in the primary theme only, and a group that set `ctx.changedPage` records none (10).
 - `src/inpage.ts` `pageHelpers()` gains (reached as `globalThis.__wardA11y`):
-  - `readStop(previous?: string): StopRead` (3): the focused element as the walk sees it, and the previous stop's box read in the same call, so `keyboard/order` compares boxes read at one moment (the page scrolls between stops); `interface StopRead { kind: "element" | "body" | "frame"; hasFocus: boolean; target: string; role: string; box: Box | null; previousBox: Box | null; tabindex: number | null; textField: boolean; hiddenAttribute: boolean; fixed: boolean; inDialog: boolean }`. `role` is the element in plain words ("link", "button", "text field", "frame", "element"); every walk message names it. with `interface Box { x: number; y: number; width: number; height: number }` in viewport coordinates. `target` is `selector(el)`, or `"body"`. Task 5 fills `tabindex`, `hiddenAttribute` and `fixed`; Task 3 sets them to `null`, `false`, `false`.
+  - `readStop(previous?: string): StopRead` (3): the focused element as the walk sees it, and the previous stop's box read in the same call, so `keyboard/order` compares boxes read at one moment (the page scrolls between stops); `interface StopRead { kind: "element" | "body" | "frame"; hasFocus: boolean; target: string; role: string; box: Box | null; previousBox: Box | null; tabindex: number | null; textField: boolean; hiddenAttribute: boolean; fixed: boolean; inDialog: boolean }`. `role` is the element in plain words ("link", "button", "text field", "frame", "element"); every walk message names it. `interface Box { x: number; y: number; width: number; height: number }` is in viewport coordinates. `target` is `selector(el)`, or `"body"`. Task 5 fills `tabindex`, `hiddenAttribute` and `fixed`; Task 3 sets them to `null`, `false`, `false`.
   - `keyPrevented(): boolean` (3): whether the page canceled the last keydown, read off the event a window capture listener kept. Date and time inputs hold focus for 4 Tab presses without canceling Tab, so "the same element twice" alone is not stuck.
   - `contextDestroyed` is exported from `src/inpage.ts` (3).
   - `nextInDomOrder(after: string): string | null` (4): the target of the first focusable element after the element `after` names that is not inside it, or null.
@@ -1418,7 +1420,7 @@ git commit -m "Leave out targets under an ancestor at opacity 0, say content whe
 
 The walk every keyboard and focus rule in this plan stands on. It reads where focus is at load (stop 0 when an element has it), then presses Tab, lets one macrotask run, and reads the focused element through the in-page helpers in the same call. Each element it has not met is a stop, and the hooks run on it while it holds focus. This task gives the walk one rule of its own, `keyboard/focus-dropped`, and one run error, `suite/walk-limit`, and wires the group into the route test at 1280 px in every theme. Traps come in Task 4: until then, a walk that gets stuck or cycles ends there with no finding.
 
-What the probes showed (lines under Writer notes): the walk is complete when `<body>` holds focus with `document.hasFocus()` false, and focus that falls back to `<body>` with `hasFocus()` true is dropped, after which Chromium's next Tab goes on after the element that let it go. An iframe keeps the page's active element on the `<iframe>` while Tab moves inside it, and so do a date field's parts and a shadow root's host; none of them cancels Tab, so "same element twice, Tab not canceled" is one stop, and only "same element twice, Tab canceled" is stuck. That needs `keyPrevented()`, read off the keydown a capture listener on `window` kept.
+What the probes showed (Probed while writing, Tasks 3 to 6): the walk is complete when `<body>` holds focus with `document.hasFocus()` false, and focus that falls back to `<body>` with `hasFocus()` true is dropped, after which Chromium's next Tab goes on after the element that let it go. An iframe keeps the page's active element on the `<iframe>` while Tab moves inside it, and so do a date field's parts and a shadow root's host; none of them cancels Tab, so "same element twice, Tab not canceled" is one stop, and only "same element twice, Tab canceled" is stuck. That needs `keyPrevented()`, read off the keydown a capture listener on `window` kept.
 
 Two route-test fixes from the ward#79 Review list ride along. `runCheck` passes a `RunError` through as it is (call 8), so `suite/walk-limit` keeps its rule. And the route test compares its URL with `where` after every group: a client redirect that lands during a group used to surface as a context error from deep inside a read. When a group throws because its page went away, the check waits up to 2 s for the URL to change first, because the probe showed `page.url()` still on the old page at that moment.
 
@@ -1432,7 +1434,7 @@ Known limits, written into the code as comments: focus inside a shadow root coun
 
 **Interfaces:**
 - Consumes: `finding`, `Finding`, `RuleId`, `RunError`, `oneLine`, `plural` from `src/rules.ts`; `installPageHelpers`, `readPage`, `pageState`, `restoreAfter` and `globalThis.__wardA11y.selector` from `src/inpage.ts`; `settle` and `VIEWPORT` from `src/checks/layout.ts`; `CheckContext` from `src/checks/types.ts`; `routeOfUrl` from `src/paths.ts`; `runCheck`, `CHECKS` and the loop in `checkRoute` in `src/route.ts` as Task 1 left them.
-- Produces, in `src/inpage.ts`: `interface Box { x; y; width; height }`; `interface StopRead` with every contract field plus `role` and `previousBox` (Contract changes); `PageHelpers.readStop(previous?: string): StopRead`, which here sets `tabindex: null`, `hiddenAttribute: false`, `fixed: false` and a plain bounding box (Task 5 fills them); `PageHelpers.keyPrevented(): boolean`; `export const contextDestroyed`.
+- Produces, in `src/inpage.ts`: `interface Box { x; y; width; height }`; `interface StopRead` with every contract field plus `role` and `previousBox` (the contract under The tasks); `PageHelpers.readStop(previous?: string): StopRead`, which here sets `tabindex: null`, `hiddenAttribute: false`, `fixed: false` and a plain bounding box (Task 5 fills them); `PageHelpers.keyPrevented(): boolean`; `export const contextDestroyed`.
 - Produces, from `src/checks/keyboard.ts`: `WALK_LIMIT = 500`; `interface Stop extends StopRead { index: number }` (0 is the focus at load, then 1, 2, 3 with no gaps); `type WalkEvent = { kind: "dropped"; after: number }`; `interface Walk { stops; events; presses; width }`; `type StopHook`; `walkPage(page, where, hooks?)`, which starts from the focus it finds (or from the top), puts back the scroll, leaves no element focused and throws `RunError("suite/walk-limit", ...)` at `WALK_LIMIT` presses; `walkFindings(walk, where)`; `keyboardRules(ctx)` returning `["keyboard/focus-dropped"]`; `checkKeyboard(page, ctx)`, the walk at the size the page has (1280 px in a route test).
 - Produces, in `src/route.ts`: `Check.rules?: readonly string[] | ((ctx: CheckContext) => readonly string[])`; `runCheck` rethrows a `RunError` unwrapped; `assertOnRoute(page: Page, where: string, group: string, error?: unknown): Promise<void>`; `CHECKS` gains `{ name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard }` between axe and layout.
 - New rule id `keyboard/focus-dropped` (house). `RUN_ERRORS` gains `suite/walk-limit`.
@@ -2113,7 +2115,7 @@ import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
 // The most key presses one walk makes before it stops with suite/walk-limit.
-// My number until the Linux run measures a real site.
+// Measured on ubuntu-latest: Varde's longest walk took 119 presses.
 export const WALK_LIMIT = 500;
 
 // A stop the walk met. Index 0 is the focus at load, recorded only when an
@@ -2360,18 +2362,19 @@ with:
   rules?: readonly string[] | ((ctx: CheckContext) => readonly string[]);
 ```
 
-In the comment above `runCheck`, replace:
+In the comment above `runCheck` (as Task 1 left it), replace:
 
 ```ts
-// error kept as its cause. `shown` is the route already through oneLine.
+// error kept as its cause, on one line too. `shown` is the route already
+// through oneLine.
 ```
 
 with:
 
 ```ts
-// error kept as its cause. A run error (suite/walk-limit) passes through as
-// it is, so it keeps its rule and stays a run error. `shown` is the route
-// already through oneLine.
+// error kept as its cause, on one line too. A run error (suite/walk-limit)
+// passes through as it is, so it keeps its rule and stays a run error.
+// `shown` is the route already through oneLine.
 ```
 
 and make the first line of its `catch` block:
@@ -2504,7 +2507,7 @@ Stuck or cycling is not yet a trap. WCAG 2.1.2 lets a component hold focus as lo
 
 The walk remembers every set it got out of. Meeting one again later, it jumps past without pressing the keys again, so a menu whose Escape sends focus back to its opener cannot loop.
 
-A native `<dialog>` opened with `showModal()` at load behaves another way (Writer notes, p2): Tab runs through it and out of the page, and the page behind it is inert, so the walk ends having seen only the dialog. So when the walk ends and a stop since its last start was in an open modal that is still open, it presses Escape once. If that closes the modal, the walk records `restarted` and walks the page.
+A native `<dialog>` opened with `showModal()` at load behaves another way (Probed while writing, p2): Tab runs through it and out of the page, and the page behind it is inert, so the walk ends having seen only the dialog. So when the walk ends and a stop since its last start was in an open modal that is still open, it presses Escape once. If that closes the modal, the walk records `restarted` and walks the page.
 
 Any key but Tab may close a dialog or move a widget, and that changes the tab-stop count the route test compares at the end (call 7). The group sets `ctx.changedPage` when its walk recorded any event but `dropped`, and the route test counts the tab stops again after that group. Without it, a page that opens with a cookie dialog fails every route as `suite/not-ready` (Review Focus 1). The consumer variant `modal-at-load` pins that on the real path.
 
@@ -2514,7 +2517,7 @@ Any key but Tab may close a dialog or move a widget, and that changes the tab-st
 - Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/keyboard.spec.ts`
 
 **Interfaces:**
-- Consumes: everything Task 3 produced; `readPage` and `pageState` in `src/route.ts`.
+- Consumes: everything Task 3 produced; `readPage` and `pageState` from `src/inpage.ts`, which `src/route.ts` already imports.
 - Produces, in `src/checks/types.ts`: `CheckContext.changedPage?: boolean`.
 - Produces, in `src/inpage.ts`: `PageHelpers.nextInDomOrder(after: string): string | null`, the `selector()` of the first element after the one `after` names, in document order, not inside it, rendered, enabled and with a `tabIndex` of 0 or more.
 - Produces, from `src/checks/keyboard.ts`: the full `WalkEvent` union (`dropped`, `trap { at; tried }`, `escaped { key; at }`, `jumped { from; to }`, `restarted { after }`); `walkPage` handles stuck and cycling focus, the jump, both restarts and remembered sets; `walkFindings` reports `keyboard/trap`; `keyboardRules` returns `["keyboard/focus-dropped", "keyboard/trap"]`; `checkKeyboard` sets `ctx.changedPage` and writes each jump to the test's log on one line.
@@ -3268,9 +3271,9 @@ git commit -m "Report keyboard/trap only when Shift+Tab, Escape and the arrows a
 
 Four rules read off each stop the walk records: `keyboard/positive-tabindex`, `keyboard/invisible-stop` and `keyboard/hidden-attribute` (house rules), and the `keyboard/order` warning. `readStop()` fills the three fields Task 3 left at `null`, `false`, `false`, and its box now means what the rule needs.
 
-What "renders no box" means, from the probes (Writer notes, p3 and p6): an `<area>` has no client rects, a 0 x 0 bounding box and a computed `display: none`, so its box is its shape on the image that uses its map. A link around a floated image reads 0 x 0 while its image shows 40 x 40, and a `display: contents` element has no box of its own, so an element with no size whose overflow shows takes the box of what it holds. A 0 x 0 button that clips its overflow shows nothing, although its text range measures 23 x 15, so the fallback never runs for an element that clips. A `<summary>` has an ordinary box. Tab skips a `display: contents` link in this Chromium, so it never becomes a stop; the fallback covers a browser that lets it.
+What "renders no box" means, from the probes (Probed while writing, p3 and p6): an `<area>` has no client rects, a 0 x 0 bounding box and a computed `display: none`, so its box is its shape on the image that uses its map. A link around a floated image reads 0 x 0 while its image shows 40 x 40, and a `display: contents` element has no box of its own, so an element with no size whose overflow shows takes the box of what it holds. A 0 x 0 button that clips its overflow shows nothing, although its text range measures 23 x 15, so the fallback never runs for an element that clips. A `<summary>` has an ordinary box. Tab skips a `display: contents` link in this Chromium, so it never becomes a stop; the fallback covers a browser that lets it.
 
-`keyboard/order` follows call 4: a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left, mirrored when the document's computed `direction` is `rtl`. The walk reads the previous stop's box in the same call as the stop's own (`previousBox`, Contract changes), because focusing a stop scrolls the page and two viewport boxes from two reads would not compare. Skipped: stop 0, a stop or a previous stop that is fixed or sticky, a stop with no box, and the stop after `jumped`, `restarted` or `escaped`, since a key other than the next Tab put focus there.
+`keyboard/order` follows call 4: a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left, mirrored when the document's computed `direction` is `rtl`. The walk reads the previous stop's box in the same call as the stop's own (`previousBox`, in the contract under The tasks), because focusing a stop scrolls the page and two viewport boxes from two reads would not compare. Skipped: stop 0, a stop or a previous stop that is fixed or sticky, a stop with no box, and the stop after `jumped`, `restarted` or `escaped`, since a key other than the next Tab put focus there.
 
 A stop the walk meets twice (before and after a restart) is one finding per rule: `walkFindings` already keys its findings by rule and target.
 
@@ -3764,7 +3767,7 @@ test("the order rule reads a right-to-left page from the right", async ({ page }
 });
 ```
 
-The `display: contents` link in the invisible-stop pass page is in no stop list on purpose: Tab skips it in this Chromium (Writer notes, p6). If a Chromium update starts to stop on it, the boxes test fails with a sixth entry; add `["#contents", true]` then, since the contents fallback gives it its span's box.
+The `display: contents` link in the invisible-stop pass page is in no stop list on purpose: Tab skips it in this Chromium (Probed while writing, p6). If a Chromium update starts to stop on it, the boxes test fails with a sixth entry; add `["#contents", true]` then, since the contents fallback gives it its span's box.
 
 - [ ] **Step 5: Run the new tests to see them fail**
 
@@ -4092,9 +4095,9 @@ git commit -m "Add the per-stop keyboard rules: tabindex above 0, stops with no 
 
 What counts as a skip link: the first stop Tab reached from the top of the page (the first after the walk last started over, or else the first with index 1 or more; stop 0 is the focus at load), when it is an `<a>` whose `href` attribute is `#` and an id. `href="#"` is no target, and `#/about` or `#!/about` is a hash route, so neither is probed. When no element has that id (or that `name`, which HTML's fragment rules also accept), that is the finding: the spec row fails a link to a missing target. Otherwise the probe focuses the link with `el.focus()`, presses Enter, lets one macrotask run, presses Tab, lets one more run, and reads where focus landed. It fails only when that element comes before the target in document order (`compareDocumentPosition`). On the target, inside it, after it, or on the page itself, it passes: a `main` with nothing focusable in it sends the next Tab to the first stop after it, which is correct (spec, Keyboard).
 
-Probed (Writer notes, p5): Enter on `#main` leaves `<body>` focused and the next Tab lands inside main; a click handler that cancels the link leaves the hash and focus alone, so the next Tab goes to the nav link before main. `history.replaceState` fires no `hashchange` and no `popstate` (p4b), so the probe puts the URL back with it, the scroll back with `scrollTo`, blurs the element it left focused and settles, all in `restoreAfter`. Enter itself fires `popstate` and `hashchange` once with `#main`. A hash router that only draws hashes starting with `#/` sees no route (Review Focus 3); one that reads every hash as a route still sees `#main` once, a known limit written into the code.
+Probed (Probed while writing, p5): Enter on `#main` leaves `<body>` focused and the next Tab lands inside main; a click handler that cancels the link leaves the hash and focus alone, so the next Tab goes to the nav link before main. `history.replaceState` fires no `hashchange` and no `popstate` (p4b), so the probe puts the URL back with it, the scroll back with `scrollTo`, blurs the element it left focused and settles, all in `restoreAfter`. Enter itself fires `popstate` and `hashchange` once with `#main`. A hash router that only draws hashes starting with `#/` sees no route (Review Focus 3); one that reads every hash as a route still sees `#main` once, a known limit written into the code.
 
-The probe does not set `ctx.changedPage`: it puts back the hash, the scroll and focus (Writer notes, the decision flagged against call 7).
+The probe does not set `ctx.changedPage`: it puts back the hash, the scroll and focus (Probed while writing, the decision flagged against call 7).
 
 **Files:**
 - Create, under `packages/a11y/fixtures/site/keyboard/skip-link/`: `fail.html`, `cancel.html`, `pass.html`, `router.html`
@@ -4498,7 +4501,7 @@ The walk can meet a stop twice (before and after a restart), and the hook then r
 - Consumes: `walkPage`, `StopHook`, `Stop` (with `role`, `textField`, `box`) and `checkKeyboard` from `src/checks/keyboard.ts` as Task 6 left them; `Box` and `restoreAfter` from `src/inpage.ts`; `VIEWPORT` and `Size` from `src/checks/layout.ts`; `finding` and `plural` from `src/rules.ts`.
 - Produces, from `src/checks/focus.ts`: `CHANGED_MIN = 30`, `MARGIN = 8`, `WIDE_MARGIN = 32`; `clipAround(box: Box, margin: number, viewport: Size): Box | null`; `changedPixels(page: Page, box: Box, margin: number): Promise<number>`; `viewportChanged(page: Page): Promise<boolean>`; `compareHook(where: string): StopHook`. Both reads leave the focused element focused, with its selection and the scroll as they were.
 - Produces, from `src/checks/keyboard.ts`: `checkKeyboard` runs the walk at 1280 px with `[compareHook(ctx.where)]` and keeps one hook finding per rule and element; `keyboardRules(ctx)` adds `focus/not-visible`, `focus/faint`, `focus/caret-only` in every theme.
-- New rule ids: `focus/not-visible` (WCAG 2.4.7), `focus/faint` and `focus/caret-only` (house). `prepareCaptures` from the skeleton is not made (Contract changes).
+- New rule ids: `focus/not-visible` (WCAG 2.4.7), `focus/faint` and `focus/caret-only` (house). `prepareCaptures` from the skeleton is not made (the contract under The tasks).
 
 - [ ] **Step 1: Add the rules and their unit test**
 
@@ -6016,7 +6019,7 @@ What hides, from the spike (14 of 14 predicted on ubuntu-latest, and the same 14
 
 A covered stop is not compared (Tasks 7 and 8 change here): the captures see the cover, so a link under a cookie banner read as `focus/not-visible`, a WCAG claim on a page that may meet 2.4.7.
 
-Review Focus 4, as this Chromium behaves (Writer notes): a forward Tab walk scrolls each next stop up from the bottom of the viewport, so a sticky header never covers one, and a cookie banner at the bottom does. The failing page has a stop under a banner at load; the passing page is the same page with `scroll-padding-bottom`, which makes the browser scroll focus clear of it.
+Review Focus 4, as this Chromium behaves (Probed while writing): a forward Tab walk scrolls each next stop up from the bottom of the viewport, so a sticky header never covers one, and a cookie banner at the bottom does. The failing page has a stop under a banner at load; the passing page is the same page with `scroll-padding-bottom`, which makes the browser scroll focus clear of it.
 
 **Files:**
 - Create, under `packages/a11y/fixtures/site/focus/`: `obscured/fail.html`, `obscured/pass.html`, `obscured/variants.html`, `partly-obscured/fail.html`, `partly-obscured/pass.html`
@@ -6644,7 +6647,7 @@ In the primary theme the keyboard group ends with a walk at 320 px (call 1): eve
 
 The keyboard group now resizes the page before layout does, so the route test keeps a list of resizes instead of one. `Check.resizes` holds the widths each group resizes to, and the route test records the tab stops around a group only in the primary theme, where both groups resize. `assertStillReady` names the first group whose count moved across its resize, with its widths, and names content that was still loading as the other cause, with the ready advice (the ward#79 Review item: the resize was blamed for a change a late fetch made). A group that changed the page on purpose (`ctx.changedPage`) records no resize, since its count is taken again. The consumer variant `resize-sticks` now blames the keyboard group at 320 px, which comes first.
 
-The settle chain (Writer notes): every step that puts the page back settled, even when the next step changed the page again and settled itself. The walks and the skip-link probe now put back focus and the scroll and leave the settle to the step after them: `withForcedColors` settles after it turns forced colors on and off, `atViewport` after each resize, and in a theme that is not primary the group settles once after its one walk. `checkLayout` goes from 320 px straight to 640 x 360 inside one `atViewport`. On four fixture pages the keyboard group went from 7 or 8 settles to 4 and layout from 6 to 5.
+The settle chain (Probed while writing): every step that puts the page back settled, even when the next step changed the page again and settled itself. The walks and the skip-link probe now put back focus and the scroll and leave the settle to the step after them: `withForcedColors` settles after it turns forced colors on and off, `atViewport` after each resize, and in a theme that is not primary the group settles once after its one walk. `checkLayout` goes from 320 px straight to 640 x 360 inside one `atViewport`. On four fixture pages the keyboard group went from 7 or 8 settles to 4 and layout from 6 to 5.
 
 **Files:**
 - Modify: `packages/a11y/src/checks/keyboard.ts` (`mergeWidths`, the walk at 320 px, no settle in `walkPage` and `skipLinkFindings`), `packages/a11y/src/checks/layout.ts` (one `atViewport` for 320 and 640 px), `packages/a11y/src/route.ts` (`Check.resizes`, `Resize`, `assertStillReady`, the loop), `packages/a11y/fixtures/variants.mjs` (`resize-sticks`)
@@ -7235,7 +7238,7 @@ Probed 14.12.2026 on Windows with Playwright 1.65.2's headless shell: the consum
 - Modify: `docs/specs/2026-12-01-a11y-package-design.md` (the Limits paragraph, § Keyboard, § Not proven yet)
 
 **Interfaces:**
-- Consumes: `WALK_LIMIT` from `src/checks/keyboard.ts` (3); the `keyboard` entry in `CHECKS` (3, with `resizes` and the function form of `rules` from 10); `runCheck` passing a `RunError` through (3); the rule ids `keyboard/trap` (4), `focus/not-visible` (7), `focus/forced-colors` (8); `mergeWidths` and its "(at 1280 px and at 320 px)" message (10); the `GUARDS` list in `test/meta.test.ts` as Tasks 3 to 9 left it.
+- Consumes: `WALK_LIMIT` from `src/checks/keyboard.ts` (3); the `keyboard` entry in `CHECKS` (3, with the function form of `rules`; `resizes` from 10); `runCheck` passing a `RunError` through (3); the rule ids `keyboard/trap` (4), `focus/not-visible` (7), `focus/forced-colors` (8); `mergeWidths` and its "(at 1280 px and at 320 px)" message (10); the `GUARDS` list in `test/meta.test.ts` as Tasks 1 and 3 left it.
 - Produces: consumer variants `focus-not-visible`, `keyboard-trap` and `walk-limit`; one `GUARDS` entry for the walk-limit variant; a result line per variant that ends with its slowest test. No source change.
 
 - [ ] **Step 1: Run the consumer fixture under the full keyboard group**
@@ -7271,7 +7274,8 @@ const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60 };
 function slowestTest(output) {
   let top = null;
   for (const line of output.split("\n")) {
-    const found = line.match(/^\s+(?:ok|x|-)\s+\d+\s+(.+)\s\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/);
+    // Playwright prints ok, x and - on Windows and ✓, ✘ and - on Linux.
+    const found = line.match(/^\s+(?:ok|x|-|✓|✘)\s+\d+\s+(.+)\s\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/);
     if (!found) continue;
     const seconds = Number(found[2]) * UNIT_SECONDS[found[3]];
     if (!top || seconds > top.seconds) top = { title: found[1], seconds };
@@ -7390,23 +7394,13 @@ Add these entries to `VARIANTS`, after `resize-sticks`, at the end of the array:
 
 `5 passed`: with one theme the run is the four route tests in `dark-nb` and `dark-en` plus the language scenario in each, and only `/about` in `dark-nb` fails.
 
-Then check whether Task 3 already registered the guard:
-
-Run in the Ward root: `grep -n '"suite/walk-limit"' packages/a11y/test/meta.test.ts`
-
-If that prints a line (Task 3's e2e guard), add this entry to `GUARDS` after `"a repeat that writes over another repeat's record"`:
+Task 3 registered `"suite/walk-limit"` in `GUARDS` with its e2e test, so this guard gets its own name. Add this entry to `GUARDS` after `"a repeat that writes over another repeat's record"` (Task 1):
 
 ```ts
   "suite/walk-limit in a consumer run, with no entry to paste": [
     "fixtures/variants.mjs",
     'name: "walk-limit"',
   ],
-```
-
-If it prints nothing, add this one instead:
-
-```ts
-  "suite/walk-limit": ["fixtures/variants.mjs", 'name: "walk-limit"'],
 ```
 
 - [ ] **Step 4: Run the new variants, and see one guard its rule**
@@ -7570,8 +7564,9 @@ hash router never sees a navigation.
 
 **Order.** A stop warns when its box lies wholly above the previous stop's box and does not start
 to its right, or overlaps it vertically and lies wholly to its left. Both are mirrored when the
-document's direction is `rtl`. A footer's next column, up and to the right, does not warn. Stops
-that are fixed or sticky, stop 0, and the stop after a jump or a restart are skipped.
+document's direction is `rtl`. A footer's next column, up and to the right, does not warn. Stop 0,
+a stop with no box, a stop that is fixed or sticky or follows one that is, and the stop after a
+jump, a restart or an escape key are skipped.
 ```
 
 In the focus-compare list, replace:
@@ -7627,13 +7622,14 @@ with:
 ```
 as active (spike). Pixels on the element's own border band are masked out before counting
 (decision 7) when the element draws no outline. Chromium's own ring on a default button sits on
-the border band, so masking it always would fail every default-styled button. On `ubuntu-latest`, in forced colors, a focus style made of a background change
-changed 446 pixels, all on the band, and 0 outside it; `outline: none` and a box-shadow ring changed
-0; a 2 px outline changed 532 outside the band. Widening the band by 1 px zeroes a link's underline,
-so the mask stays exact. Forced colors also drops after a tall `fullPage` screenshot, which is why
-every capture is a clip and the sentinel is read first. A control whose only forced-colors focus
-style is its own border or background therefore fails; the fix is an outline. The forced-colors compare is a second walk at 1280 px in the
-primary theme; the obscured read does not run in it.
+the border band, so masking it always would fail every default-styled button. On `ubuntu-latest`,
+in forced colors, a focus style made of a background change changed 446 pixels, all on the band,
+and 0 outside it; `outline: none` and a box-shadow ring changed 0; a 2 px outline changed 532
+outside the band. Widening the band by 1 px zeroes a link's underline, so the mask stays exact.
+Forced colors also drops after a tall `fullPage` screenshot, which is why every capture is a clip
+and the sentinel is read first. A control whose only forced-colors focus style is its own border or
+background therefore fails; the fix is an outline. The forced-colors compare is a second walk at
+1280 px in the primary theme; the obscured read does not run in it.
 ```
 
 In the focus-obscured paragraph, replace:
@@ -7650,12 +7646,12 @@ with:
 ```
 about content that hides the element, so the WCAG label needs an opaque background on the covering
 element or one of its ancestors up to the fixed or sticky box. On `ubuntu-latest` a button under
-a solid fixed bar read 9 of 9 samples covered with an opaque cover, and
-under a see-through bar 9 of 9 with no opaque cover. The walk runs on the
-page as it loads, so everything it meets is content the user did not open: a cookie banner over a
-focused element fails. The read runs on the walks at 1280 px and at 320 px. A stop that fixed
-or sticky content covers is not pixel compared, since the captures would see the cover: the
-obscured rules report it, and its own indicator gets no verdict until the cover moves.
+a solid fixed bar read 9 of 9 samples covered with an opaque cover, and under a see-through bar 9
+of 9 with no opaque cover. The walk runs on the page as it loads, so everything it meets is content
+the user did not open: a cookie banner over a focused element fails. The read runs on the walks at
+1280 px and at 320 px. A stop that fixed or sticky content covers is not pixel compared, since the
+captures would see the cover: the obscured rules report it, and its own indicator gets no verdict
+until the cover moves.
 ```
 
 In § Not proven yet, remove these five items, which the pre-plan run on `ubuntu-latest` and this plan proved and whose values now stand in § Keyboard and the Limits paragraph:
