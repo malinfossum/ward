@@ -73,6 +73,13 @@ test("isNoreply matches any account's noreply address and nothing else", () => {
   assert.ok(!isNoreply(ME));
 });
 
+test("an AI agent's noreply address never counts as a person's", () => {
+  assert.ok(!isNoreply("198982749+Copilot@users.noreply.github.com"));
+  assert.ok(!isNoreply("claude@users.noreply.github.com"));
+  const agent = { login: "Copilot", id: 198982749 };
+  assert.ok(!isNoreplyOf("198982749+Copilot@users.noreply.github.com", agent));
+});
+
 test("forkGuest names the PR author only on a pull request from a fork", () => {
   const pr = { login: "kim-dev", id: "4242", repository: "rookdex/rookdex" };
   assert.deepEqual(forkGuest({ ...pr, headRepo: "kim-dev/rookdex" }), {

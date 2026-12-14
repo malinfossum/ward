@@ -159,10 +159,18 @@ test("identity passes a fork PR author's own noreply address", () => {
 
 test("identity points a fork contributor to the noreply address only for an address problem", () => {
   const address = identity("kim@example.com", "Fix", KIM_FORK_PR);
+  assert.equal(address.status, 1, address.out);
+  assert.match(address.out, /authored by <k…@example\.com>/, address.out);
   assert.match(address.out, /::notice::.*noreply address/, address.out);
   const attribution = identity(KIM_NOREPLY, "Fix\n\nClaude-Session: abc", KIM_FORK_PR);
   assert.equal(attribution.status, 1, attribution.out);
   assert.doesNotMatch(attribution.out, /::notice::/, attribution.out);
+});
+
+test("identity explains a fork PR's commit left on main by a squash or rebase merge", () => {
+  const { status, out } = identity(KIM_NOREPLY, "Fix");
+  assert.equal(status, 1, out);
+  assert.match(out, /::notice::.*merge commit/, out);
 });
 
 test("identity passes a fork's commit under a GitHub merge whose subject is the PR title", () => {
@@ -231,6 +239,23 @@ const REJECTS = {
       name: "a noreply address on a pull request from a branch in the same repo",
       run: () => identity(KIM_NOREPLY, "Fix", { ...KIM_FORK_PR, PR_HEAD_REPO: "owner/repo" }),
       expect: /authored by <4…@users\.noreply\.github\.com>/,
+    },
+    {
+      name: "another account's commit that a GitHub merge brought into a fork PR",
+      run: () =>
+        identityRepo(({ setup, as }) => {
+          setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+          const base = setup(["rev-parse", "HEAD"]);
+          setup(["switch", "--quiet", "-c", "inner"]);
+          const other = "77+someone@users.noreply.github.com";
+          setup([...as(other), "commit", "--quiet", "--allow-empty", "-m", "Theirs"]);
+          setup(["switch", "--quiet", "main"]);
+          const merge = [...as(KIM_NOREPLY), "merge", "--quiet", "--no-ff", "-m", "Merge", "inner"];
+          setup(merge, { GIT_COMMITTER_EMAIL: "noreply@github.com" });
+          setup([...as(KIM_NOREPLY), "commit", "--quiet", "--allow-empty", "-m", "Fix"]);
+          return { BASE: base };
+        }, KIM_FORK_PR),
+      expect: /authored by <7…@users\.noreply\.github\.com> \(Theirs\)/,
     },
     {
       name: "a real address that a GitHub merge brought onto main",

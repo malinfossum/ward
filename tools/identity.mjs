@@ -44,13 +44,20 @@ export function parseLog(raw) {
     });
 }
 
-export const isNoreply = (address) => NOREPLY.test(address);
+// A person's GitHub noreply address. An AI agent's, such as Copilot's coding
+// agent, never counts.
+function noreplyMatch(address) {
+  const match = NOREPLY.exec(address);
+  return match && !AI_COAUTHOR.test(match[2]) ? match : null;
+}
+
+export const isNoreply = (address) => noreplyMatch(address) !== null;
 
 // True when the address is this account's GitHub noreply address. The id
 // decides when both sides carry one, because it survives a rename of the
 // account; the login decides the older form.
 export function isNoreplyOf(address, { login, id }) {
-  const match = NOREPLY.exec(address);
+  const match = noreplyMatch(address);
   if (!match) return false;
   if (match[1] && id) return match[1] === String(id);
   return match[2].toLowerCase() === login.toLowerCase();
@@ -65,8 +72,9 @@ export function forkGuest({ login, id, headRepo, repository }) {
   return { login, id };
 }
 
-// A merge commit GitHub made. GitHub makes one only when a pull request merges,
-// whatever subject the merge box or the repo's default gives it.
+// A merge commit GitHub made, whatever subject the merge box or the repo's
+// default gave it. On main, behind the ruleset's pull request rule, that is a
+// merged pull request. Elsewhere it can also be Update branch or Sync fork.
 export const isGitHubMerge = (commit) =>
   commit.parents.length > 1 && commit.committer.toLowerCase() === GITHUB_WEB;
 
@@ -122,7 +130,9 @@ function main() {
   const format = "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%s%x1f%B%x1e";
   const read = (args) => {
     const result = git(process.cwd(), args);
-    if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr}`);
+    if (result.status !== 0) {
+      throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr}`);
+    }
     return result.stdout;
   };
   const commits = parseLog(read(["log", format, ...range]));
@@ -133,11 +143,14 @@ function main() {
     headRepo: env.PR_HEAD_REPO ?? "",
     repository: env.REPOSITORY ?? "",
   });
-  // The commits a merge GitHub made brought in. Their pull request's own run
-  // checked each against its author, which a push run can't name, so any
-  // GitHub noreply address passes on them.
+  // On a run outside a pull request (a push to main, or the weekly check), the
+  // commits a merge GitHub made brought in. Their pull request's own run checked
+  // each against its author, whom this run can't name, so any person's GitHub
+  // noreply address passes on them. A pull request run never vouches this way:
+  // a merge inside a fork or on a stacked branch went through no gate.
+  const pullRequest = Boolean(env.PR_AUTHOR);
   const merged = new Set();
-  for (const commit of commits.filter(isGitHubMerge)) {
+  for (const commit of pullRequest ? [] : commits.filter(isGitHubMerge)) {
     const [firstParent, ...mergedParents] = commit.parents;
     for (const parent of mergedParents) {
       for (const sha of read(["rev-list", `${firstParent}..${parent}`]).split("\n")) {
@@ -148,6 +161,7 @@ function main() {
 
   let bad = 0;
   let addressProblems = 0;
+  let noreplyProblems = 0;
   for (const commit of commits) {
     const guest = (address) =>
       (prGuest !== undefined && isNoreplyOf(address, prGuest)) ||
@@ -156,6 +170,7 @@ function main() {
       console.log(`::error::${commit.sha.slice(0, 7)} ${problem} (${commit.subject})`);
       bad++;
       if (/^(authored|committed) by /.test(problem)) addressProblems++;
+      if (/@users\.noreply\.github\.com>$/.test(problem)) noreplyProblems++;
     }
   }
   const pr = { author: env.PR_AUTHOR ?? "", title: env.PR_TITLE ?? "", body: env.PR_BODY ?? "" };
@@ -168,6 +183,10 @@ function main() {
   } else if (prGuest && addressProblems) {
     console.log(
       "::notice::Commits on a pull request from a fork pass when they use your GitHub noreply address: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address",
+    );
+  } else if (!pullRequest && noreplyProblems) {
+    console.log(
+      "::notice::A pull request from a fork passes here only when it was merged with a merge commit; a squash or rebase merge leaves its author's commit on main without one.",
     );
   }
   process.exitCode = bad ? 1 : 0;

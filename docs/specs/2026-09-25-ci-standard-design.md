@@ -189,14 +189,18 @@ every pull request from a fork failed `identity` and with it `ward / gate`. On a
 repo is not the repo itself (or is gone, since only a fork can be deleted while its pull request stays
 open), the PR author's own GitHub noreply address now passes as author and committer. Both of GitHub's
 forms count: `<id>+<login>@`, where the id decides so a renamed account keeps passing, and the pre-2017
-`<login>@`. Any other address still fails, and then the job adds a notice that links GitHub's guide to
-setting the commit email. The push run after the merge can't name the PR author, so there a commit
-that a merge commit GitHub made (two parents, committer `noreply@github.com`) brought in passes with
-any GitHub noreply address: GitHub makes that merge only for a pull request, and that pull request's
-run checked the commit against its author. The subject doesn't matter, because the merge box and the
-repo's default message can change it. A squash or rebase merge leaves no merge commit, so a fork PR
-merged that way still fails the push run: merge fork PRs with a merge commit. The attribution rules
-apply to fork commits unchanged.
+`<login>@`. An AI agent's noreply address (a login that names Claude, Copilot or the other agents the
+attribution check knows) never counts. Any other address still fails, and then the job adds a notice
+that links GitHub's guide to setting the commit email. The push run on main and the weekly run can't
+name the PR author, so there a commit that a merge commit GitHub made (two parents, committer
+`noreply@github.com`) brought in passes with any person's GitHub noreply address: on main, behind the
+ruleset's pull request rule, such a merge comes from a merged pull request, and that pull request's run
+checked the commit against its author. A pull request run never vouches this way, because a merge
+GitHub made inside a fork or on a stacked branch (Update branch, Sync fork, a merged stacked PR) went
+through no gate. The subject doesn't matter, because the merge box and the repo's default message can
+change it. A squash or rebase merge leaves no merge commit, so a fork PR merged that way still fails
+the push run, with a notice saying so: merge fork PRs with a merge commit. The attribution rules apply
+to fork commits unchanged.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code
