@@ -110,17 +110,17 @@ Her calls of 14.12.2026 are marked **(hers)**; the rest are mine.
 4. **`keyboard/order`, "clearly above or before":** a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left. Mirrored when the document's direction is `rtl`. A footer's next column (up and to the right) does not warn. Stops that are fixed or sticky, stop 0, and the stop after a jump, a restart or an escape key are skipped.
 5. **The skip-link probe runs once, after the walk at 1280 px, in the primary theme only,** and only when the first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter, then Tab, then puts the hash back with `history.replaceState` and the scroll position back. A hash router never sees a navigation.
 6. **A modal that opens with the page:** when Escape closes it and focus lands on `<body>` with `hasFocus()` true, the walk starts over from the top of the page. That is a restart, not `keyboard/focus-dropped`. Since the stress test (A1, A6): the focus at load is stop 0 only inside an open modal, any key that gets out of a set holding stop 0 restarts the walk, and Escape to `<body>` restarts it only from a set in an open modal; from any other set it is `keyboard/focus-dropped`.
-7. **The group tells the route test when it changed the page on purpose.** Escape or an arrow key may close a dialog or move a widget, which changes the tab-stop count the route test compares at the end. `CheckContext` gains `changedPage?: boolean`; the keyboard group sets it when a walk event other than `dropped` happened (an escape key, a jump, a restart). Since the stress test (A3, my call 14.12): the route test then loads the route again before the next group (`CheckContext.reload`), so layout and forms run on the page as it loads, a cookie dialog the walk closed included, and a group with more than one walk reloads before its next walk. The skip-link probe sets it only when the page's tab stops differ after its restore (A4): the probe puts the hash, the scroll and focus back, but not `:target`, and a skip link that changes nothing keeps the late-load check as it was.
+7. **The group tells the route test when it changed the page on purpose.** Escape or an arrow key may close a dialog or move a widget, which changes the tab-stop count the route test compares at the end. `CheckContext` gains `changedPage?: boolean`; the keyboard group sets it when a walk event other than `dropped` happened (an escape key, a jump, a restart). Since the stress test (A3, my call 14.12): the route test then loads the route again before the next group (`CheckContext.reload`), so layout and forms run on the page as it loads, a cookie dialog the walk closed included, and a group with more than one walk reloads before its next walk. Since my review (14.12): every reload first puts back the storage the route test started with (`storageState()` before the first load, `setStorageState()` and a sessionStorage clear before each reload), so a dialog that saved "closed" when Escape closed it opens again. The skip-link probe sets it only when the page's tab stops differ after its restore (A4): the probe puts the hash, the scroll and focus back, but not `:target`, and a skip link that changes nothing keeps the late-load check as it was.
 8. **`runCheck` passes a `RunError` through unwrapped,** so `suite/walk-limit` (and any other run error from inside a group) keeps its rule and stays a run error. Other errors are still wrapped with the group and the route.
 9. **The forced-colors compare is a second walk at 1280 px in the primary theme.** Obscured runs on the 1280 px walks and the 320 px walk, not in forced colors. The skip-link probe runs on the first 1280 px walk only.
 10. **`caret-only` covers inputs that take text, `textarea` and `contenteditable`.** With the caret hidden, such a field under 30 changed pixels is `focus/caret-only`, never `focus/not-visible`.
 11. **The record file is kept per repeat,** keyed by project, route and `testInfo.repeatEachIndex`. The whole-run checks read every repeat for the guard and merge repeats of one route in one project for the rest (one title, the union of what ran and what matched).
 12. **If the Linux run in Task 11 projects past 20 of the node job's 30 minutes,** the task stops and reports both numbers instead of lowering the limits.
 13. **(hers) Varde's full run is sharded in Plan 5, not sampled.** The spike projects about 43 minutes for Varde on 2 workers (Plan 2's 20.8 plus the keyboard group's 22). Every check runs on every route; Plan 5's Varde caller splits the run with Playwright's `--shard` across matrix jobs and sets the workers to the CPU count. Plan 5 inherits this line.
-14. **In forced colors the border band is masked only when the element draws no outline.** Chromium's own ring on a default button sits on the button's border band (207 pixels, every one on the band). Masking the band always would fail every default-styled button as `focus/forced-colors`. Task 11 adds the exception to the spec's decision 7.
+14. **In forced colors the border band is masked only when the element draws no outline.** Chromium's own ring on a default button sits on the button's border band (207 pixels, every one on the band). Masking the band always would fail every default-styled button as `focus/forced-colors`. Task 11 adds the exception to the spec's decision 7. Since my review (14.12): Task 8's passing page holds a box-shadow ring over `outline: 2px solid transparent`, the common forced-colors pattern; forced colors paint that outline in a system color (probed: `rgb(55, 0, 110)`, solid, 2 px, and the focused capture differs from the blurred one).
 15. **A stop that fixed or sticky content covers is not compared.** The captures would see the cover, so a link under a cookie banner would read as `focus/not-visible`, a WCAG 2.4.7 claim on a page that may meet 2.4.7. The obscured rules report the stop instead, so the route still fails. Known limit: the element's own indicator gets no verdict until the cover moves. Since the stress test (B4): only a stop `focus/obscured` reports skips the compare. A stop covered in part is compared with the covering boxes left out of the count, and when flagged it is `focus/faint` naming the cover, never `focus/not-visible`, so a baseline entry for `focus/partly-obscured` cannot hide a stop with no indicator.
 16. **The settle chain:** a settle that the next step's own settle follows with no read between them is dropped. The walks and the skip-link probe no longer settle after putting focus and the scroll back, and layout reads 320 px and 640 px inside one `atViewport`. Probed on four fixture pages: the keyboard group went from 7 or 8 settles to 4 in the primary theme, layout from 6 to 5.
-17. **One finding per element per rule across passes:** `mergeWidths` ends a finding seen at both widths "(at 1280 px and at 320 px)" and one seen at 320 px only "(at 320 px)". A caret-only field the forced-colors walk also reports becomes one finding ending "(with and without forced colors)"; the forced-colors walk's own walk rules are dropped, since the first walk at the same width found the same.
+17. **One finding per element per rule across passes:** `mergeWidths` ends a finding seen at both widths "(at 1280 px and at 320 px)" and one seen at 320 px only "(at 320 px)". A caret-only field the forced-colors walk also reports becomes one finding ending "(with and without forced colors)"; the forced-colors walk's own walk rules are dropped, since the first walk at the same width found the same. Since my review (14.12): that holds unless a `@media (forced-colors: active)` rule changes what takes focus, and Task 11 names that in the spec's "does not test" item.
 18. **No `@types/pngjs`:** `pngjs` ships no types, and a third dependency is not worth one call. `src/pngjs.d.ts` declares `PNG.sync.read()` only.
 
 ## Stress test (14.12.2026)
@@ -129,7 +129,7 @@ Two fresh-context reviews: Tasks 1 to 6 (A1 to A10) and Tasks 7 to 11 (B1 to B10
 
 - **A1 (applied, Tasks 3 and 4):** stop 0 is recorded only when the focus at load is inside an open modal; any other focused element (a heading a script focused, an `autofocus` field) is blurred and the walk starts from the top (Task 3 Step 8). Any key that gets out of a set holding stop 0 restarts the walk from the top (Task 4 Step 8). Proof: the heading and autofocus tests (Task 3 Step 5), `trap/footer.html` (Task 4 Steps 3 and 4).
 - **A2 (decided by me, Tasks 3 and 4):** My call 14.12: a `WeakMap<Element, number>` in `pageHelpers()` gives each element a serial id; `readStop` returns it as `id`, and `seen`, the escaped sets, the same-element test, `previousBox`, `nextInDomOrder`, the jump and the skip-link probe find elements by it. `target` names stops in reports and baseline keys only. Proof: `stepOf`'s unit test (Task 3 Step 4) and `focus-dropped/virtual.html`, 30 rows, 30 stops (Task 3 Step 5).
-- **A3 (decided by me, Tasks 4, 8 and 10):** My call 14.12: after a group sets `ctx.changedPage`, the route test loads the route again (`load()` and `ctx.reload` in `checkRoute`) before the next group, and a group with more than one walk reloads before its next walk; the recount goes (Task 4 Steps 6 and 9). The keyboard group reloads before the forced-colors walk (Task 8 Step 7) and before the walk at 320 px (Task 10 Step 3), and walks no further after a skip link that left the page (Task 8 Step 7). Proof: the variant `modal-small-target`, `layout/target-44` on a 20 px button in a dialog at load (Task 4 Step 11), and its forced-colors half: the same button, with a box-shadow its only focus style, is `focus/forced-colors` in the primary theme (Task 8 Step 9).
+- **A3 (decided by me, Tasks 4, 8 and 10):** My call 14.12: after a group sets `ctx.changedPage`, the route test loads the route again (`load()` and `ctx.reload` in `checkRoute`) before the next group, and a group with more than one walk reloads before its next walk; the recount goes (Task 4 Steps 6 and 9). The keyboard group reloads before the forced-colors walk (Task 8 Step 7) and before the walk at 320 px (Task 10 Step 3), and walks no further after a skip link that left the page (Task 8 Step 7). Proof: the variant `modal-small-target`, `layout/target-44` on a 20 px button in a dialog at load (Task 4 Step 11), and its forced-colors half: the same button, with a box-shadow its only focus style, is `focus/forced-colors` in the primary theme (Task 8 Step 9). Added in my review (14.12): the reload puts back the storage the route test started with (Task 4 Step 9). Proof: the variant `modal-remembered`, whose dialog saves "closed" in localStorage on Escape (Task 4 Step 11).
 - **A4 (adapted, Task 6):** the probe counts the tab stops before it and after its restore and sets `ctx.changedPage` when they differ, so the route reloads; it marks `window` before Enter and writes the URL back only when the mark and the path survive, else reports `keyboard/skip-link` "leaves the page" (Task 6 Step 6). Proof: `skip-link/target-menu.html`, `skip-link/base.html` (Task 6 Steps 3 and 4) and the variant `skip-link-target-menu` (Task 6 Step 8).
 - **A5 (applied, Task 2):** target-44 skips a control under an ancestor at opacity 0 only when every label of it is out of sight too (Task 2 Step 2). Proof: a 20 px custom switch in `target-44/fail.html` (Task 2 Step 1).
 - **A6 (applied, Task 4):** Escape to `<body>` restarts the walk only from a set holding stop 0 or a stop inside an open modal; from any other set it records `escaped` and `dropped` with the key, and Tab goes on (Task 4 Step 8). Proof: the mid-page menu test (Task 4 Step 4); the sheet in Task 5's restart test became a modal.
@@ -188,7 +188,7 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 | `e2e/ready.spec.ts`, `e2e/layout.spec.ts`, `e2e/forms.spec.ts` | 1, 2, 3, 10 | the cause on one line, `RunError` through `runCheck`, `assertOnRoute`, the resize list; the Plan 2 minors |
 | `fixtures/site/keyboard/**`, `fixtures/site/focus/**`, `fixtures/site/walk-limit.html`, `fixtures/site/redirect-on-key.html` | 3 to 9 | one failing and one passing page per rule; the walk-limit and redirect pages |
 | `fixtures/site/layout/target-44/*.html`, `fixtures/site/forms/autocomplete/*.html` | 2 | the opacity-0 wrapper and the custom switch, the empty and `on` values |
-| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 3, 4, 6, 8, 10, 11 | new consumer variants (`redirect-during-walk` in 3, `modal-at-load` and `modal-small-target` in 4, `skip-link-target-menu` in 6, `modal-resize-sticks` in 10, three in 11 and `many-unstyled` for one run); `modal-small-target` gains a box-shadow-only button in 8; `resize-sticks` names the keyboard group |
+| `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 3, 4, 6, 8, 10, 11 | new consumer variants (`redirect-during-walk` in 3, `modal-at-load`, `modal-small-target` and `modal-remembered` in 4, `skip-link-target-menu` in 6, `modal-resize-sticks` in 10, three in 11 and `many-unstyled` for one run); `modal-small-target` gains a box-shadow-only button in 8; `resize-sticks` names the keyboard group |
 | `test/meta.test.ts` | 1, 3, 11 | `GUARDS` entries: `repeat-swallowed`, the `suite/walk-limit` guard, `redirect-during-walk`, the walk-limit variant (new rules need no edit: the meta-test reads `RULES`) |
 | `docs/specs/2026-12-01-a11y-package-design.md` | 2, 11 | the autocomplete row; the Keyboard section and Not proven yet updated from the Linux numbers |
 
@@ -370,7 +370,9 @@ Probes ran 14.12.2026 on Windows with the package's Playwright 1.65.2 (its Chrom
 - **B6, `:root { forced-color-adjust: none }` in forced colors:** a sentinel with no inline value kept `rgb(1, 2, 3)`, and so did one set to `none`; one with an inline `forced-color-adjust: auto` read `rgb(0, 0, 0)`. On that page a box-shadow ring kept 482 changed pixels, and a button with `outline: none` changed 0.
 - **B8, a field with a blur handler:** a capture listener on `window` that calls `stopImmediatePropagation()` on `blur`, `focusout`, `focus` and `focusin` kept every page handler from running through a `blur()` and `focus()` pair: the field's `onblur` that inserts an error line, its own `focus` and `focusout` listeners, a capture `focusin` listener on `document` and a `focusout` listener on `body`. With the listener removed, the next `blur()` ran the field's `onblur` and `focusout` and body's `focusout`, and the error line appeared.
 - **B9, a 4 px dot 16 px to the right of a button with `outline: none`:** 0 changed pixels at 8 px, 16 at 32 px.
-- **B2, M5 and the trace (read, not probed):** see "Measured on Linux", M5. The spike branch still exists.
+- **B2, M5 and the trace (read, not probed):** see "Measured on Linux", M5. The spike branch has been deleted since.
+- **My review, the reload and storage (probed 14.12.2026, Playwright 1.65.2):** a dialog that saves "closed" to localStorage on Escape stays closed on a plain reload; `storageState({ indexedDB: true })` before the first load and `setStorageState()` plus a sessionStorage clear before the reload bring it back, keep a key the context's own `storageState` seeded and the theme init script's key, leave `document.hasFocus()` true and one page open, and take 51 ms.
+- **My review, a transparent outline in forced colors (probed):** `outline: 2px solid transparent; outline-offset: 2px; box-shadow: 0 0 0 4px` reads `rgba(0, 0, 0, 0)` without forced colors and `rgb(55, 0, 110)` with them, and the focused clip differs from the blurred one in both.
 
 ---
 
@@ -4069,13 +4071,23 @@ with:
     await installPageHelpers(page);
     return count;
   };
+  // The storage as the route test starts, before the first load: the
+  // project's own storageState (a signed-in session, say) and nothing the
+  // page wrote. Read before any page of the origin is open, it costs nothing
+  // unless the project seeds storage.
+  const stored = await page.context().storageState({ indexedDB: true });
   let stops = await load();
   // A group that changed the page on purpose (the walk closed a cookie
   // dialog with Escape) has the route loaded again, so the walks and groups
   // after it see the page as it loads: layout measures the dialog's buttons,
   // and the last count compares with this load, not with the page the walk
-  // left.
+  // left. The storage goes back first, since many dialogs save "closed" when
+  // they close and would stay closed on the next load. setStorageState puts
+  // back cookies, localStorage and IndexedDB; sessionStorage belongs to the
+  // tab, so the page clears it itself.
   const reload = async (): Promise<void> => {
+    await readPage(page, () => sessionStorage.clear());
+    await page.context().setStorageState(stored);
     stops = await load();
     ctx.changedPage = false;
   };
@@ -4083,6 +4095,8 @@ with:
 ```
 
 `reload` refers to `ctx`, which is declared after it: the arrow runs only once a group has run, so `ctx` is in place by then.
+
+The storage restore (my review of 14.12.2026, probed the same day on Playwright 1.65.2): `storageState()` before the first load holds the cookies and the origins the project's own `storageState` seeded, and `setStorageState()` (Playwright 1.59 and later, inside the peer range) clears and refills every origin the context has visited through a hidden page it closes again. In the probe, a dialog that Escape had marked closed in localStorage, a cookie and sessionStorage stayed closed on a plain reload and opened again after the restore; the seeded `auth` key and the theme init script's key survived, `document.hasFocus()` stayed true, one page was left open, and the restore cost 51 ms. Known limit: a `pagehide` handler that writes storage runs after the restore, during the next `goto`, and keeps what it wrote.
 
 In the loop, right below the line `if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };`, add:
 
@@ -4157,9 +4171,41 @@ const MODAL_SMALL_TARGET = page({
       });
     </script>`,
 });
+
+// The same dialog with its 20 px close button, remembering in localStorage
+// that Escape closed it, as many cookie banners do. Only the storage put back
+// before the reload opens it again for layout: the route must fail with
+// layout/target-44 on the button.
+const MODAL_REMEMBERED = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+      <button id="close" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      if (localStorage.getItem("consent-closed")) consent.remove();
+      else choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          localStorage.setItem("consent-closed", "1");
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
 ```
 
-and add these two entries as the last elements of `VARIANTS`:
+and add these three entries as the last elements of `VARIANTS`:
 
 ```js
   {
@@ -4176,17 +4222,24 @@ and add these two entries as the last elements of `VARIANTS`:
     output: [/house rule {2}layout\/target-44 {2}#small/],
     absent: [/suite\/not-ready/, /keyboard\//],
   },
+  {
+    name: "modal-remembered",
+    files: { "site/about/index.html": MODAL_REMEMBERED },
+    exit: 1,
+    output: [/house rule {2}layout\/target-44 {2}#close/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
 ```
 
-Write both with the Edit tool: the entries hold regular expressions with backslashes. The 20 px button also fails axe's `target-size` (WCAG 2.5.8, 24 px) in both themes, on the page as it loads; that finding comes before the walk and proves nothing about the reload, so the variant names only `layout/target-44`.
+Write all three with the Edit tool: the entries hold regular expressions with backslashes. The 20 px button also fails axe's `target-size` (WCAG 2.5.8, 24 px) in both themes, on the page as it loads; that finding comes before the walk and proves nothing about the reload, so the variants name only `layout/target-44`.
 
-Run in `packages/a11y`: `npx biome check --write fixtures/variants.mjs` then `npm run test:a11y -- modal-at-load modal-small-target`
-Expected: `ok   modal-at-load` and `ok   modal-small-target`. To see them guard the reload once, change `if (ctx.changedPage) await reload();` in `checkRoute` to `if (false) await reload();` and run both again (expected: `FAIL modal-at-load`, its output tail holding `suite/not-ready: /about had 3 tab stops when its checks started and 1 when they ended`: the dialog's two buttons and the link, then the link alone; and `FAIL modal-small-target`, with no `layout/target-44` line). Then put the line back as Step 9 wrote it.
+Run in `packages/a11y`: `npx biome check --write fixtures/variants.mjs` then `npm run test:a11y -- modal-at-load modal-small-target modal-remembered`
+Expected: `ok   modal-at-load`, `ok   modal-small-target` and `ok   modal-remembered`. To see them guard the reload once, change `if (ctx.changedPage) await reload();` in `checkRoute` to `if (false) await reload();` and run the first two again (expected: `FAIL modal-at-load`, its output tail holding `suite/not-ready: /about had 3 tab stops when its checks started and 1 when they ended`: the dialog's two buttons and the link, then the link alone; and `FAIL modal-small-target`, with no `layout/target-44` line). Then put the line back as Step 9 wrote it. To see the storage restore guard `modal-remembered` once, delete the line `await page.context().setStorageState(stored);` in `reload` and run `npm run test:a11y -- modal-remembered` (expected: `FAIL modal-remembered`, with no `layout/target-44` line: the reload found `consent-closed` and the dialog stayed closed). Then put the line back.
 
 - [ ] **Step 12: Run every suite**
 
 Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count plus 3 (2 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 14 (2 rule tests, 12 named ones). `npm run test:a11y` ends with the previous `variants ok` count plus 2 (`modal-at-load`, `modal-small-target`).
+Expected: `npm test` is the previous count plus 3 (2 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 14 (2 rule tests, 12 named ones). `npm run test:a11y` ends with the previous `variants ok` count plus 3 (`modal-at-load`, `modal-small-target`, `modal-remembered`).
 
 Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
 
@@ -4196,7 +4249,7 @@ Run the invisible-character check from Global Constraints (this task touched `sr
 
 ```bash
 git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/route.ts packages/a11y/src/checks/types.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/keyboard.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/keyboard/trap packages/a11y/fixtures/variants.mjs
-git commit -m "Report keyboard/trap only when Shift+Tab, Escape, Escape then Tab and the arrows all fail, jump past a component only Shift+Tab leaves, restart after a dialog at load, and load the route again after the walk changed the page"
+git commit -m "Report keyboard/trap only when Shift+Tab, Escape, Escape then Tab and the arrows all fail, jump past a component only Shift+Tab leaves, restart after a dialog at load, and load the route again with its starting storage after the walk changed the page"
 ```
 
 ---
@@ -6836,7 +6889,7 @@ Expected: FAIL in `test/meta.test.ts` with `focus/forced-colors has no fail.html
 </html>
 ```
 
-`packages/a11y/fixtures/site/focus/forced-colors/pass.html` (an outline, Chromium's own ring on a plain button, a text field with an outline, and an underline):
+`packages/a11y/fixtures/site/focus/forced-colors/pass.html` (an outline, Chromium's own ring on a plain button, a text field with an outline, an underline, and a box-shadow ring over a transparent outline):
 
 ```html
 <!doctype html>
@@ -6850,6 +6903,9 @@ Expected: FAIL in `test/meta.test.ts` with `focus/forced-colors has no fail.html
       #save:focus-visible, #q:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
       #guide { text-decoration: none; }
       #guide:focus-visible { outline: none; text-decoration: underline; }
+      /* The common pattern: forced colors drop the box-shadow and paint the
+         transparent outline in a system color. */
+      #ring:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: 0 0 0 4px #0b57d0; }
     </style>
   </head>
   <body>
@@ -6859,6 +6915,7 @@ Expected: FAIL in `test/meta.test.ts` with `focus/forced-colors has no fail.html
       <p><button id="plain" type="button">Avbryt</button></p>
       <p><label for="q">Søk</label> <input id="q" type="search"></p>
       <p><a id="guide" href="/guide">Les veiledningen</a></p>
+      <p><button id="ring" type="button">Del</button></p>
     </main>
   </body>
 </html>
@@ -9747,7 +9804,9 @@ with:
 - "What ward-a11y does not test": iframes; closed declarative shadow roots; inside a shadow root,
   open or closed, the keyboard walk counts one stop on its host, so the parts of a component are not
   walked one by one (the focus compare and the obscured read act on the element focused inside an
-  open root); controls that work only
+  open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,
+  since the forced-colors walk reports its compare alone and leaves the walk rules to the first walk;
+  controls that work only
 ```
 
 and in the status-table item, replace:
