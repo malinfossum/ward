@@ -39,7 +39,11 @@ const IDENTITY_ENV = {
   PR_AUTHOR: "",
   PR_TITLE: "",
   PR_BODY: "",
+  REF: "",
+  DEFAULT_BRANCH: "",
 };
+// A push to the default branch, the only run that vouches for merged-in commits.
+const MAIN_PUSH = { REF: "refs/heads/main", DEFAULT_BRANCH: "main" };
 const KIM_NOREPLY = "4242+kim-dev@users.noreply.github.com";
 const KIM_FORK_PR = {
   PR_AUTHOR: "kim-dev",
@@ -76,7 +80,12 @@ function identity(email, message, env = {}) {
 
 // A merge that brings one branch commit onto main, checked the way the push run
 // after it sees the range. GitHub makes its merge commits as noreply@github.com.
-function identityAfterMerge({ branchAuthor, subject, mergeCommitter = "noreply@github.com" }) {
+function identityAfterMerge({
+  branchAuthor,
+  subject,
+  mergeCommitter = "noreply@github.com",
+  push = MAIN_PUSH,
+}) {
   return identityRepo(
     ({ setup, as }) => {
       setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
@@ -88,7 +97,7 @@ function identityAfterMerge({ branchAuthor, subject, mergeCommitter = "noreply@g
       setup(merge, { GIT_COMMITTER_EMAIL: mergeCommitter });
       return { BASE: base };
     },
-    { REPOSITORY: "owner/repo" },
+    { REPOSITORY: "owner/repo", ...push },
   );
 }
 
@@ -168,9 +177,18 @@ test("identity points a fork contributor to the noreply address only for an addr
 });
 
 test("identity explains a fork PR's commit left on main by a squash or rebase merge", () => {
-  const { status, out } = identity(KIM_NOREPLY, "Fix");
+  const { status, out } = identity(KIM_NOREPLY, "Fix", MAIN_PUSH);
   assert.equal(status, 1, out);
   assert.match(out, /::notice::.*merge commit/, out);
+});
+
+test("identity gives the merge commit notice only for a person's noreply address", () => {
+  const coauthor = identity(ME, `Fix\n\nCo-authored-by: Kim <${KIM_NOREPLY}>`, MAIN_PUSH);
+  assert.equal(coauthor.status, 1, coauthor.out);
+  assert.doesNotMatch(coauthor.out, /::notice::/, coauthor.out);
+  const agent = identity("198982749+Copilot@users.noreply.github.com", "Fix", MAIN_PUSH);
+  assert.equal(agent.status, 1, agent.out);
+  assert.doesNotMatch(agent.out, /::notice::/, agent.out);
 });
 
 test("identity passes a fork's commit under a GitHub merge whose subject is the PR title", () => {
@@ -265,6 +283,16 @@ const REJECTS = {
           subject: "Merge pull request #7 from kim-dev/fix/counts",
         }),
       expect: /authored by <k…@example\.com> \(Fix\)/,
+    },
+    {
+      name: "a fork's commit that a GitHub merge brought onto a branch other than the default",
+      run: () =>
+        identityAfterMerge({
+          branchAuthor: KIM_NOREPLY,
+          subject: "Merge pull request #7 from kim-dev/fix/counts",
+          push: { REF: "refs/heads/stack", DEFAULT_BRANCH: "main" },
+        }),
+      expect: /authored by <4…@users\.noreply\.github\.com> \(Fix\)/,
     },
     {
       name: "a fork's commit under a merge GitHub did not make",

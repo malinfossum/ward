@@ -27,7 +27,7 @@ const commit = (over = {}) => ({
 });
 
 test("parseLog splits records and fields", () => {
-  const raw = `a1\x1fp1 p2\x1f${ME}\x1f${GITHUB_WEB}\x1fFirst\x1fFirst\n\nbody\n\x1e\nb2\x1f\x1f${DEPENDABOT}\x1f${GITHUB_WEB}\x1fBump x\x1fBump x\n\x1e\n`;
+  const raw = `a1\x1fp1 p2\x1f${ME}\x1f${GITHUB_WEB}\x1fFirst\n\nbody\n\0b2\x1f\x1f${DEPENDABOT}\x1f${GITHUB_WEB}\x1fBump x\n\0`;
   const commits = parseLog(raw);
   assert.equal(commits.length, 2);
   assert.deepEqual(commits[0], {
@@ -39,7 +39,16 @@ test("parseLog splits records and fields", () => {
     body: "First\n\nbody\n",
   });
   assert.equal(commits[1].author, DEPENDABOT);
+  assert.equal(commits[1].subject, "Bump x");
   assert.deepEqual(commits[1].parents, []);
+});
+
+test("parseLog keeps separator bytes inside a message, so a later trailer is still read", () => {
+  const body = "Fix\x1fmore\x1e\n\nClaude-Session: abc\n";
+  const [parsed] = parseLog(`a1\x1f\x1f${ME}\x1f${ME}\x1f${body}\0`);
+  assert.equal(parsed.body, body);
+  assert.equal(parsed.subject, "Fix\x1fmore\x1e");
+  assert.deepEqual(commitProblems(parsed, policy), ["attribution line: Claude-Session: abc"]);
 });
 
 const KIM = { login: "kim-dev", id: 4242 };

@@ -20,7 +20,7 @@ const NOREPLY = /^(?:(\d+)\+)?([a-z\d][a-z\d-]*)@users\.noreply\.github\.com$/i;
 // already refuses. Exact logins, so a person named jean-claude still passes.
 const AI_AGENT_LOGIN = /^(copilot|claude)$/i;
 
-// CI logs on a public repo are public: show enough to recognise an address,
+// CI logs on a public repo are public: show enough to recognize an address,
 // not enough to publish it.
 export function redact(address) {
   const at = address.lastIndexOf("@");
@@ -36,14 +36,34 @@ export function parseAllowed(value) {
     .filter(Boolean);
 }
 
+// Reads `git log -z` with LOG_FORMAT. A commit message can hold any byte but
+// NUL, so records split on NUL and only the four separators before the message
+// count: a \x1f inside the message stays part of it.
+export const LOG_FORMAT = "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%B";
+
 export function parseLog(raw) {
   return raw
-    .split("\x1e")
-    .map((record) => record.replace(/^\s+/, ""))
+    .split("\0")
+    .map((record) => record.replace(/^\n+/, ""))
     .filter(Boolean)
     .map((record) => {
-      const [sha, parents, author, committer, subject, body = ""] = record.split("\x1f");
-      return { sha, parents: parents.split(" ").filter(Boolean), author, committer, subject, body };
+      const fields = [];
+      let rest = record;
+      for (let i = 0; i < 4; i++) {
+        const at = rest.indexOf("\x1f");
+        fields.push(at < 0 ? rest : rest.slice(0, at));
+        rest = at < 0 ? "" : rest.slice(at + 1);
+      }
+      const [sha, parents, author, committer] = fields;
+      const subject = rest.split(/\r?\n/, 1)[0];
+      return {
+        sha,
+        parents: parents.split(" ").filter(Boolean),
+        author,
+        committer,
+        subject,
+        body: rest,
+      };
     });
 }
 
@@ -110,9 +130,13 @@ export function prTextProblems({ author, title, body }, policy) {
 }
 
 // `guest(address)` is true for an address that passes beyond the allowed ones.
+export function isAllowed(address, policy, guest = () => false) {
+  const lower = address.toLowerCase();
+  return policy.allowed.includes(lower) || lower === DEPENDABOT || guest(address);
+}
+
 export function commitProblems(commit, policy, guest = () => false) {
-  const own = new Set([...policy.allowed, DEPENDABOT]);
-  const allowed = (address) => own.has(address.toLowerCase()) || guest(address);
+  const allowed = (address) => isAllowed(address, policy, guest);
   const problems = [];
   if (!allowed(commit.author)) {
     problems.push(`authored by <${redact(commit.author)}>`);
@@ -132,7 +156,6 @@ function main() {
   };
   const head = env.HEAD || "HEAD";
   const range = /^0*$/.test(env.BASE ?? "") ? ["-1", head] : [`${env.BASE}..${head}`];
-  const format = "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%s%x1f%B%x1e";
   const read = (args) => {
     const result = git(process.cwd(), args);
     if (result.status !== 0) {
@@ -140,7 +163,7 @@ function main() {
     }
     return result.stdout;
   };
-  const commits = parseLog(read(["log", format, ...range]));
+  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range]));
 
   const prGuest = forkGuest({
     login: env.PR_AUTHOR ?? "",
@@ -148,14 +171,16 @@ function main() {
     headRepo: env.PR_HEAD_REPO ?? "",
     repository: env.REPOSITORY ?? "",
   });
-  // On a run outside a pull request (a push to main, or the weekly check), the
-  // commits a merge GitHub made brought in. Their pull request's own run checked
-  // each against its author, whom this run can't name, so any person's GitHub
-  // noreply address passes on them. A pull request run never vouches this way:
-  // a merge inside a fork or on a stacked branch went through no gate.
+  // On a push to the default branch, the commits a merge GitHub made brought in.
+  // Their pull request's own run checked each against its author, whom this run
+  // can't name, so any person's GitHub noreply address passes on them. No other
+  // run vouches this way: a merge inside a fork, on a stacked branch or on any
+  // branch the ruleset doesn't guard went through no gate.
   const pullRequest = Boolean(env.PR_AUTHOR);
+  const defaultBranch = env.DEFAULT_BRANCH ?? "";
+  const vouches = !pullRequest && defaultBranch !== "" && env.REF === `refs/heads/${defaultBranch}`;
   const merged = new Set();
-  for (const commit of pullRequest ? [] : commits.filter(isGitHubMerge)) {
+  for (const commit of vouches ? commits.filter(isGitHubMerge) : []) {
     const [firstParent, ...mergedParents] = commit.parents;
     for (const parent of mergedParents) {
       for (const sha of read(["rev-list", `${firstParent}..${parent}`]).split("\n")) {
@@ -175,8 +200,11 @@ function main() {
       console.log(`::error::${commit.sha.slice(0, 7)} ${problem} (${commit.subject})`);
       bad++;
       if (/^(authored|committed) by /.test(problem)) addressProblems++;
-      if (/@users\.noreply\.github\.com>$/.test(problem)) noreplyProblems++;
     }
+    // A person's noreply address that still failed, so no merge vouched for the
+    // commit: the trace a squash or rebase merge of a fork PR leaves.
+    const failed = (address) => isNoreply(address) && !isAllowed(address, policy, guest);
+    if (failed(commit.author) || failed(commit.committer)) noreplyProblems++;
   }
   const pr = { author: env.PR_AUTHOR ?? "", title: env.PR_TITLE ?? "", body: env.PR_BODY ?? "" };
   for (const problem of prTextProblems(pr, policy)) {
@@ -189,7 +217,7 @@ function main() {
     console.log(
       "::notice::Commits on a pull request from a fork pass when they use your GitHub noreply address: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address",
     );
-  } else if (!pullRequest && noreplyProblems) {
+  } else if (vouches && noreplyProblems) {
     console.log(
       "::notice::A pull request from a fork passes here only when it was merged with a merge commit; a squash or rebase merge leaves its author's commit on main without one.",
     );
