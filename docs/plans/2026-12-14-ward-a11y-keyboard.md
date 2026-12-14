@@ -8,7 +8,7 @@
 
 **Architecture:** the walk lives in `src/checks/keyboard.ts`: it presses Tab, waits one macrotask, reads the focused element through the in-page helpers, and hands each stop to hooks that run while the stop still holds focus. The pixel compare lives in `src/checks/focus.ts` (`pixelmatch` and `pngjs`, both new): two clipped captures per stop, focused and blurred, and one exact whole-viewport pair for a stop under the threshold. The obscured read is an in-page helper (nine `elementFromPoint` samples and the cover's computed background). The group joins `CHECKS` between axe and layout as `keyboard`, runs in every theme, resizes the page (its 320 px walk), and tells the route test when it changed the page on purpose so the last tab-stop count is taken again.
 
-**Tech Stack:** TypeScript 6.0.3 built by `tsc` alone to ESM, Node 26, `node:test`, `@playwright/test` 1.65.2 (peer `>=1.65.0 <2`), `axe-core` and `@axe-core/playwright` 4.14.1, `pixelmatch` 8.0.0 and `pngjs` (new, exact, version in "What this plan installs"), Biome 2.6.9.
+**Tech Stack:** TypeScript 6.0.3 built by `tsc` alone to ESM, Node 26, `node:test`, `@playwright/test` 1.65.2 (peer `>=1.65.0 <2`), `axe-core` and `@axe-core/playwright` 4.14.1, `pixelmatch` 8.0.0 and `pngjs` 7.0.0 (both new, exact), Biome 2.6.9.
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md`. Read § Page-level checks, § Keyboard, § Testing the package and § Not proven yet before Task 1. Plans 1 and 2 are built and merged (ward#78, ward#79 at `a3443ed`). Plan 2's "What Plan 2 leaves for the later plans" and the Review section of the ward#79 pull request body are the starting point here.
 
@@ -70,7 +70,18 @@ My review of this plan is the yes for these, and nothing else is installed:
 
 ## Measured on Linux (pre-plan spike, ubuntu-latest)
 
-FILLED FROM THE SPIKE RUN BEFORE THIS PLAN IS COMMITTED.
+Run 49273628962 on `spike/linux-measure` (`b4b8bb1`), 14.12.2026: ubuntu-latest with 4 vCPUs, Chromium 159.0.8154.6 from Playwright 1.65.2, `--disable-lcd-text`, 1280 x 720. Four jobs, all green: the fixture pages (M1 to M4), a served Varde build in nb and in en (M1, M5), and Plan 2's suite on Varde (M6). The spike branch is deleted once this plan is committed.
+
+- **M0, the packages:** `pixelmatch` 8.0.0 and `pngjs` 7.0.0 have no install scripts and make no network call. `pngjs` is pinned at 7.0.0.
+- **M1, identical captures:** 0 differing pixels in every one of 50 pairs, threshold 0, on 18 fixture cases (9 focus styles in light and dark, at load and focused) and on 12 Varde routes (whole viewport). The exact whole-viewport pair is reliable on Linux.
+- **M2, the compare (changed pixels in the clip, three runs each, the same every run):** link underline 98, faint 1 px outline 262 (light), 2 px outline 532, box-shadow ring 766, background change 448 (light) and 1719 (dark), outline with a 20 px offset 0 at 8 px and 820 at 32 px. A button with `outline: none` and text fields with the caret hidden read 0. The faint outline in dark reads 0 under pixelmatch's default threshold but 262 in the exact pair, so it is `focus/faint`, not `focus/not-visible`. On Varde the faintest passing stop changed 162 pixels, and the only flagged stop was the landing page's search field (0 in the clip, 499 nb and 535 en in the exact pair): `focus/caret-only`.
+- **M3, forced colors:** the sentinel read the system color in every capture. The `fullPage` trap is real on Linux: after a tall `fullPage` screenshot the page drops forced colors (sentinel `rgb(1, 2, 3)`), and `emulateMedia` restores it. The band mask stays exact: the underline link changed 97 pixels outside its band and 0 when the band is widened by 1 px. Forced colors overrides `caret-color`: text fields changed 15 pixels (fixture) and 19 (Varde's search field), all caret, so `focus/caret-only` applies in forced colors too. `outline: none`, the box-shadow ring and the background change (446 pixels, all on the band) changed 0 outside the band; the outlines changed 262, 532 and 820 (at 32 px).
+- **M4, obscured:** every covered button read 9 of 9 samples covered. The opaque rule (a solid background color or a background image on the chain up to the fixed or sticky box, with opacity 1 all along) predicted whether the button shows through in 14 of 14 cases (solid, half-transparent color, image, backdrop blur, solid at opacity 0.6, solid ancestor, transparent; each sticky and fixed).
+- **M5, timing on Varde (6 routes per language):** the walk alone takes 16.5 ms a press; the compare adds about 68 ms a stop, the forced-colors compare the same. The longest walk had 118 stops in 119 presses (`/sok`); the 320 px walk has fewer stops (101 there). No walk dropped focus, revisited a stop or moved the scroll. The slowest keyboard group (every walk, compare and theme as this plan runs them) took 31.4 s on `/sok`, so with Plan 2's slowest route test (9.1 s) a route test stays near 41 s, a third of the 120 s timeout. A walk that hits the 500-press cap takes about 8 s, or about 42 s if every press is a new stop with the compare.
+- **M6, Plan 2's suite on Varde:** 602 route tests (301 routes in light and dark) took 20.8 minutes on 2 workers, mean 3.6 s, slowest 9.1 s.
+- **Projection:** the keyboard group adds about 1316 s of serial work per language on Varde, so its full run comes to about 43 minutes on 2 workers. Her call of 14.12.2026: every check stays as specced, and Plan 5's Varde caller shards the run (call 13). Ward's own node job runs only its fixtures and stays well inside its 30 minutes.
+
+So the numbers stand: `WALK_LIMIT = 500`, the 120 s test timeout, `CHANGED_MIN = 30`, `MARGIN = 8`, `WIDE_MARGIN = 32`.
 
 ## Review Focus
 
@@ -79,7 +90,7 @@ Each line is an input the spec implies but does not spell out as a test, with th
 1. **A page that opens with a modal or a cookie dialog holding focus**, which Escape closes. Expected: no `keyboard/trap` and no `keyboard/focus-dropped`; the walk starts over from the top after Escape, the page's own stops are all walked, and the route does not fail as `suite/not-ready` because the walk closed the dialog. Pinned in Task 4.
 2. **A roving-tabindex widget** (a tablist or toolbar where one item has `tabindex="0"` and arrows move between items). Expected: one stop for the widget, no trap, and the next Tab leaves it. Pinned in Task 3.
 3. **A single-page app with a hash router** (`<a href="#/about">`) and a skip link `href="#main"`. Expected: the skip-link probe changes no route, puts the hash and the scroll back, and the URL check after the group passes. Pinned in Task 6.
-4. **A sticky header that covers the focused element after the browser scrolls it into view**, on a page with no `scroll-padding-top`. Expected: `focus/obscured` or `focus/partly-obscured` on the stops it covers, and nothing once the page sets `scroll-padding-top` to the header's height. Pinned in Task 9.
+4. **A fixed cookie banner at the bottom that covers the focused element after the browser scrolls it into view**, on a page with no `scroll-padding-bottom`. Expected: `focus/obscured` or `focus/partly-obscured` on the stops it covers, and only the stops the page cannot scroll clear of once it sets `scroll-padding-bottom` to the banner's height. A sticky header covers nothing on a forward walk, because the browser scrolls each next stop up from below (probed: 0 of 40 stops under a 100 px header; a 120 px bottom banner covered 14 of 40, and 2 with `scroll-padding-bottom`). Pinned in Task 9, with a named test for the header.
 5. **A focused element at the edge of the viewport or partly outside it** (the last link in a horizontal scroller, an element whose margin box crosses the page edge). Expected: the capture clip is clamped to the viewport, the compare runs, and the check never errors on a clip outside the page. Pinned in Task 7.
 
 ## Reference facts (verified 14.12.2026)
@@ -99,12 +110,18 @@ Her calls of 14.12.2026 are marked **(hers)**; the rest are mine.
 4. **`keyboard/order`, "clearly above or before":** a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left. Mirrored when the document's direction is `rtl`. A footer's next column (up and to the right) does not warn. Stops that are fixed or sticky, stop 0, and the stop after a jump or a restart are skipped.
 5. **The skip-link probe runs once, after the walk at 1280 px, in the primary theme only,** and only when the first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter, then Tab, then puts the hash back with `history.replaceState` and the scroll position back. A hash router never sees a navigation.
 6. **A modal that opens with the page:** when Escape closes it and focus lands on `<body>` with `hasFocus()` true, the walk starts over from the top of the page. That is a restart, not `keyboard/focus-dropped`.
-7. **The group tells the route test when it changed the page on purpose.** Escape or an arrow key may close a dialog or move a widget, which changes the tab-stop count the route test compares at the end. `CheckContext` gains `changedPage?: boolean`; the keyboard group sets it when it pressed anything but Tab, and the route test then counts the tab stops again after the group, so layout and forms compare against the page the walk left.
+7. **The group tells the route test when it changed the page on purpose.** Escape or an arrow key may close a dialog or move a widget, which changes the tab-stop count the route test compares at the end. `CheckContext` gains `changedPage?: boolean`; the keyboard group sets it when a walk event other than `dropped` happened (an escape key, a jump, a restart), and the route test then counts the tab stops again after the group, so layout and forms compare against the page the walk left. The skip-link probe's Enter does not set it: the probe puts the hash, the scroll and focus back, and a recount after it would weaken the late-load check on every route with a skip link.
 8. **`runCheck` passes a `RunError` through unwrapped,** so `suite/walk-limit` (and any other run error from inside a group) keeps its rule and stays a run error. Other errors are still wrapped with the group and the route.
 9. **The forced-colors compare is a second walk at 1280 px in the primary theme.** Obscured runs on the 1280 px walks and the 320 px walk, not in forced colors. The skip-link probe runs on the first 1280 px walk only.
 10. **`caret-only` covers inputs that take text, `textarea` and `contenteditable`.** With the caret hidden, such a field under 30 changed pixels is `focus/caret-only`, never `focus/not-visible`.
 11. **The record file is kept per repeat,** keyed by project, route and `testInfo.repeatEachIndex`. The whole-run checks read every repeat for the guard and merge repeats of one route in one project for the rest (one title, the union of what ran and what matched).
 12. **If the Linux run in Task 11 projects past 20 of the node job's 30 minutes,** the task stops and reports both numbers instead of lowering the limits.
+13. **(hers) Varde's full run is sharded in Plan 5, not sampled.** The spike projects about 43 minutes for Varde on 2 workers (Plan 2's 20.8 plus the keyboard group's 22). Every check runs on every route; Plan 5's Varde caller splits the run with Playwright's `--shard` across matrix jobs and sets the workers to the CPU count. Plan 5 inherits this line.
+14. **In forced colors the border band is masked only when the element draws no outline.** Chromium's own ring on a default button sits on the button's border band (207 pixels, every one on the band). Masking the band always would fail every default-styled button as `focus/forced-colors`. Task 11 adds the exception to the spec's decision 7.
+15. **A stop that fixed or sticky content covers is not compared.** The captures would see the cover, so a link under a cookie banner would read as `focus/not-visible`, a WCAG 2.4.7 claim on a page that may meet 2.4.7. The obscured rules report the stop instead, so the route still fails. Known limit: the element's own indicator gets no verdict until the cover moves.
+16. **The settle chain:** a settle that the next step's own settle follows with no read between them is dropped. The walks and the skip-link probe no longer settle after putting focus and the scroll back, and layout reads 320 px and 640 px inside one `atViewport`. Probed on four fixture pages: the keyboard group went from 7 or 8 settles to 4 in the primary theme, layout from 6 to 5.
+17. **One finding per element per rule across passes:** `mergeWidths` ends a finding seen at both widths "(at 1280 px and at 320 px)" and one seen at 320 px only "(at 320 px)". A caret-only field the forced-colors walk also reports becomes one finding ending "(with and without forced colors)"; the forced-colors walk's own walk rules are dropped, since the first walk at the same width found the same.
+18. **No `@types/pngjs`:** `pngjs` ships no types, and a third dependency is not worth one call. `src/pngjs.d.ts` declares `PNG.sync.read()` only.
 
 ## File map
 
@@ -112,20 +129,22 @@ Everything is under `packages/a11y/` unless the path starts elsewhere.
 
 | Path | Task | What |
 |---|---|---|
-| `scripts/consumer.mjs` | 1 | waits for port 4173 instead of failing at once |
+| `scripts/consumer.mjs`, `scripts/port.ts` (new) | 1, 11 | waits for port 4173 instead of failing at once (`port.ts` holds `waitForPort` so a unit test can import it; outside `files`, never packed); the slowest-test line |
 | `src/records.ts`, `src/wholeRun.ts`, `src/fixture.ts` | 1 | one record per repeat; the whole-run checks merge repeats |
-| `src/route.ts` | 1, 3, 10 | `cause` on one line; `RunError` passes through; the URL check after every group; `keyboard` joins `CHECKS`; `changedPage`; the resize list |
-| `src/checks/layout.ts`, `src/checks/forms.ts` | 2, 10 | opacity-0 ancestors, LOSS wording, `autocomplete` `""` and `"on"`; the settle chain |
+| `src/route.ts` | 1, 3, 4, 10 | `cause` on one line; `RunError` passes through; the URL check after every group; `keyboard` joins `CHECKS`; `changedPage`; the resize list |
+| `src/checks/layout.ts`, `src/checks/forms.ts`, `src/guard.ts` | 1, 2, 10 | `RecordAt.repeat`; opacity-0 ancestors, LOSS wording, `autocomplete` `""` and `"on"`; the settle chain and the resize widths |
 | `src/rules.ts` | 3 to 9 | the new rules; `suite/walk-limit` |
-| `src/checks/types.ts` | 3 | `changedPage` |
-| `src/inpage.ts` | 3, 5, 9 | the stop read, the per-stop facts, the cover read |
+| `src/checks/types.ts` | 4 | `changedPage` |
+| `src/inpage.ts` | 3, 4, 5, 9 | the stop read, the per-stop facts, the cover read |
 | `src/checks/keyboard.ts` | 3 to 6, 9, 10 | the walk, the walk rules, the skip-link probe, the obscured findings, the widths |
-| `src/checks/focus.ts` | 7, 8 | the pixel compare and the forced-colors pass |
+| `src/checks/focus.ts` | 7, 8, 9 | the pixel compare and the forced-colors pass; covered stops skipped |
+| `src/pngjs.d.ts` (new) | 7 | types for the one `pngjs` call |
+| `package.json`, `package-lock.json` | 7 | `pixelmatch` and `pngjs` |
 | `test/*.test.ts` | every task | unit tests |
 | `e2e/keyboard.spec.ts`, `e2e/focus.spec.ts`, `e2e/carry.spec.ts` | 3 to 10 | the fixture suite |
 | `fixtures/site/keyboard/**`, `fixtures/site/focus/**` | 3 to 9 | one failing and one passing page per rule |
 | `fixtures/variants.mjs`, `fixtures/consumer/**` | 1, 11 | new consumer variants |
-| `test/meta.test.ts` | 3 to 9 | new rules, the `suite/walk-limit` guard |
+| `test/meta.test.ts` | 1, 3 to 9 | new rules, the `suite/walk-limit` guard |
 | `docs/specs/2026-12-01-a11y-package-design.md` | 2, 11 | the autocomplete row; the Keyboard section and Not proven yet updated from the Linux numbers |
 
 ## The tasks
@@ -165,36 +184,7515 @@ Each task's interfaces are in its own **Interfaces** block, which is the source 
 - `src/route.ts`:
   - `runCheck` rethrows a `RunError` as it is (3).
   - After every group, the route test compares `routeOfUrl(page.url())` with `where` and throws a plain `Error` (through `oneLine`) that names the group and the URL it landed on (3).
-  - `Check.rules` becomes `readonly string[] | ((ctx: CheckContext) => readonly string[])` (10; Task 3 uses the array form with every id it reports so far).
-  - The entry `{ name: "keyboard", everyTheme: true, resizes: true, rules: keyboardRules, run: checkKeyboard }` sits between axe and layout (3 adds it without `resizes`; 10 adds `resizes` and the function form of `rules`).
-  - `assertStillReady(page, stops, route, hasReady, resizes)` takes `resizes: { group: string; before: number; after: number }[]` and blames the first group whose count changed across its resize, naming the group, its widths, and late content as the other cause (10).
+  - `assertOnRoute(page, where, group, error?)` is exported and runs after every group (3).
+  - `Check.rules` becomes `readonly string[] | ((ctx: CheckContext) => readonly string[])` (3, so Task 6 can list `keyboard/skip-link` in the primary theme only).
+  - The entry `{ name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard }` sits between axe and layout (3); Task 10 adds `resizes: [NARROW.width]`.
+  - `Check.resizes?: readonly number[]` (10): the widths a group resizes to, `[NARROW.width]` for keyboard and `[NARROW.width, ZOOM.width]` for layout. `export interface Resize { group: string; widths: readonly number[]; before: number; after: number }`; `assertStillReady(page, stops, route, hasReady = false, resizes: readonly Resize[] = [])` blames the first group whose count changed across its resize, naming the group, its widths, and late content as the other cause. A resize is recorded in the primary theme only, and a group that set `ctx.changedPage` records none (10).
 - `src/inpage.ts` `pageHelpers()` gains (reached as `globalThis.__wardA11y`):
-  - `readStop(): StopRead` (3): the focused element as the walk sees it; `interface StopRead { kind: "element" | "body" | "frame"; hasFocus: boolean; target: string; box: Box | null; tabindex: number | null; textField: boolean; hiddenAttribute: boolean; fixed: boolean; inDialog: boolean }` with `interface Box { x: number; y: number; width: number; height: number }` in viewport coordinates. `target` is `selector(el)`, or `"body"`. Task 5 fills `tabindex`, `hiddenAttribute` and `fixed`; Task 3 sets them to `null`, `false`, `false`.
+  - `readStop(previous?: string): StopRead` (3): the focused element as the walk sees it, and the previous stop's box read in the same call, so `keyboard/order` compares boxes read at one moment (the page scrolls between stops); `interface StopRead { kind: "element" | "body" | "frame"; hasFocus: boolean; target: string; role: string; box: Box | null; previousBox: Box | null; tabindex: number | null; textField: boolean; hiddenAttribute: boolean; fixed: boolean; inDialog: boolean }`. `role` is the element in plain words ("link", "button", "text field", "frame", "element"); every walk message names it. with `interface Box { x: number; y: number; width: number; height: number }` in viewport coordinates. `target` is `selector(el)`, or `"body"`. Task 5 fills `tabindex`, `hiddenAttribute` and `fixed`; Task 3 sets them to `null`, `false`, `false`.
+  - `keyPrevented(): boolean` (3): whether the page canceled the last keydown, read off the event a window capture listener kept. Date and time inputs hold focus for 4 Tab presses without canceling Tab, so "the same element twice" alone is not stuck.
+  - `contextDestroyed` is exported from `src/inpage.ts` (3).
   - `nextInDomOrder(after: string): string | null` (4): the target of the first focusable element after the element `after` names that is not inside it, or null.
-  - `coverOf(): Cover` (9): `interface Cover { covered: number; opaque: boolean; by: string | null }`, the nine samples for the focused element: how many hit fixed or sticky content outside it, whether every covering chain has an opaque background up to the fixed or sticky box, and the cover's target.
+  - `coverOf(): Cover` (9): `interface Cover { covered: number; opaque: boolean; by: string | null }`, the nine samples for the focused element: how many hit fixed or sticky content outside it, whether every covering chain has an opaque background up to the fixed or sticky box, and `by`, the `selector()` of the fixed or sticky box the cover sits in (`#cookies`, not a paragraph inside it).
 - `src/checks/keyboard.ts`:
   - `WALK_LIMIT` (3): the press cap, from "Measured on Linux".
   - `interface Stop extends StopRead { index: number }` (3). Stop 0 is the focus at load, recorded only when it is an element.
   - `type WalkEvent = { kind: "dropped"; after: number } | { kind: "trap"; at: number[]; tried: string[] } | { kind: "escaped"; key: string; at: number[] } | { kind: "jumped"; from: number; to: string } | { kind: "restarted"; after: number }` (3 has `dropped`; 4 adds the rest).
-  - `interface Walk { stops: Stop[]; events: WalkEvent[]; presses: number; width: number }` (3).
+  - `interface Walk { stops: Stop[]; events: WalkEvent[]; presses: number; width: number; rtl: boolean }` (3; `rtl` from 5, so the pure `walkFindings` can mirror `keyboard/order`).
   - `type StopHook = (page: Page, stop: Stop) => Promise<Finding[]>` (3): runs while the stop holds focus, after the stop is read.
-  - `walkPage(page: Page, where: string, hooks?: StopHook[]): Promise<{ walk: Walk; findings: Finding[] }>` (3): throws `RunError("suite/walk-limit", ...)` at `WALK_LIMIT` presses; `findings` are what the hooks returned.
+  - `walkPage(page: Page, where: string, hooks?: StopHook[]): Promise<{ walk: Walk; findings: Finding[] }>` (3): throws `RunError("suite/walk-limit", ...)` at `WALK_LIMIT` presses, counting every key it presses (Tab, the escape keys, the end-of-walk Escape); `findings` are what the hooks returned. From Task 10 it no longer settles after putting focus and the scroll back.
   - `walkFindings(walk: Walk, where: string): Finding[]` (3 for dropped; 4 trap; 5 the per-stop rules and order).
+  - `outOfOrder(previous: Box, box: Box, rtl: boolean): boolean` (5), exported for the unit tests.
   - `skipLinkFindings(page: Page, walk: Walk, where: string): Promise<Finding[]>` (6).
   - `obscuredHook(where: string): StopHook` (9).
-  - `mergeWidths(wide: Finding[], narrow: Finding[]): Finding[]` (10): one finding per rule and target; a pair becomes one finding whose message ends "(at 1280 px and at 320 px)".
-  - `keyboardRules(ctx: CheckContext): readonly string[]` (3, widened by every later task): the ids the group runs in that theme.
+  - `mergeWidths(wide: Finding[], narrow: Finding[]): Finding[]` (10): one finding per rule and target; a pair becomes one finding whose message ends "(at 1280 px and at 320 px)", and a finding at 320 px only ends "(at 320 px)".
+  - `keyboardRules(ctx: CheckContext): readonly string[]` (3, widened by Tasks 4 to 9 as each adds a rule; Task 10 adds none): the ids the group runs in that theme.
   - `checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]>` (3, grown by every later task). Its final order in the primary theme: the walk at 1280 px with the compare and obscured hooks, the skip-link probe, the forced-colors walk with its hook, the walk at 320 px with the obscured hook; in other themes, the walk at 1280 px with the compare and obscured hooks.
 - `src/checks/focus.ts`:
   - `CHANGED_MIN = 30`, `MARGIN = 8`, `WIDE_MARGIN = 32` (7), adjusted only by "Measured on Linux".
-  - `prepareCaptures(page: Page): Promise<() => Promise<void>>` (7): hides the caret and collapses the selection for the walk; returns the restore.
-  - `changedPixels(page: Page, box: Box, margin: number, mask?: Box): Promise<number>` (7; `mask` from 8): capture the clip, blur the active element, capture, focus it again with `preventScroll`, count differing pixels.
+  - `changedPixels(page: Page, box: Box, margin: number, mask?: Box): Promise<number>` (7; `mask` from 8): collapse the focused field's selection, capture the clip, blur the active element, capture, focus it again with `preventScroll`, put the selection back, count differing pixels. `mask` is the box inside the element's border band (`insideBand`); the band is left out through pixelmatch 8's `ignoreMask`. No `prepareCaptures`: `page.screenshot()` hides the caret itself, and Tab selects a filled field's text again at every stop.
+  - `clipAround(box, margin, viewport)` (7), `insideBand(box, widths)`, `bandMask(clip, box, inner)` and `forcedColorsHeld(page)` (8), exported for the tests.
   - `viewportChanged(page: Page): Promise<boolean>` (7): the exact whole-viewport pair.
   - `compareHook(where: string): StopHook` (7): `focus/not-visible`, `focus/faint`, `focus/caret-only`.
-  - `forcedColorsHook(where: string): StopHook` and `withForcedColors<T>(page: Page, run: () => Promise<T>): Promise<T>` (8).
-- `src/records.ts` (Task 1): `recordFile(configDir, project, where, repeat)`; `RunRecord.repeat: number`; `writeRecord` and `updateRecord` take the repeat.
-- `scripts/consumer.mjs` (Task 1): `waitForPort(deadlineMs)` polls every 250 ms for up to 15 s before each variant, then fails the variant naming the holder as today.
+  - `forcedColorsHook(where: string): StopHook` and `withForcedColors<T>(page: Page, run: () => Promise<T>): Promise<T>` (8). The band is masked only when the element draws no outline (call 14).
+  - Task 9 makes `compareHook` and `forcedColorsHook` skip a stop that fixed or sticky content covers at any sample point (call 15).
+- `src/records.ts` (Task 1): `recordFile(configDir, project, where, repeat)`; `RunRecord.repeat: number`; `writeRecord` takes the repeat, and `updateRecord(configDir, project, where, repeat, change)` takes it before `change`; `RecordAt` in `src/guard.ts` gains `repeat`.
+- `scripts/port.ts` (Task 1), imported by `scripts/consumer.mjs`: `waitForPort(deadlineMs, deps?)` polls every 250 ms for up to 15 s before each variant, then fails the variant naming the holder as today.
 
 ---
 
-TASKS FOLLOW.
+## Probed while writing (14.12.2026)
+
+Three writers drafted the tasks and ran every code block in a copy of the package (Windows, Playwright 1.65.2). Their contract changes are folded into the contract above; their findings stand here as written.
+
+**Tasks 1, 2 and 11**
+
+- **Cause decision (probed, Playwright 1.65.2):** Playwright prints a cause as `[cause]: <name>: <message>` from `cause.message`, then only the lines of `cause.stack` that are frames; it never prints the stack's header lines, and it prints no cause that is not an `Error`. So `runCheck` passes `oneLineCause(error)`: a new `Error` with the same `name`, `oneLine(message)`, and a stack of that one line plus the original's frame lines. A non-Error stays as it is.
+- **Cause, nested (probed):** Playwright prints a cause's own cause too, recursively. The copy carries no nested cause, so a deeper cause is dropped; my errors and Playwright's have none today.
+- **Repeat probe:** the clean consumer under `--repeat-each 2` already passes today (3 runs, with and without `CI`, no `structure/title-duplicate`, no skip note). The real defect is a later repeat writing over an earlier repeat's record: the `repeat-swallowed` variant exits 0 today (probed), so a swallowed error in repeat 0 passes unseen. That variant is Task 1's red-first proof.
+- **`mergeRepeats`** changes no outcome of today's `afterRun` (it already took unions over records, and `duplicateTitles` keys pages by language and route). It is written to the contract and pins the merge rules, including which repeat's title counts (the lowest).
+- **New file `scripts/port.ts`** (not in the File map): `consumer.mjs` runs `main()` at import, so a helper inside it cannot be unit-tested. `port.ts` is erasable TypeScript that Node 26 imports from the `.mjs` and the test imports directly; it is outside `files`, so it is never packed. `waitForPort(deadlineMs, deps?)` keeps the contract's call shape and adds an optional second argument for the probe and the clock.
+- **`RecordAt` in `src/guard.ts` gains `repeat`**, and `updateRecord` takes it as its fourth argument, before `change`. Neither is named in the contract beyond "take the repeat".
+- **Task 1 touches `test/meta.test.ts`** (one `GUARDS` entry for `repeat-swallowed`); the File map lists that file for Tasks 3 to 9 only.
+- **LOSS decision:** the clipping detector counts text, focusable elements and labeled images (`losesContentX`, `losesContentY`, `CONTENT` in `src/inpage.ts`), and the kind (`ellipsis`, `clamp`) is chosen by style, not by what is lost. So all four phrases say "content". `CLIP_REASON` already says "cuts off its content sideways/at the bottom" word for word, so `LOSS` now spreads it instead of repeating the two strings.
+- **`outOfSight` read:** it walks every ancestor, crossing shadow roots to their hosts, and returns true for one at `opacity: 0`; it does not read the element's own opacity, which `boxOf` keeps handling. `measureTargets` reads `document.querySelectorAll` only, so a target inside a shadow root is not measured either way.
+- **Red-first for target-44 (probed in a package copy):** with the opacity-0 wrapper on `pass.html` and the old code, 5 existing layout tests fail; the new named test is the sixth.
+- **Autocomplete pass page** already had `autocomplete="off"` (`#contact-tel`); I added `autocomplete=" OFF "` on an email field to pin trim and case.
+- **Default ring probe (Windows, headless shell 1.65.2):** the consumer's link changes 392 px (light) and 596 px (dark) in an 8 px clip, the same with `forcedColors: "active"`. So Task 11 Step 1 expects no red on the consumer site; the CSS fix is written as the fallback.
+- **Task 11 adds a "slowest test" suffix to `consumer.mjs`** (File map lists it for Task 1 only): the script prints a variant's Playwright output only when the variant fails, so a green CI log shows no route test durations to check against 120 s.
+- **Ward's `push` trigger is `main` only,** so Task 11 starts the Linux run with `gh workflow run ward.yml --ref feat/a11y-keyboard` (workflow_dispatch) after the push.
+- **Task 11 also rewrites the "Limits" paragraph** of the spec's run section: it points to "Not proven yet" and holds the 500.
+- **Left in "Not proven yet":** the teardown and type-declaration items, which Plan 1 already proved (`test/mechanics.test.ts`, `types.check.ts`). Out of my scope; flagged for you.
+- **The `focus-not-visible` variant expects `focus/forced-colors` on the same button in `dark-nb`** (an `outline: none` button changes nothing in forced colors either, its border is masked). If Task 8 reports it differently, follow Task 8.
+- **`walk-limit` variant** imports `WALK_LIMIT` from `src/checks/keyboard.ts` into `fixtures/variants.mjs` (Node strips the types) and runs one theme, so it is one capped walk. Its duration is the closest any route test gets to 120 s, which is why Step 7 reads it.
+
+**Tasks 3 to 6**
+
+Probes ran 14.12.2026 on the package's Playwright 1.65.2 (Chromium headless shell, `--disable-lcd-text`, `reducedMotion: "reduce"`, 1280 x 720), then the full Task 3 to 6 code ran in a copy of the package: Task 3's state alone (19 unit tests, 22 e2e, consumer variants clean, paste-toast, client-redirect ok) and the final state (29 unit tests in the touched files, the whole e2e suite 191 passed, consumer variants clean, modal-at-load, paste-toast, resize-sticks, client-redirect, responsive-debounced ok; modal-at-load goes red with the recount removed).
+
+- p1, end of the walk: after the last stop, Tab leaves `document.activeElement` as `<body>` with `document.hasFocus()` false; one more Tab comes back to the first stop with `hasFocus()` true.
+- p1 and p2, dropped focus: a button that blurs itself on focus, removes itself on its Tab keydown, hides itself on focus, or cancels Tab and blurs itself leaves `<body>` with `hasFocus()` true, and the next Tab goes on after that element, not from the top.
+- p1, iframes: the page's active element is the `<iframe>` for each stop inside it (2 presses for 2 buttons), then the walk moves on; a frame whose capture listener cancels Tab holds it forever.
+- p1, roving tabindex: a tablist with one `tabindex="0"` tab is one stop, and the next Tab leaves it.
+- p3, inner parts: `input type="date"` and `type="time"` hold focus for 4 Tab presses each with the key not canceled; `<video controls>` and `<select>` take 1 press.
+- p2, canceled keys: a capture listener on `window` that keeps the event reads `defaultPrevented` true after dispatch, also when the element's handler calls `stopImmediatePropagation()`; the first Tab onto the element reads false.
+- p2, a stuck element that cancels every keydown keeps focus through Shift+Tab, Escape and ArrowDown.
+- p2, a script modal at load (focus on its first button, a keydown handler that cycles Tab): Shift+Tab stays in the cycle; Escape that removes it leaves `<body>` with `hasFocus()` true, and the next Tab reaches the page's first link.
+- p2, a native `<dialog>` opened with `showModal()` at load: focus starts on its first button, Tab runs through the dialog and then out of the page (`hasFocus()` false) without reaching the inert page behind; Escape sent while the page has no focus still closes it, and the next Tab reaches the page. So the walk presses Escape at its end when a stop was in an open modal (Task 4).
+- p3, the top of the page: blurring the active element or collapsing the selection on body leaves the next Tab at the element after the blurred one; focusing a throwaway `tabindex="-1"` span prepended to body and removing it sends the next Tab to the first stop, also after the walk left the page (the native-dialog run).
+- p3, `el.focus()` after keyboard use matches `:focus-visible` (matters for the jump and for Task 7's compare on a jumped stop).
+- p3 and p6, boxes: an `<area>` has no client rects, a 0 x 0 bounding box and computed `display: none`, so its box comes from its image and `coords` (a circle at 150,50 r 40 read 80 x 80); a `<summary>` has a normal box (1264 x 18); a 0 x 0 button with `overflow: hidden` has one client rect of zero area while its text range is 23 x 15, so the contents fallback runs only when overflow is visible; a link around a floated 40 px image reads 0 x 0 and its contents range 40 x 40; a `display: contents` link has `tabIndex` 0 and Tab skips it in this Chromium.
+- p3, `hidden` with an author `display` rule: the button and a link under an overridden `hidden` ancestor both take focus, and `closest("[hidden]")` finds both.
+- p4 and p4b, a client redirect on keydown: the next `page.evaluate` either throws "Execution context was destroyed" while `page.url()` still shows the old URL (`waitForLoadState("load")` does not change that; `waitForURL` with a predicate resolves in under 10 ms), or runs on the new page, where the helpers are missing.
+- First e2e run of the final code, 1 of 144 repeats: an in-page promise whose `setTimeout` callback threw (helpers missing after the redirect) never settled and the test timed out at 30 s. The reads now reject on a throw; 25 repeats of that test passed after.
+- p4b and p5, history: `history.replaceState` fires no `hashchange` and no `popstate`; Enter on a `#main` link fires `popstate` then `hashchange`.
+- p5, skip links: Enter on `href="#main"` (main without `tabindex`) leaves `<body>` focused with `hasFocus()` true and the next Tab lands inside main; with nothing focusable in main it lands on the first stop after main; a click handler that cancels the link leaves focus on it, the hash unchanged, and the next Tab goes to the nav link before main.
+- p5 and the e2e run, timing: 500 presses with one read each took 8.3 to 8.8 s on Windows; a frame that never lets go reached the limit in 1.8 to 2.5 s.
+- Decision: stuck means the same element twice with the Tab press canceled. The same element twice without that is focus moving inside it (a frame, a date field's parts, an open or closed shadow root, which shows as its host): one stop, and a refocus in a `setTimeout(0)` that never lets go ends in `suite/walk-limit`, which names the element that held focus for 20 or more presses.
+- Decision: Shift+Tab is first in the key order. When it gets out, the walk does not go on from the stop before the component (the next Tab would enter it again): it jumps past it (call 2). With nothing after it, the walk records `escaped` with Shift+Tab and ends.
+- Decision: `WALK_LIMIT` counts every key the walk presses (Tab, the escape keys and the end-of-walk Escape), not only Tab.
+- Decision: the stop after an `escaped` event is skipped for `keyboard/order` too, with the stop after `jumped` and `restarted`: focus got there by a key other than the next Tab.
+- Decision on the skip link: the first stop is the first one after the last restart, or the first one Tab reached (index 1 or later). `href="#"`, `#/...` and `#!...` are not skip links. A missing target fails (the spec row); call 5's "an element with that id exists" gates only the Enter probe.
+- Decision, flagged against call 7's wording: the skip-link probe's Enter does not set `changedPage`. The probe puts back the hash, the scroll and focus, and recounting after it would weaken the late-load check for every route with a skip link. Only walk events other than `dropped` set it.
+
+**Tasks 7 to 10**
+
+Probes ran 14.12.2026 on Windows (Playwright 1.65.2, its Chromium headless shell, `--disable-lcd-text`, `reducedMotion: "reduce"`, 1280 x 720) in a copy of the package with Tasks 3 to 6 applied from `tasks-3-6.md` (Tasks 1 and 2 left out: none of their edits touches a line these tasks quote) and `pixelmatch` 8.0.0 and `pngjs` 7.0.0 copied from the spike, never installed. The consumer script in the copy copied the two packages into the consumer install instead of fetching them; that line is not in this plan.
+
+- **Counts on the copy.** Task 6 state: unit 188, e2e 191, consumer 37 variants ok. Task 7: unit 193, e2e 204, 37 ok. Task 8: 196, 214, 37 ok. Task 9: 197, 223, 37 ok. Task 10: 198, 226, 37 ok. The copy fails one unit test of its own (the LICENSE test reads `../../LICENSE`, which the copy's folder does not have), so each `ℹ fail` there was 1; in the repo every count passes. Lint and typecheck were clean at the end of every task. The Ward root suites were not run (the copy holds the package only).
+- **The two packages, read before anything ran them:** `pixelmatch/index.js` imports nothing; `bin/pixelmatch` imports `pngjs`, `fs` and the index. `pngjs/lib` requires only `assert`, `buffer`, `stream`, `util`, `zlib` and its own files. No `http`, `https`, `net`, `tls`, `dgram`, `dns`, `child_process`, `fetch`, `XMLHttpRequest`, `WebSocket` or `process.env` anywhere outside `browser.js` (the bundled browser build, never loaded by Node), and no install script in either `package.json`. Task 7 Step 2 runs the same reads on the installed copies.
+- **pixelmatch 8 has `ignoreMask`** (one byte per pixel, non-zero is skipped), so the band mask is an option of the count and not a split after it. With it, the underline link in forced colors changed 98 pixels outside its band (the spike, which split after the count, read 97 on Linux).
+- **Compare numbers on Windows (8 px / 32 px):** `outline: none` button 0 / 0, viewport pair identical: `focus/not-visible`. 1 px `#2a2a2a` ring on `#121212`: 0 / 0, viewport pair differs: `focus/faint` (as on Linux). Ring 20 px out: 0 / 636. Ring 40 px out: 0 / 0, viewport pair differs: `focus/faint`. 2 px ring 332, underline link 100, filled text field with `outline: none` 17 (the selection collapsed; without the collapse the highlight counts). A row of links in an `overflow-x: auto` scroller with no padding read 12 to 48: the scroller clips the outline, a real `focus/faint`; the edge page pads its scroller.
+- **Forced colors on Windows (outside the band):** box-shadow ring 0, background change 0 (246 on the band), 2 px ring 332, underline 98, text field, textarea and contenteditable with `outline: none` all `focus/caret-only` in 3 of 3 runs. A `type="search"` field with a value read 31 in forced colors, over `CHANGED_MIN`, so the forced pass alone does not flag it; the pass without forced colors (caret hidden, 17) still reports it `focus/caret-only`. The caret-only pages use `type="text"`, where both passes agree.
+- **The fullPage trap is real on Windows too:** inside `withForcedColors`, the sentinel read forced colors, a `fullPage` screenshot of a 3000 px page dropped them (sentinel back to its author color, `matchMedia` still true), and the next `capture()` put them back. Pinned in Task 8.
+- **Obscured (Task 9):** the variants page (the spike's seven covers, under a sticky header and a fixed banner) read 9 of 9 covered every time, and `opaque` matched the spike's rule in 14 of 14. A bar over the top half of a button read 6 of 9.
+- **Review Focus 4 does not happen as written, flag for you.** A forward Tab walk never left a stop under a sticky header in this Chromium: 40 links under a 100 px sticky header, 0 stops covered with or without `scroll-padding-top`, because the browser scrolls the next stop up from below. Shift+Tab does leave stops under it (`#l29` covered on the way up), but the walk never goes back. Fixed content at the bottom does cover stops: a 120 px cookie banner covered 14 of 40 stops, and `scroll-padding-bottom` cut that to the 2 at the end of a page that cannot scroll further. So Task 9 pins Review Focus 4 with a bottom banner (`focus/obscured/fail.html` against `pass.html`, which adds `scroll-padding-bottom`), and a named test pins that the sticky header covers nothing on a forward walk. The skeleton's Review Focus 4 wants rewording.
+- **The settle chain, my reading.** Plan 2's simplify pass skipped "one settle fewer and one shapeOf evaluate (Plan 3 owns the settle chain)" (ward#79 Review). I read the chain as settles that follow each other with no read between them: a step puts the page back and settles, and the next step changes the page again and settles again, so the first wait buys nothing. Plan 2 had one (`checkLayout` settled at 1280 px between its 320 px and 640 px reads). The keyboard group would add four more: each walk and the skip-link probe settled after putting focus and the scroll back, right before `withForcedColors` or `atViewport` changed the page and settled again. Task 10 takes those out. Measured on four fixture pages in the primary theme: the keyboard group went from 7 or 8 settles to 4 (3185 to 2554 ms, 3622 to 2188, 3260 to 2325, 3762 to 2425), layout from 6 to 5 (about 2.2 s to 1.8 s); other themes keep their one settle. The full e2e run went from 42.2 s (Task 9) to 36.0 s with Task 10's three tests added. I left the second evaluate in `shapeOf`: it is one round trip per read, and the memoizing items Plan 5 keeps are the place for it.
+- **Timing on Windows:** a 100-button page through the whole group took 8.7 s in a theme that is not primary (one walk with the compare and the obscured read, about 80 ms a stop) and 19.8 s in the primary one. A walk that reaches the 500-press cap with the compare on every stop took 41.7 s (the skeleton projects about 42 s on Linux). Task 11's `walk-limit` variant is that walk.
+- **Task 11's three variants, run as Task 11 writes them on the Task 10 code:** `focus-not-visible`, `keyboard-trap` and `walk-limit` all `ok` (3 variants ok, 81.6 s with the pack). So the `focus-not-visible` variant's `dark-nb` count of 2 holds: an `outline: none` button draws no outline, its band is masked, and it is `focus/forced-colors` as well as `focus/not-visible`. Task 11 needs no change for its variants. Its spec edit needs two lines more: the outline exception to the band mask, and that the compare skips a covered stop. Its Writer note on the default ring covered links only; buttons needed the exception above.
+- **Decision: a covered stop is not compared.** Known limit, in the code: an element under a banner gets no verdict on its own indicator until the banner moves. The obscured rule fails the route meanwhile, so nothing passes unseen.
+- **Decision: one finding per element per rule across passes.** The forced-colors walk's caret-only finding on a field the first walk already reported becomes one finding ending "(with and without forced colors)". The forced-colors walk's own walk rules (trap, order) are dropped, since the first walk at the same width found the same.
+- **Decision: the walk at 320 px runs last,** after the forced-colors walk, as the skeleton's contract orders it. Running it before forced colors leaves one chained settle either way.
+- **Decision on the messages:** each names the stop's role from `StopRead.role` ("This button", "this text field"), the cover's selector for the obscured rules, and the fix (an outline, `scroll-padding`).
+
+---
+
+### Task 1: The run path: the port wait, one record per repeat, the cause on one line
+
+Three leftovers from the ward#79 review, all on the path a run takes before any check: the consumer script fails a variant the moment port 4173 is taken, even by a server that is a few hundred milliseconds from letting go; every repeat of a route test under `--repeat-each` writes one shared record file, so a later repeat writes over an earlier one and the guard misses what the earlier one did; and the error `runCheck` rethrows keeps the original as its `cause`, which Playwright prints with the page's own line breaks.
+
+Probed before this task was written, 14.12.2026, Playwright 1.65.2 on Windows: a test that throws `new Error("outer", { cause })` prints `[cause]: <name>: <message>` taken from `cause.message`, then only the lines of `cause.stack` that are frames (`    at ...`). A stack header that differs from the message is not printed. A cause that is not an `Error` (a string) is not printed at all. A cause's own cause is printed below it. And the clean consumer under `--repeat-each 2 --workers 1`, with a suite file that swallows an error in repeat 0 only, exits 0: repeat 1 wrote a fresh record over repeat 0's.
+
+**Files:**
+- Create: `packages/a11y/scripts/port.ts`, `packages/a11y/test/port.test.ts`
+- Modify: `packages/a11y/scripts/consumer.mjs` (the port wait)
+- Modify: `packages/a11y/src/records.ts` (`RunRecord.repeat`, `recordFile`, `writeRecord`, `updateRecord`)
+- Modify: `packages/a11y/src/guard.ts` (`RecordAt.repeat`), `packages/a11y/src/fixture.ts` (the guard's update)
+- Modify: `packages/a11y/src/route.ts` (`oneLineCause`, `runCheck`, the repeat in `runRoute` and `checkRoute`)
+- Modify: `packages/a11y/src/wholeRun.ts` (`mergeRepeats`, `wholeRun`)
+- Modify: `packages/a11y/fixtures/variants.mjs` (`repeat-each`, `repeat-swallowed`)
+- Test: `packages/a11y/test/records.test.ts`, `packages/a11y/test/whole-run.test.ts`, `packages/a11y/test/guard.test.ts`, `packages/a11y/test/mechanics.test.ts`, `packages/a11y/test/meta.test.ts` (one `GUARDS` entry), `packages/a11y/e2e/ready.spec.ts`
+
+**Interfaces:**
+- Consumes: `oneLine` from `src/rules.ts`; `testInfo.repeatEachIndex` from Playwright; `probe`, `playwright`, `cleanup` from `test/helpers.ts`.
+- Produces, from `scripts/port.ts`: `PREVIEW_PORT = 4173`; `POLL_MS = 250`; `portTaken(): Promise<boolean>` (moved from `consumer.mjs`, unchanged); `waitForPort(deadlineMs: number, deps?: { taken?, now?, sleep? }): Promise<boolean>`, true once the port is free, false when it is still taken at the deadline. `consumer.mjs` calls it with 15 000 ms before each variant.
+- Produces, from `src/records.ts`: `RunRecord.repeat: number`; `recordFile(configDir, project, where, repeat)` (module-private, as today); `writeRecord(configDir, record)` keys the file by `record.repeat`; `updateRecord(configDir, project, where, repeat, change)`.
+- Produces, from `src/guard.ts`: `RecordAt.repeat: number`. `runRoute` fills it from `testInfo.repeatEachIndex`.
+- Produces, from `src/wholeRun.ts`: `mergeRepeats(records: RunRecord[]): RunRecord[]`, one record per project and route: the lowest repeat's fields, `ran` and `matched` as unions, `finished` only when every repeat finished, `threw` when any repeat threw. `wholeRun` hands `guardErrors` every record and `afterRun` the merged ones.
+- Produces, in `src/route.ts`: `runCheck` keeps its signature; its error's `cause` is a one-line copy of what the group threw (module-private `oneLineCause`). `RunError` is still wrapped like any other error here: Task 3 makes it pass through.
+
+- [ ] **Step 0: Run every suite once and record the baseline**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test`, then `npm run test:e2e`, then `npm run test:a11y`.
+Then in the Ward root: `npm run lint && npm test`.
+Expected: all green, nothing changed yet. Read four totals off the output and write them into the SDD ledger for this plan as the baseline every later task adds to:
+- `npm test` in `packages/a11y`: the `ℹ tests` line (and `ℹ pass` equal to it).
+- `npm run test:e2e`: the `N passed` line.
+- `npm run test:a11y`: the `N variants ok` line.
+- `npm test` in the root: the `ℹ tests` line.
+
+If any of them is red on an untouched `feat/a11y-keyboard`, stop and report it before changing anything.
+
+- [ ] **Step 1: Write the failing test for the port wait**
+
+`packages/a11y/test/port.test.ts`:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { POLL_MS, waitForPort } from "../scripts/port.ts";
+
+// A fake clock: sleep moves it on, and the probe answers from a list.
+function fake(answers: boolean[]) {
+  let time = 0;
+  const asked: number[] = [];
+  const slept: number[] = [];
+  return {
+    asked,
+    slept,
+    taken: async (): Promise<boolean> => {
+      asked.push(time);
+      return answers.shift() ?? true;
+    },
+    now: (): number => time,
+    sleep: async (ms: number): Promise<void> => {
+      slept.push(ms);
+      time += ms;
+    },
+  };
+}
+
+test("a free port is free at once, with no wait", async () => {
+  const clock = fake([false]);
+  assert.equal(await waitForPort(15_000, clock), true);
+  assert.deepEqual(clock.asked, [0]);
+  assert.deepEqual(clock.slept, []);
+});
+
+test("a port that frees up within the deadline is waited for, every 250 ms", async () => {
+  const clock = fake([true, true, true, false]);
+  assert.equal(await waitForPort(15_000, clock), true);
+  assert.equal(POLL_MS, 250);
+  assert.deepEqual(clock.asked, [0, 250, 500, 750]);
+  assert.deepEqual(clock.slept, [250, 250, 250]);
+});
+
+test("a port still taken at the deadline is not free, and the last ask is at the deadline", async () => {
+  const clock = fake([]);
+  assert.equal(await waitForPort(1000, clock), false);
+  assert.deepEqual(clock.asked, [0, 250, 500, 750, 1000]);
+});
+```
+
+Run in `packages/a11y`: `node --test test/port.test.ts`
+Expected: FAIL, the file does not load: `Cannot find module` for `../scripts/port.ts`.
+
+- [ ] **Step 2: Write the port helper and wire it into the consumer script**
+
+`packages/a11y/scripts/port.ts` (Node 26 imports it from `consumer.mjs` with its types stripped; it is outside `files`, so it is never packed):
+
+```ts
+import { connect } from "node:net";
+import { setTimeout as sleepFor } from "node:timers/promises";
+
+// The port the package's preview server listens on. A variant whose server
+// outlived its run keeps it bound, and every variant after it then tests that
+// old server or fails to start its own.
+export const PREVIEW_PORT = 4173;
+
+// How often the wait asks again.
+export const POLL_MS = 250;
+
+// Whether anything answers on the preview port, over IPv4 or IPv6.
+export function portTaken(): Promise<boolean> {
+  const probe = (host: string): Promise<boolean> =>
+    new Promise((resolve) => {
+      const socket = connect({ host, port: PREVIEW_PORT });
+      socket.setTimeout(1000);
+      socket.once("connect", () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once("timeout", () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once("error", () => resolve(false));
+    });
+  return Promise.all([probe("127.0.0.1"), probe("::1")]).then((hits) => hits.includes(true));
+}
+
+export interface PortWait {
+  taken?: () => Promise<boolean>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
+}
+
+// A server that just shut down can hold the port for a moment, so the wait
+// asks every 250 ms until the port is free or deadlineMs has passed. True
+// when the port is free. The probe and the clock can be handed in, so a
+// test needs no socket and no real time.
+export async function waitForPort(
+  deadlineMs: number,
+  { taken = portTaken, now = Date.now, sleep = sleepFor }: PortWait = {},
+): Promise<boolean> {
+  const end = now() + deadlineMs;
+  for (;;) {
+    if (!(await taken())) return true;
+    if (now() >= end) return false;
+    await sleep(POLL_MS);
+  }
+}
+```
+
+In `packages/a11y/scripts/consumer.mjs`, remove the line:
+
+```js
+import { connect } from "node:net";
+```
+
+and replace:
+
+```js
+import { VARIANTS } from "../fixtures/variants.mjs";
+```
+
+with:
+
+```js
+import { VARIANTS } from "../fixtures/variants.mjs";
+import { PREVIEW_PORT, waitForPort } from "./port.ts";
+```
+
+Replace the whole block from `// The port the package's preview server listens on.` down to the closing brace of `function portTaken()` (the `PREVIEW_PORT` constant and `portTaken`, which now live in `port.ts`) with:
+
+```js
+// How long a variant waits for the port before it fails: a server that
+// Playwright just stopped can take a moment to let go of it.
+const PORT_WAIT_MS = 15_000;
+```
+
+In `main()`, replace:
+
+```js
+      if (await portTaken()) {
+        failed++;
+        const holder = previous
+          ? `The last variant that ran, ${previous}, left its server bound.`
+          : "No variant has run yet, so another program holds it.";
+        console.log(`FAIL ${variant.name}`);
+        console.log(`     port ${PREVIEW_PORT} was taken before it started. ${holder}`);
+```
+
+with:
+
+```js
+      if (!(await waitForPort(PORT_WAIT_MS))) {
+        failed++;
+        const holder = previous
+          ? `The last variant that ran, ${previous}, left its server bound.`
+          : "No variant has run yet, so another program holds it.";
+        console.log(`FAIL ${variant.name}`);
+        console.log(
+          `     port ${PREVIEW_PORT} was still taken ${PORT_WAIT_MS / 1000} s after the variant was due to start. ${holder}`,
+        );
+```
+
+Run in `packages/a11y`: `npx biome check --write scripts/port.ts scripts/consumer.mjs test/port.test.ts` then `node --test test/port.test.ts`
+Expected: 3 passed.
+
+- [ ] **Step 3: Write the failing tests for one record per repeat**
+
+In `packages/a11y/test/records.test.ts`, the `record` helper gains `repeat: 0` after `threw: false`:
+
+```ts
+  guarded: true,
+  threw: false,
+  repeat: 0,
+  ...over,
+```
+
+Every `updateRecord` call in that file gains the repeat before the change:
+
+```ts
+    updateRecord(dir, "dark-nb", "/about", 0, { threw: true });
+    updateRecord(dir, "dark-nb", "/about", 0, { status: "passed" });
+```
+
+```ts
+    updateRecord(dir, "dark-nb", "/gone", 0, { threw: true });
+```
+
+and append:
+
+```ts
+test("each repeat of a route keeps its own record, and an update reaches its repeat only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-a11y-records-"));
+  try {
+    writeRecord(dir, record({ repeat: 0 }));
+    writeRecord(dir, record({ repeat: 1 }));
+    updateRecord(dir, "dark-nb", "/about", 0, { threw: true });
+    const byRepeat = Object.fromEntries(readRecords(dir).map((run) => [run.repeat, run]));
+    assert.equal(readRecords(dir).length, 2);
+    assert.deepEqual(byRepeat[0], record({ repeat: 0, threw: true }));
+    assert.deepEqual(byRepeat[1], record({ repeat: 1 }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+```
+
+In `packages/a11y/test/guard.test.ts`, replace the shared record:
+
+```ts
+const at: RecordAt = { configDir: "/repo", project: "dark-nb", where: "/about" };
+```
+
+with:
+
+```ts
+const at: RecordAt = { configDir: "/repo", project: "dark-nb", where: "/about", repeat: 0 };
+```
+
+In `packages/a11y/test/whole-run.test.ts`, change the import from `../src/wholeRun.ts` to:
+
+```ts
+import { duplicateTitles, guardErrors, mergeRepeats, wholeRun } from "../src/wholeRun.ts";
+```
+
+give the `record` helper `repeat: 0` after `threw: false`:
+
+```ts
+  guarded: true,
+  threw: false,
+  repeat: 0,
+  ...over,
+```
+
+and append (write this block with the Write or Edit tool: it holds regular expressions with backslashes):
+
+```ts
+// complete, with every route run twice, as --repeat-each 2 does.
+const twice = complete.flatMap((run) => [run, { ...run, repeat: 1 }]);
+
+test("two repeats of a route are one route: a clean run stays clean, with no duplicate title", () => {
+  assert.deepEqual(wholeRun({ expected, records: twice, entries: [], ci: true }), {
+    errors: [],
+    notes: [],
+  });
+  assert.deepEqual(duplicateTitles(mergeRepeats(twice)), []);
+  assert.equal(mergeRepeats(twice).length, complete.length);
+});
+
+test("merged repeats keep the first repeat's title and the union of what ran and matched", () => {
+  const key = entryKey(entry());
+  const [merged] = mergeRepeats([
+    record({ where: "/about", title: "Om", ran: ["structure/main"], repeat: 1, matched: [key] }),
+    record({ where: "/about", title: "Om oss", ran: ["structure/one-h1"], repeat: 0 }),
+  ]);
+  assert.equal(merged?.title, "Om oss");
+  assert.deepEqual(merged?.ran.toSorted(), ["structure/main", "structure/one-h1"]);
+  assert.deepEqual(merged?.matched, [key]);
+});
+
+test("an entry matched in one repeat only is not stale", () => {
+  const records = twice.map((run) =>
+    run.project === "light-nb" && run.where === "/about" && run.repeat === 1
+      ? { ...run, matched: [entryKey(entry())] }
+      : run,
+  );
+  assert.deepEqual(wholeRun({ expected, records, entries: [entry()], ci: true }).errors, []);
+});
+
+test("a repeat that did not finish stops the whole-run checks, though the other repeat did", () => {
+  const records = twice.map((run) =>
+    run.where === "/about" && run.project === "dark-nb" && run.repeat === 1
+      ? { ...run, finished: false }
+      : run,
+  );
+  const result = wholeRun({ expected, records, entries: [entry()], ci: true });
+  assert.deepEqual(result.errors, []);
+  assert.match(result.notes[0] ?? "", /1 route test did not finish/);
+});
+
+test("the guard reads every repeat: a swallowed error in one repeat fails the run", () => {
+  const records = twice.map((run) =>
+    run.where === "/about" && run.project === "dark-nb" && run.repeat === 0
+      ? { ...run, threw: true, status: "passed" }
+      : run,
+  );
+  const { errors } = wholeRun({ expected, records, entries: [], ci: true });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
+});
+```
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/whole-run.test.ts` does not load (`mergeRepeats` is not exported). In `test/records.test.ts` the new test fails: one file holds both repeats, so `readRecords` returns 1 record, not 2.
+
+Run: `npm run typecheck`
+Expected: errors that `repeat` does not exist in type `RunRecord` and `RecordAt`, that `updateRecord` expects 4 arguments and got 5, and that `mergeRepeats` has no export.
+
+- [ ] **Step 4: Add the consumer variants that show the overwrite, and see the second one fail**
+
+In `packages/a11y/fixtures/variants.mjs`, add these two entries to `VARIANTS` after the `suite-retries` variant and before `build-missing`:
+
+```js
+  {
+    // Every route test twice, as --repeat-each 2 runs it. Each repeat keeps
+    // its own record, and the whole-run checks read a route once.
+    name: "repeat-each",
+    args: ["--repeat-each", "2"],
+    env: { CI: "1" },
+    exit: 0,
+    output: [/\b20 passed\b/],
+    absent: [/structure\/title-duplicate/, /whole-run checks/, /route tests? passed while/],
+  },
+  {
+    // Two repeats of one route, one after the other in one worker: the
+    // first throws and the suite file swallows it, the second passes. With
+    // one record for both, the second wrote over the first and the run
+    // passed.
+    name: "repeat-swallowed",
+    args: [
+      "--repeat-each",
+      "2",
+      "--workers",
+      "1",
+      "--project",
+      "dark-nb",
+      "--grep",
+      "a11y:nb /about",
+    ],
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (testInfo.repeatEachIndex === 0) {
+      await page.addInitScript(() => {
+        document.addEventListener("DOMContentLoaded", () => {
+          document.querySelector("main")?.insertAdjacentHTML("beforeend", "<h3>Hopper over h2</h3>");
+        });
+      });
+    }
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 passed\b/,
+      /1 route test passed while the route threw or was still running/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+```
+
+In `packages/a11y/test/meta.test.ts`, add to `GUARDS` after the `"a route test that runs again after a failure"` entry:
+
+```ts
+  "a repeat that writes over another repeat's record": [
+    "fixtures/variants.mjs",
+    'name: "repeat-swallowed"',
+  ],
+```
+
+Run in `packages/a11y`: `npx biome check --write fixtures/variants.mjs test/meta.test.ts` then `npm run test:a11y -- repeat-each repeat-swallowed`
+Expected: `ok   repeat-each` and `FAIL repeat-swallowed` with `exit code 0, expected 1` and `the output lacks /1 route test passed while the route threw or was still running/`. The tail shows `2 passed` and the finding the reporter printed: Playwright and the reporter saw it, the guard did not.
+
+- [ ] **Step 5: Key the record by the repeat and merge repeats after the run**
+
+In `packages/a11y/src/records.ts`, add the field at the end of `RunRecord`, after `retry?: number;`:
+
+```ts
+  // Which repeat of the route test this is: testInfo.repeatEachIndex, 0
+  // unless the command line set --repeat-each. Each repeat keeps its own
+  // record, so a later repeat never writes over what an earlier one found.
+  repeat: number;
+```
+
+Replace `recordFile`, `writeRecord` and the head of `updateRecord`:
+
+```ts
+// A hash, because a scenario's title can hold what a file name cannot.
+function recordFile(configDir: string, project: string, where: string): string {
+  const name = createHash("sha256").update(`${project}\n${where}`).digest("hex");
+  return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
+}
+
+export function writeRecord(configDir: string, record: RunRecord): void {
+  mkdirSync(recordsDir(configDir), { recursive: true });
+  writeFileSync(recordFile(configDir, record.project, record.where), JSON.stringify(record));
+}
+
+// Changes some fields of a record already written. A route that wrote no
+// record never started, so there is nothing to change.
+export function updateRecord(
+  configDir: string,
+  project: string,
+  where: string,
+  change: Partial<RunRecord>,
+): void {
+  const file = recordFile(configDir, project, where);
+```
+
+with (Write or Edit tool: the template literals hold `\n`):
+
+```ts
+// A hash, because a scenario's title can hold what a file name cannot. The
+// repeat is part of it: --repeat-each runs a route more than once in one
+// project, and one file would keep only the repeat that wrote last.
+function recordFile(configDir: string, project: string, where: string, repeat: number): string {
+  const name = createHash("sha256").update(`${project}\n${where}\n${repeat}`).digest("hex");
+  return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
+}
+
+export function writeRecord(configDir: string, record: RunRecord): void {
+  mkdirSync(recordsDir(configDir), { recursive: true });
+  writeFileSync(
+    recordFile(configDir, record.project, record.where, record.repeat),
+    JSON.stringify(record),
+  );
+}
+
+// Changes some fields of a record already written. A route that wrote no
+// record never started, so there is nothing to change.
+export function updateRecord(
+  configDir: string,
+  project: string,
+  where: string,
+  repeat: number,
+  change: Partial<RunRecord>,
+): void {
+  const file = recordFile(configDir, project, where, repeat);
+```
+
+In `packages/a11y/src/guard.ts`, `RecordAt` gains the repeat:
+
+```ts
+export interface RecordAt {
+  configDir: string;
+  project: string;
+  where: string;
+  // testInfo.repeatEachIndex: each repeat of a route test has its own record.
+  repeat: number;
+}
+```
+
+In `packages/a11y/src/fixture.ts`, replace:
+
+```ts
+        updateRecord(at.configDir, at.project, at.where, {
+```
+
+with:
+
+```ts
+        updateRecord(at.configDir, at.project, at.where, at.repeat, {
+```
+
+In `packages/a11y/src/route.ts`, in `runRoute`, replace:
+
+```ts
+    where: normalizeRoute(route),
+  };
+```
+
+with:
+
+```ts
+    where: normalizeRoute(route),
+    repeat: testInfo.repeatEachIndex,
+  };
+```
+
+and:
+
+```ts
+    updateRecord(at.configDir, at.project, at.where, { threw: true });
+```
+
+with:
+
+```ts
+    updateRecord(at.configDir, at.project, at.where, at.repeat, { threw: true });
+```
+
+In `checkRoute`, replace:
+
+```ts
+  const { configDir, project, where } = at;
+```
+
+with:
+
+```ts
+  const { configDir, project, where, repeat } = at;
+```
+
+and give both `writeRecord` calls the repeat as their last field. The first one ends:
+
+```ts
+    ran: [],
+    finished: false,
+    guarded,
+    threw: false,
+    repeat,
+  });
+```
+
+and the second one ends:
+
+```ts
+    ran,
+    finished: true,
+    guarded,
+    threw: false,
+    repeat,
+  });
+```
+
+In `packages/a11y/src/wholeRun.ts`, replace:
+
+```ts
+// The checks that need the whole run. The guard errors come first and always
+// count; the rest only mean something when every route ran in every project.
+export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
+  const rest = afterRun(input);
+  return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
+}
+```
+
+with (Write or Edit tool: the key holds `\n`):
+
+```ts
+const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
+
+// One record per route in each project. --repeat-each runs a route test more
+// than once, and each repeat keeps its own record. The checks after the run
+// read the route once: the first repeat's title, every rule that ran and
+// every entry that matched in any repeat, and a repeat that did not finish
+// or threw counts for the route.
+export function mergeRepeats(records: RunRecord[]): RunRecord[] {
+  const byRoute = new Map<string, RunRecord>();
+  for (const run of records.toSorted((a, b) => a.repeat - b.repeat)) {
+    const key = `${run.project}\n${run.where}`;
+    const seen = byRoute.get(key);
+    byRoute.set(
+      key,
+      seen === undefined
+        ? run
+        : {
+            ...seen,
+            ran: union(seen.ran, run.ran),
+            matched: union(seen.matched, run.matched),
+            finished: seen.finished && run.finished,
+            threw: seen.threw || run.threw,
+          },
+    );
+  }
+  return [...byRoute.values()];
+}
+
+// The checks that need the whole run. The guard errors come first, read every
+// repeat and always count; the rest read one merged record per route and only
+// mean something when every route ran in every project.
+export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
+  const rest = afterRun({ ...input, records: mergeRepeats(input.records) });
+  return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
+}
+```
+
+`guardErrors` stays as it is: it gets every record, so a swallowed error in any repeat is a guard error.
+
+- [ ] **Step 6: Run the record tests and the two variants to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/records.ts src/guard.ts src/fixture.ts src/route.ts src/wholeRun.ts test/records.test.ts test/guard.test.ts test/whole-run.test.ts` then `npm run typecheck && npm test`
+Expected: typecheck clean; `npm test` is the Step 0 count plus 9 (3 port, 1 records, 5 whole-run), all pass.
+
+Run: `npm run test:a11y -- repeat-each repeat-swallowed suite-swallows suite-retries`
+Expected: `4 variants ok`. `repeat-swallowed` now exits 1 with `1 route test passed while the route threw or was still running` and `The first is /about in dark-nb.`
+
+- [ ] **Step 7: Write the failing tests for a cause on one line**
+
+In `packages/a11y/e2e/ready.spec.ts`, replace the whole test `"a check that throws names the check and the route on one line, with the cause kept"` with these two (Write or Edit tool: they hold `\n` and a regular expression):
+
+```ts
+test("a check that throws names the check and the route on one line, with the cause kept on one line", async ({
+  page,
+}) => {
+  const cause = new TypeError("ward-a11y: boom\non two lines\n::error::spoofed");
+  const check = {
+    name: "layout",
+    everyTheme: false,
+    run: async (): Promise<Finding[]> => {
+      throw cause;
+    },
+  };
+  const failure = await runCheck(check, page, ctx, oneLine("/a\n::error title=x::y")).catch(
+    (error: Error) => error,
+  );
+  expect((failure as Error).message).toBe(
+    "ward-a11y: the layout check failed on /a ::error title=x::y: boom on two lines ::error::spoofed",
+  );
+  // Playwright prints a cause's name and message, then its frame lines.
+  const kept = (failure as Error).cause as Error;
+  expect(kept.name).toBe("TypeError");
+  expect(kept.message).toBe("ward-a11y: boom on two lines ::error::spoofed");
+  const [header, ...frames] = (kept.stack ?? "").split("\n");
+  expect(header).toBe("TypeError: ward-a11y: boom on two lines ::error::spoofed");
+  // Every frame of the original, and nothing else.
+  expect(frames).toEqual((cause.stack ?? "").split("\n").slice(3));
+  expect(frames.length).toBeGreaterThan(0);
+  for (const frame of frames) expect(frame).toMatch(/^\s+at /);
+});
+
+test("a check that throws something other than an Error keeps it as the cause", async ({
+  page,
+}) => {
+  const check = {
+    name: "layout",
+    everyTheme: false,
+    run: async (): Promise<Finding[]> => {
+      throw "a\nstring";
+    },
+  };
+  const failure = await runCheck(check, page, ctx, "/a").catch((error: Error) => error);
+  expect((failure as Error).message).toBe("ward-a11y: the layout check failed on /a: a string");
+  expect((failure as Error).cause).toBe("a\nstring");
+});
+```
+
+`slice(3)`: the original's stack starts with its three message lines, `TypeError: ward-a11y: boom`, `on two lines` and `::error::spoofed`, and its frames follow.
+
+Append to `packages/a11y/test/mechanics.test.ts`, which holds Playwright to what the fix relies on (Write or Edit tool: the generated spec holds `\\n`, which must reach the file as two characters):
+
+```ts
+test("Playwright prints an error's cause as its name and message, then only the frame lines of its stack", () => {
+  const dir = probe({
+    "playwright.config.mjs": 'export default { testDir: ".", reporter: "line" };\n',
+    "a.spec.mjs": [
+      'import { test } from "@playwright/test";',
+      'test("throws", () => {',
+      '  const cause = new Error("the cause on one line");',
+      '  cause.stack = ["Error: a header", "that is not a frame", "    at frame (x.mjs:1:1)"].join("\\n");',
+      '  throw new Error("the outer error", { cause });',
+      "});",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const { status, output } = playwright(dir);
+    assert.equal(status, 1, output);
+    assert.match(output, /\[cause\]: Error: the cause on one line\r?\n\s+at frame \(x\.mjs:1:1\)/);
+  } finally {
+    cleanup(dir);
+  }
+});
+```
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/ready.spec.ts`
+Expected: FAIL in the first new test: `kept.message` is `ward-a11y: boom\non two lines\n::error::spoofed`, because the cause is still the original object. The string test passes already.
+
+Run: `node --test test/mechanics.test.ts`
+Expected: PASS, including the new test: Playwright 1.65.2 prints the cause's message and the frame line, and neither stack header line (probed 14.12.2026). It is there so a Playwright bump that starts printing the stack as it is fails here.
+
+- [ ] **Step 8: Put the cause on one line**
+
+In `packages/a11y/src/route.ts`, replace:
+
+```ts
+// Runs one check group. An error from inside it (Playwright's, the page's, or
+// my own) names the group and the route, on one line, with the original
+// error kept as its cause. `shown` is the route already through oneLine.
+```
+
+with (Write or Edit tool: it holds a regular expression):
+
+```ts
+// The error a check threw, as the cause of the error that names the group.
+// Playwright prints a cause as its name and message, then the lines of its
+// stack that are frames. The message may hold the page's text, so the copy
+// has it on one line, and its stack is that line and the original frames.
+// Playwright does not print a cause that is not an Error, so that stays.
+function oneLineCause(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const copy = new Error(oneLine(error.message));
+  copy.name = error.name;
+  const header = `${error.name}: ${error.message}`;
+  const stack = error.stack ?? "";
+  const rest = stack.startsWith(header) ? stack.slice(header.length) : stack;
+  const frames = rest.split("\n").filter((line) => /^\s+at /.test(line));
+  copy.stack = [`${copy.name}: ${copy.message}`, ...frames].join("\n");
+  return copy;
+}
+
+// Runs one check group. An error from inside it (Playwright's, the page's, or
+// my own) names the group and the route, on one line, with the original
+// error kept as its cause, on one line too. `shown` is the route already
+// through oneLine.
+```
+
+In `runCheck`, replace:
+
+```ts
+      cause: error,
+```
+
+with:
+
+```ts
+      cause: oneLineCause(error),
+```
+
+Run in `packages/a11y`: `npx biome check --write src/route.ts e2e/ready.spec.ts test/mechanics.test.ts` then `npm run test:e2e -- e2e/ready.spec.ts`
+Expected: every test in the file passes, the two new ones included.
+
+- [ ] **Step 9: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the Step 0 count plus 10 (3 port, 1 records, 5 whole-run, 1 mechanics), all pass, and the meta-test passes with the new guard. `npm run test:e2e` is the Step 0 count plus 1 (the old cause test was replaced by two). `npm run test:a11y` ends with the Step 0 `variants ok` count plus 2 (`repeat-each`, `repeat-swallowed`).
+
+Then in the Ward root: `npm run lint && npm test`, both green with the Step 0 count.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add packages/a11y/scripts/port.ts packages/a11y/scripts/consumer.mjs packages/a11y/src/records.ts packages/a11y/src/guard.ts packages/a11y/src/fixture.ts packages/a11y/src/route.ts packages/a11y/src/wholeRun.ts packages/a11y/fixtures/variants.mjs packages/a11y/test/port.test.ts packages/a11y/test/records.test.ts packages/a11y/test/guard.test.ts packages/a11y/test/whole-run.test.ts packages/a11y/test/mechanics.test.ts packages/a11y/test/meta.test.ts packages/a11y/e2e/ready.spec.ts
+git commit -m "Wait for the preview port between consumer variants, keep one run record per repeat, and print a check's cause on one line"
+```
+
+---
+
+### Task 2: Plan 2 minors: opacity-0 ancestors in target-44, the LOSS wording, autocomplete "" and "on"
+
+Three small gaps from the ward#79 review. `measureTargets` reads a control's own opacity only, so a 20 px button inside a panel that faded out to `opacity: 0` is still a target finding; `outOfSight(el)` in `pageHelpers()` already walks the ancestors and crosses shadow roots to their hosts. The text-spacing and zoom messages say a box "cuts off its text" when the clipping detector also counts links, buttons and labeled images, and the reflow messages already say "content". And `forms/autocomplete` accepts any attribute, so `autocomplete=""` and `autocomplete="on"`, which name no token, pass.
+
+**Files:**
+- Modify: `packages/a11y/src/checks/layout.ts` (`measureTargets`, `LOSS`)
+- Modify: `packages/a11y/src/checks/forms.ts` (the autocomplete read and its message)
+- Modify: `packages/a11y/fixtures/site/layout/target-44/pass.html`, `packages/a11y/fixtures/site/forms/autocomplete/fail.html`, `packages/a11y/fixtures/site/forms/autocomplete/pass.html`
+- Modify: `docs/specs/2026-12-01-a11y-package-design.md` (the Forms row)
+- Test: `packages/a11y/test/layout.test.ts`, `packages/a11y/e2e/layout.spec.ts`, `packages/a11y/e2e/forms.spec.ts`
+
+**Interfaces:**
+- Consumes: `globalThis.__wardA11y.outOfSight` from `src/inpage.ts` (exists, unchanged); `CLIP_REASON` in `src/checks/layout.ts` (exists, unchanged); `zoomFindings`, `spacingFindings`, `undersizedTargets` from `src/checks/layout.ts`.
+- Produces: no new exports. `undersizedTargets` and the `layout/target-44` findings leave out a control under an ancestor at `opacity: 0`. The `layout/text-spacing` and `layout/zoom-200` messages say "content" in all four loss phrases. `forms/autocomplete` also fails a value that is empty or `on` after trimming, in any case, and its message says which of the three it saw. `off` still passes.
+
+- [ ] **Step 1: Write the failing e2e for a target under an ancestor at opacity 0**
+
+In `packages/a11y/fixtures/site/layout/target-44/pass.html`, add this line inside `<main>`, after the `<p>Les <a href="/">vilkårene</a> før du går videre.</p>` line:
+
+```html
+      <div id="faded" style="opacity: 0"><button id="ghost" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button></div>
+```
+
+Append to `packages/a11y/e2e/layout.spec.ts`:
+
+```ts
+test("a 20 px button inside a wrapper at opacity 0 is no target until the wrapper shows", async ({
+  page,
+}) => {
+  await page.goto("/layout/target-44/pass");
+  expect(await undersizedTargets(page)).toEqual([]);
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#faded")?.style.setProperty("opacity", "1");
+  });
+  const found = await undersizedTargets(page);
+  expect(found.map((target) => target.target)).toEqual(["#ghost"]);
+});
+```
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/layout.spec.ts`
+Expected: FAIL, 6 tests, each with `#ghost` among the targets: `layout/target-44: the passing page is clean`, `a 43.6 px button is under 44 px, and the message gives its size to one decimal`, `a skip link, a link in a sentence and a checkbox in a 44 px label, shown or hidden, are not undersized`, `skip links above the page and a button in a drawer slid out are no targets, a 30 px link on the page is`, `a button that grows to 44 px above 768 px fails at 320 px only`, and the new test (probed on a copy of the package, 14.12.2026: the first five fail on the page change alone).
+
+- [ ] **Step 2: Skip a target nobody can see**
+
+In `packages/a11y/src/checks/layout.ts`, in `measureTargets`, replace:
+
+```ts
+  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo } = globalThis.__wardA11y;
+```
+
+with:
+
+```ts
+  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo, outOfSight } =
+    globalThis.__wardA11y;
+```
+
+and in its loop replace:
+
+```ts
+    if (!rendered(el) || el.matches(":disabled")) continue;
+```
+
+with:
+
+```ts
+    // outOfSight is also true for an element under an ancestor at opacity 0,
+    // across shadow roots: a control inside a panel that faded out is no
+    // target, though it is still rendered. Its own opacity 0 is read by
+    // boxOf, since its label may still be hit.
+    if (outOfSight(el) || el.matches(":disabled")) continue;
+```
+
+`rendered` stays in the destructuring: `boxOf` still uses it for the labels.
+
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts e2e/layout.spec.ts` then `npm run test:e2e -- e2e/layout.spec.ts`
+Expected: every test in the file passes.
+
+- [ ] **Step 3: Write the failing tests for the loss wording**
+
+In `packages/a11y/test/layout.test.ts`, in the test `"text spacing fails what the override newly cuts off, once per element"`, replace:
+
+```ts
+    /cuts off its text sideways and cuts off its text at the bottom/,
+```
+
+with:
+
+```ts
+    /cuts off its content sideways and cuts off its content at the bottom/,
+```
+
+In the test `"text that starts to end in an ellipsis under the override counts"`, replace:
+
+```ts
+  assert.match(findings[0]?.message ?? "", /ends its text in an ellipsis/);
+```
+
+with:
+
+```ts
+  assert.match(findings[0]?.message ?? "", /ends its content in an ellipsis/);
+```
+
+and append:
+
+```ts
+test("every kind of loss names content, since a clip can cut off a link or an image", () => {
+  const kinds: [Clip["axis"], Clip["kind"], string][] = [
+    ["x", "hidden", "cuts off its content sideways"],
+    ["y", "hidden", "cuts off its content at the bottom"],
+    ["x", "ellipsis", "ends its content in an ellipsis"],
+    ["y", "clamp", "cuts off its content at its line clamp"],
+  ];
+  for (const [axis, kind, words] of kinds) {
+    const [found] = zoomFindings("/", [clip({ axis, kind })]);
+    const message = found?.message ?? "";
+    assert.ok(message.includes(`this element ${words}.`), message);
+    assert.ok(!message.includes("its text"), message);
+  }
+});
+```
+
+Run in `packages/a11y`: `node --test test/layout.test.ts`
+Expected: FAIL, 3 tests: the two changed assertions and the new test, each on a message that still says "its text".
+
+- [ ] **Step 4: Say content**
+
+In `packages/a11y/src/checks/layout.ts`, replace:
+
+```ts
+// How content is lost, by axis and kind. Scrolling loses nothing.
+const LOSS: Record<string, string> = {
+  "x hidden": "cuts off its text sideways",
+  "y hidden": "cuts off its text at the bottom",
+  "x ellipsis": "ends its text in an ellipsis",
+  "y clamp": "cuts its text off at its line clamp",
+};
+```
+
+with:
+
+```ts
+// How content is lost, by axis and kind: the reflow reasons for a box that
+// hides its overflow, and the two kinds that cut off on purpose. The clipping
+// detector counts text, focusable elements and images, so the words say
+// content. lost() drops scrolling before anything reads this.
+const LOSS: Record<string, string> = {
+  ...CLIP_REASON,
+  "x ellipsis": "ends its content in an ellipsis",
+  "y clamp": "cuts off its content at its line clamp",
+};
+```
+
+`CLIP_REASON` is declared above it and already holds `"x hidden": "cuts off its content sideways"` and `"y hidden": "cuts off its content at the bottom"`. Its `"x scroll"` entry comes along and is never read here, because `clipFindings` keeps only the clips `lost()` passes.
+
+And replace the comment above `clipFindings`:
+
+```ts
+// not, under one rule. sentence gets how the element loses its text.
+```
+
+with:
+
+```ts
+// not, under one rule. sentence gets how the element loses its content.
+```
+
+Run in `packages/a11y`: `npx biome check --write src/checks/layout.ts test/layout.test.ts` then `node --test test/layout.test.ts`
+Expected: all pass.
+
+- [ ] **Step 5: Write the failing e2e for an empty or "on" autocomplete**
+
+`packages/a11y/fixtures/site/forms/autocomplete/fail.html` gains two fields with no token, so the page still fails with this rule alone (no paste handler, so `forms/paste-blocked` stays quiet):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Autocomplete, fail</title></head>
+  <body>
+    <main>
+      <h1>Kontakt</h1>
+      <form>
+        <label for="email">E-post</label>
+        <input id="email" type="email">
+        <label for="tel">Telefon</label>
+        <input id="tel" type="tel" autocomplete=" ">
+        <label for="password">Passord</label>
+        <input id="password" type="password" autocomplete="ON">
+      </form>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/forms/autocomplete/pass.html` keeps its `off` field and gains one in another case with spaces around it, a field for a friend's address:
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Autocomplete, pass</title></head>
+  <body>
+    <main>
+      <h1>Kontakt</h1>
+      <form>
+        <label for="email">E-post</label>
+        <input id="email" type="email" autocomplete="email">
+        <label for="tel">Telefon</label>
+        <input id="tel" type="tel" autocomplete="tel">
+        <label for="contact-tel">Telefon til kontaktperson</label>
+        <input id="contact-tel" type="tel" autocomplete="off">
+        <label for="friend-email">E-post til en venn</label>
+        <input id="friend-email" type="email" autocomplete=" OFF ">
+        <label for="password">Passord</label>
+        <input id="password" type="password" autocomplete="current-password">
+      </form>
+    </main>
+  </body>
+</html>
+```
+
+Append to `packages/a11y/e2e/forms.spec.ts`:
+
+```ts
+test("a missing, empty or on autocomplete fails, and the message says which", async ({ page }) => {
+  const findings = await formsOn(page, "/forms/autocomplete/fail");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/autocomplete", "#email"],
+    ["forms/autocomplete", "#tel"],
+    ["forms/autocomplete", "#password"],
+  ]);
+  expect(findings[0]?.message).toContain("has no autocomplete attribute");
+  expect(findings[1]?.message).toContain("has an empty autocomplete attribute");
+  expect(findings[2]?.message).toContain('has autocomplete="on", which names no token');
+});
+```
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/forms.spec.ts`
+Expected: FAIL in the new test only: the check returns `#email` alone, because `#tel` and `#password` have the attribute. `forms/autocomplete: the failing page fails with exactly this rule` and `the passing page is clean` still pass.
+
+- [ ] **Step 6: Count an empty or "on" value as no token**
+
+In `packages/a11y/src/checks/forms.ts`, add this function after the `PERSONAL` constant:
+
+```ts
+// What is wrong with a field's autocomplete value, trimmed and in lowercase.
+function noToken(value: string | null): string {
+  if (value === null) return "has no autocomplete attribute";
+  if (value === "") return "has an empty autocomplete attribute";
+  return 'has autocomplete="on", which names no token';
+}
+```
+
+Inside the `page.evaluate`, replace:
+
+```ts
+    // Every field in the document, rendered or not: the attribute is there or
+    // it is not, whatever step of the form is showing. The check reads the
+    // type, so a type="text" field with inputmode="email" is not read.
+    const missing = fields
+      .filter((field) => personal.includes(field.type) && !field.hasAttribute("autocomplete"))
+      .map((field) => ({ target: selector(field), type: field.type }));
+```
+
+with:
+
+```ts
+    // Every field in the document, rendered or not: the attribute is there or
+    // it is not, whatever step of the form is showing. The check reads the
+    // type, so a type="text" field with inputmode="email" is not read. An
+    // empty value and "on" (any case) name no token, so they count as
+    // missing; "off" is how I say a field is not about the person.
+    const missing = fields
+      .filter((field) => personal.includes(field.type))
+      .map((field) => ({
+        target: selector(field),
+        type: field.type,
+        value: field.getAttribute("autocomplete")?.trim().toLowerCase() ?? null,
+      }))
+      .filter(({ value }) => value === null || value === "" || value === "on");
+```
+
+In the returned list, replace:
+
+```ts
+    ...facts.missing.map(({ target, type }) =>
+      finding(
+        "forms/autocomplete",
+        ctx.where,
+        target,
+        `This ${type} field has no autocomplete attribute. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
+      ),
+    ),
+```
+
+with:
+
+```ts
+    ...facts.missing.map(({ target, type, value }) =>
+      finding(
+        "forms/autocomplete",
+        ctx.where,
+        target,
+        `This ${type} field ${noToken(value)}. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
+      ),
+    ),
+```
+
+The page's attribute value never reaches the message: `noToken` gets one of three fixed values back from the page.
+
+Run in `packages/a11y`: `npx biome check --write src/checks/forms.ts e2e/forms.spec.ts` then `npm run test:e2e -- e2e/forms.spec.ts`
+Expected: every test in the file passes.
+
+- [ ] **Step 7: Update the Forms row in the spec**
+
+In `docs/specs/2026-12-01-a11y-package-design.md`, § Forms, replace:
+
+```
+| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute |
+```
+
+with:
+
+```
+| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute, or one that is empty or `on` |
+```
+
+- [ ] **Step 8: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e`
+Expected: `npm test` is the Task 1 count plus 1, all pass. `npm run test:e2e` is the Task 1 count plus 2 (one layout test, one forms test). This task touches `src/checks/` only, so `npm run test:a11y` is not required; the consumer's only password field (`paste-toast`) has `autocomplete="current-password"`.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add packages/a11y/src/checks/layout.ts packages/a11y/src/checks/forms.ts packages/a11y/fixtures/site/layout/target-44/pass.html packages/a11y/fixtures/site/forms/autocomplete/fail.html packages/a11y/fixtures/site/forms/autocomplete/pass.html packages/a11y/test/layout.test.ts packages/a11y/e2e/layout.spec.ts packages/a11y/e2e/forms.spec.ts docs/specs/2026-12-01-a11y-package-design.md
+git commit -m "Leave out targets under an ancestor at opacity 0, say content where a clip cuts off more than text, and fail an empty or on autocomplete"
+```
+
+---
+
+### Task 3: The walk
+
+The walk every keyboard and focus rule in this plan stands on. It reads where focus is at load (stop 0 when an element has it), then presses Tab, lets one macrotask run, and reads the focused element through the in-page helpers in the same call. Each element it has not met is a stop, and the hooks run on it while it holds focus. This task gives the walk one rule of its own, `keyboard/focus-dropped`, and one run error, `suite/walk-limit`, and wires the group into the route test at 1280 px in every theme. Traps come in Task 4: until then, a walk that gets stuck or cycles ends there with no finding.
+
+What the probes showed (lines under Writer notes): the walk is complete when `<body>` holds focus with `document.hasFocus()` false, and focus that falls back to `<body>` with `hasFocus()` true is dropped, after which Chromium's next Tab goes on after the element that let it go. An iframe keeps the page's active element on the `<iframe>` while Tab moves inside it, and so do a date field's parts and a shadow root's host; none of them cancels Tab, so "same element twice, Tab not canceled" is one stop, and only "same element twice, Tab canceled" is stuck. That needs `keyPrevented()`, read off the keydown a capture listener on `window` kept.
+
+Two route-test fixes from the ward#79 Review list ride along. `runCheck` passes a `RunError` through as it is (call 8), so `suite/walk-limit` keeps its rule. And the route test compares its URL with `where` after every group: a client redirect that lands during a group used to surface as a context error from deep inside a read. When a group throws because its page went away, the check waits up to 2 s for the URL to change first, because the probe showed `page.url()` still on the old page at that moment.
+
+Known limits, written into the code as comments: focus inside a shadow root counts as one stop on its host; a page listener on `window` added before the helpers that stops keydown hides a canceled Tab; a handler that moves focus later than a `setTimeout(0)` is not seen.
+
+**Files:**
+- Create: `packages/a11y/src/checks/keyboard.ts`, `packages/a11y/e2e/keyboard.spec.ts`, `packages/a11y/test/keyboard.test.ts`
+- Create: `packages/a11y/fixtures/site/keyboard/focus-dropped/fail.html`, `packages/a11y/fixtures/site/keyboard/focus-dropped/pass.html`, `packages/a11y/fixtures/site/walk-limit.html`, `packages/a11y/fixtures/site/redirect-on-key.html`
+- Modify: `packages/a11y/src/rules.ts` (the rule, `suite/walk-limit`), `packages/a11y/src/inpage.ts` (`Box`, `StopRead`, `readStop`, `keyPrevented`, `contextDestroyed` exported), `packages/a11y/src/route.ts` (`Check.rules`, `runCheck`, `assertOnRoute`, `CHECKS`, the loop)
+- Test: `packages/a11y/test/rules.test.ts`, `packages/a11y/test/meta.test.ts` (the guard), `packages/a11y/e2e/ready.spec.ts`
+
+**Interfaces:**
+- Consumes: `finding`, `Finding`, `RuleId`, `RunError`, `oneLine`, `plural` from `src/rules.ts`; `installPageHelpers`, `readPage`, `pageState`, `restoreAfter` and `globalThis.__wardA11y.selector` from `src/inpage.ts`; `settle` and `VIEWPORT` from `src/checks/layout.ts`; `CheckContext` from `src/checks/types.ts`; `routeOfUrl` from `src/paths.ts`; `runCheck`, `CHECKS` and the loop in `checkRoute` in `src/route.ts` as Task 1 left them.
+- Produces, in `src/inpage.ts`: `interface Box { x; y; width; height }`; `interface StopRead` with every contract field plus `role` and `previousBox` (Contract changes); `PageHelpers.readStop(previous?: string): StopRead`, which here sets `tabindex: null`, `hiddenAttribute: false`, `fixed: false` and a plain bounding box (Task 5 fills them); `PageHelpers.keyPrevented(): boolean`; `export const contextDestroyed`.
+- Produces, from `src/checks/keyboard.ts`: `WALK_LIMIT = 500`; `interface Stop extends StopRead { index: number }` (0 is the focus at load, then 1, 2, 3 with no gaps); `type WalkEvent = { kind: "dropped"; after: number }`; `interface Walk { stops; events; presses; width }`; `type StopHook`; `walkPage(page, where, hooks?)`, which starts from the focus it finds (or from the top), puts back the scroll, leaves no element focused and throws `RunError("suite/walk-limit", ...)` at `WALK_LIMIT` presses; `walkFindings(walk, where)`; `keyboardRules(ctx)` returning `["keyboard/focus-dropped"]`; `checkKeyboard(page, ctx)`, the walk at the size the page has (1280 px in a route test).
+- Produces, in `src/route.ts`: `Check.rules?: readonly string[] | ((ctx: CheckContext) => readonly string[])`; `runCheck` rethrows a `RunError` unwrapped; `assertOnRoute(page: Page, where: string, group: string, error?: unknown): Promise<void>`; `CHECKS` gains `{ name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard }` between axe and layout.
+- New rule id `keyboard/focus-dropped` (house). `RUN_ERRORS` gains `suite/walk-limit`.
+
+- [ ] **Step 1: Add the rule, the run error and their unit tests**
+
+In `packages/a11y/src/rules.ts`, add the rule to `RULES` after `"layout/text-overlap"`:
+
+```ts
+  "keyboard/focus-dropped": {
+    label: "house",
+    title: "Focus never falls back to the page in the middle of the walk",
+  },
+```
+
+and replace the `RUN_ERRORS` line with:
+
+```ts
+export const RUN_ERRORS = ["suite/not-found", "suite/not-ready", "suite/walk-limit"] as const;
+```
+
+In `packages/a11y/test/rules.test.ts`, in the test "a run error names its rule in the message", replace:
+
+```ts
+  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready"]);
+```
+
+with:
+
+```ts
+  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready", "suite/walk-limit"]);
+  assert.equal(canBaseline("suite/walk-limit"), false);
+```
+
+and append:
+
+```ts
+test("keyboard/focus-dropped is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/focus-dropped"].label, "house");
+  assert.equal(canBaseline("keyboard/focus-dropped"), true);
+});
+```
+
+In `packages/a11y/test/meta.test.ts`, add the guard to `GUARDS` right after the `"suite/not-ready"` line:
+
+```ts
+  "suite/walk-limit": ["e2e/keyboard.spec.ts", "suite\\/walk-limit"],
+```
+
+Write the meta-test line with the Edit tool: it holds a doubled backslash.
+
+- [ ] **Step 2: Run the unit tests to see the meta-tests fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts`, twice: `keyboard/focus-dropped has no fail.html`, and `suite/walk-limit: e2e/keyboard.spec.ts` (the file does not exist yet, so the read throws ENOENT). The rules tests pass.
+
+- [ ] **Step 3: Write the fixture pages**
+
+`packages/a11y/fixtures/site/keyboard/focus-dropped/fail.html` (a menu button that blurs itself on Tab):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Focus dropped, fail</title></head>
+  <body>
+    <main>
+      <h1>Meny</h1>
+      <p>
+        <a href="/">Forside</a>
+        <button id="menu" type="button">Meny</button>
+        <a href="/kontakt">Kontakt</a>
+      </p>
+    </main>
+    <script>
+      // A menu button that closes its menu on Tab and blurs itself, so
+      // focus falls back to the page.
+      document.querySelector("#menu").addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        event.currentTarget.blur();
+      });
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/focus-dropped/pass.html` (a roving tabindex, Review Focus 2):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Focus dropped, pass</title></head>
+  <body>
+    <main>
+      <h1>Faner</h1>
+      <p><a href="/">Forside</a></p>
+      <div role="tablist" aria-label="Tema">
+        <button id="tab-1" role="tab" type="button" aria-selected="true" tabindex="0">Mørk</button>
+        <button id="tab-2" role="tab" type="button" aria-selected="false" tabindex="-1">Lys</button>
+        <button id="tab-3" role="tab" type="button" aria-selected="false" tabindex="-1">System</button>
+      </div>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+    <script>
+      // A roving tabindex: one tab is a stop, and the arrow keys move
+      // between the tabs.
+      const tabs = [...document.querySelectorAll('[role="tab"]')];
+      for (const tab of tabs) {
+        tab.addEventListener("keydown", (event) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+          if (!step) return;
+          event.preventDefault();
+          const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+          for (const other of tabs) {
+            other.tabIndex = other === next ? 0 : -1;
+            other.setAttribute("aria-selected", String(other === next));
+          }
+          next.focus();
+        });
+      }
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/walk-limit.html` (the guard page: more stops than one walk takes; a page at the top of the site, since `fixtures/site/<group>/<name>` folders must be rules):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Walk limit</title></head>
+  <body>
+    <main>
+      <h1>Mange knapper</h1>
+      <div id="many"></div>
+    </main>
+    <script>
+      // More stops than one walk takes.
+      const many = document.querySelector("#many");
+      for (let n = 1; n <= 520; n++) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `Knapp ${n}`;
+        many.append(button);
+      }
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/redirect-on-key.html` (30 links, so the walk is still running when the redirect lands):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Redirect on key</title></head>
+  <body>
+    <main>
+      <h1>Videre</h1>
+      <div id="links"></div>
+    </main>
+    <script>
+      // A client router that sends the page on at the first key press.
+      const links = document.querySelector("#links");
+      for (let n = 1; n <= 30; n++) links.insertAdjacentHTML("beforeend", `<a href="/">Lenke ${n}</a> `);
+      addEventListener("keydown", () => location.replace("/"), { once: true });
+    </script>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the unit tests**
+
+`packages/a11y/test/keyboard.test.ts`:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  keyboardRules,
+  type Stop,
+  type Walk,
+  type WalkEvent,
+  walkFindings,
+} from "../src/checks/keyboard.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import type { Box } from "../src/inpage.ts";
+
+const box = (x: number, y: number, width = 100, height = 20): Box => ({ x, y, width, height });
+
+// A link stop in a column, 40 px below the one before it.
+const stop = (index: number, over: Partial<Stop> = {}): Stop => ({
+  index,
+  kind: "element",
+  hasFocus: true,
+  target: `#s${index}`,
+  role: "link",
+  box: box(0, index * 40),
+  previousBox: null,
+  tabindex: null,
+  textField: false,
+  hiddenAttribute: false,
+  fixed: false,
+  inDialog: false,
+  ...over,
+});
+
+const walkOf = (stops: Stop[], events: WalkEvent[] = []): Walk => ({
+  stops,
+  events,
+  presses: stops.length + 1,
+  width: 1280,
+});
+
+// Each stop's previousBox is the box of the stop before it, as the walk reads it.
+const chained = (stops: Stop[]): Stop[] =>
+  stops.map((one, at) => ({ ...one, previousBox: stops[at - 1]?.box ?? null }));
+
+const ctx = (primary: boolean): CheckContext => ({
+  where: "/",
+  lang: "nb",
+  theme: "dark",
+  primary,
+});
+
+test("a dropped focus is one house finding on the stop before it", () => {
+  const walk = walkOf(
+    [stop(1), stop(2, { role: "button" }), stop(3)],
+    [
+      { kind: "dropped", after: 2 },
+      { kind: "dropped", after: 2 },
+    ],
+  );
+  const findings = walkFindings(walk, "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/focus-dropped", "house", "#s2"]],
+  );
+  assert.match(findings[0]?.message ?? "", /^After this button, the next Tab sent focus back/);
+});
+
+test("focus dropped before the first stop is a finding on the page itself", () => {
+  const findings = walkFindings(walkOf([stop(1)], [{ kind: "dropped", after: 0 }]), "/");
+  assert.deepEqual(
+    findings.map((found) => found.target),
+    ["body"],
+  );
+  assert.match(findings[0]?.message ?? "", /^The first Tab sent focus back/);
+});
+
+test("a walk with no events and plain stops has no findings", () => {
+  assert.deepEqual(walkFindings(walkOf(chained([stop(1), stop(2), stop(3)])), "/"), []);
+});
+
+test("the keyboard group's rules are the same in every theme", () => {
+  assert.deepEqual(keyboardRules(ctx(true)), ["keyboard/focus-dropped"]);
+  assert.deepEqual(keyboardRules(ctx(false)), ["keyboard/focus-dropped"]);
+});
+```
+
+- [ ] **Step 5: Write the fixture-suite tests**
+
+`packages/a11y/e2e/keyboard.spec.ts` (write it with the Write tool: it holds regular expressions):
+
+```ts
+import { expect, type Page, test } from "@playwright/test";
+import { checkKeyboard, WALK_LIMIT, type Walk, walkPage } from "../src/checks/keyboard.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers } from "../src/inpage.ts";
+import { assertOnRoute } from "../src/route.ts";
+import { type Finding, RunError } from "../src/rules.ts";
+
+const ctx = (): CheckContext => ({ where: "/fixture", lang: "nb", theme: "dark", primary: true });
+
+async function open(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await installPageHelpers(page);
+}
+
+async function findingsOn(page: Page, path: string): Promise<Finding[]> {
+  await open(page, path);
+  return checkKeyboard(page, ctx());
+}
+
+async function rulesOn(page: Page, path: string): Promise<string[]> {
+  return [...new Set((await findingsOn(page, path)).map((found) => found.rule))];
+}
+
+// The page's walk, with each stop as "index target".
+async function walkOn(page: Page): Promise<{ stops: string[]; walk: Walk }> {
+  const { walk } = await walkPage(page, "/fixture");
+  return { stops: walk.stops.map((stop) => `${stop.index} ${stop.target}`), walk };
+}
+
+const RULES_HERE = ["keyboard/focus-dropped"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/fail`)).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("focus that falls back to the page is dropped after the stop that let it go, and the walk goes on", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/fail");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual([
+    "1 body > main > p > a:nth-of-type(1)",
+    "2 #menu",
+    "3 body > main > p > a:nth-of-type(2)",
+  ]);
+  expect(walk.events).toEqual([{ kind: "dropped", after: 2 }]);
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["keyboard/focus-dropped", "house", "#menu"],
+  ]);
+  expect(findings[0]?.message).toMatch(/^After this button, the next Tab sent focus back/);
+});
+
+test("a roving tabindex widget is one stop, and the next Tab leaves it", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual([
+    "1 body > main > p:nth-of-type(1) > a",
+    "2 #tab-1",
+    "3 body > main > p:nth-of-type(2) > a",
+  ]);
+  expect(walk.events).toEqual([]);
+});
+
+test("the walk ends when focus leaves the page, with no element left focused and the scroll put back", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  const { walk } = await walkOn(page);
+  // One Tab per stop, and one more that leaves the page.
+  expect(walk.presses).toBe(walk.stops.length + 1);
+  expect(walk.width).toBe(1280);
+  expect(
+    await page.evaluate(() => [document.activeElement === document.body, scrollX, scrollY]),
+  ).toEqual([true, 0, 0]);
+});
+
+test("an iframe that holds focus is one stop, and the walk goes on after it", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<iframe id="frame" title="Kart" srcdoc="<button>En</button><button>To</button>"></iframe><p><a id="last" href="/">Siste</a></p>',
+      );
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #frame", "5 #last"]);
+  expect(walk.stops.find((stop) => stop.target === "#frame")?.kind).toBe("frame");
+});
+
+test("suite/walk-limit: a page with more stops than one walk takes stops the walk as a run error", async ({
+  page,
+}) => {
+  await open(page, "/walk-limit");
+  const failure = await walkPage(page, "/walk-limit").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(RunError);
+  expect((failure as RunError).rule).toBe("suite/walk-limit");
+  expect((failure as RunError).message).toMatch(
+    /^suite\/walk-limit: \/walk-limit: the keyboard walk pressed keys 500 times, saw 500 stops and never reached the end of the page\. A page with this many stops is too long for one walk\./,
+  );
+  expect(WALK_LIMIT).toBe(500);
+});
+
+test("a frame the Tab key cannot leave ends in suite/walk-limit, naming the frame", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        `<iframe id="frame" title="Kart" srcdoc="<button>Inne</button><script>addEventListener('keydown', (event) => { if (event.key === 'Tab') event.preventDefault(); }, true)</script>"></iframe>`,
+      );
+  });
+  const failure = await walkPage(page, "/frame").catch((error: unknown) => error);
+  expect((failure as RunError).rule).toBe("suite/walk-limit");
+  expect((failure as RunError).message).toMatch(
+    /saw 4 stops and never reached the end of the page\. The frame #frame held focus for the last \d+ presses, and what is inside a frame is not checked\./,
+  );
+});
+
+test("a client redirect that lands during the walk fails the route on its URL, naming the group", async ({
+  page,
+}) => {
+  await open(page, "/redirect-on-key");
+  // The walk breaks on the page that went away, or reads the new one.
+  const failure = await walkPage(page, "/redirect-on-key").then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await expect(assertOnRoute(page, "/redirect-on-key", "keyboard", failure)).rejects.toThrow(
+    "ward-a11y: /redirect-on-key ended on / while the keyboard check ran. A listed route must stay on its own URL.",
+  );
+});
+```
+
+The `WALK_LIMIT` line pins the spec's number. When "Measured on Linux" changes the constant, this regular expression and that line change with it.
+
+In `packages/a11y/e2e/ready.spec.ts`, replace the two imports from `../src/route.ts` and `../src/rules.ts`:
+
+```ts
+import { assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
+import { type Finding, oneLine } from "../src/rules.ts";
+```
+
+with:
+
+```ts
+import { assertOnRoute, assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
+import { type Finding, oneLine, RunError } from "../src/rules.ts";
+```
+
+and append:
+
+```ts
+test("a run error from inside a check group passes through with its rule", async ({ page }) => {
+  const thrown = new RunError("suite/walk-limit", "/a: the keyboard walk pressed keys 500 times.");
+  const check = {
+    name: "keyboard",
+    everyTheme: true,
+    run: async (): Promise<Finding[]> => {
+      throw thrown;
+    },
+  };
+  const failure = await runCheck(check, page, ctx, "/a").catch((error: unknown) => error);
+  expect(failure).toBe(thrown);
+});
+
+test("a group that leaves the route's URL fails the route, naming the group and where it landed", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await assertOnRoute(page, "/", "axe");
+  await page.evaluate(() => history.replaceState(null, "", "/elsewhere"));
+  await expect(assertOnRoute(page, "/", "axe")).rejects.toThrow(
+    "ward-a11y: / ended on /elsewhere while the axe check ran. A listed route must stay on its own URL.",
+  );
+  // A hash is no new route.
+  await page.evaluate(() => history.replaceState(null, "", "/#main"));
+  await assertOnRoute(page, "/", "axe");
+});
+```
+
+- [ ] **Step 6: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/keyboard.test.ts` cannot load `../src/checks/keyboard.ts`; the meta-tests now pass.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts e2e/ready.spec.ts`
+Expected: FAIL. `e2e/keyboard.spec.ts` errors with a module-not-found error for `../src/checks/keyboard.ts`, and `e2e/ready.spec.ts` errors on the missing export `assertOnRoute`.
+
+- [ ] **Step 7: Read the stop in the page**
+
+In `packages/a11y/src/inpage.ts`, add these two interfaces right above `export interface PageHelpers {`:
+
+```ts
+// A box in viewport coordinates.
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// Where focus is, as the keyboard walk reads it after a key press.
+export interface StopRead {
+  // element: an element of the page has focus. body: nothing has, and
+  // hasFocus tells focus that fell back to the page (true) from focus that
+  // left it for the browser (false). frame: focus is inside an iframe, which
+  // the walk does not enter, so the page's active element is the iframe.
+  kind: "element" | "body" | "frame";
+  hasFocus: boolean;
+  // selector() of the element, or "body".
+  target: string;
+  // What the element is, in plain words for a message: "link", "button".
+  role: string;
+  // The box the element shows, or null when it renders none.
+  box: Box | null;
+  // The box of the stop before it, read in the same call, so a scroll
+  // between two reads moves both boxes the same way. Null when there is no
+  // stop before it or that element is gone.
+  previousBox: Box | null;
+  // The tabindex attribute as the browser parses it, or null when it is
+  // absent or not a number.
+  tabindex: number | null;
+  // An input that takes typed text, a textarea or a contenteditable element.
+  textField: boolean;
+  // The element or an ancestor has the hidden attribute, and the element
+  // renders anyway because an author display rule overrides it.
+  hiddenAttribute: boolean;
+  // The element or an ancestor is position: fixed or sticky.
+  fixed: boolean;
+  // The element is inside an open modal: a dialog opened with showModal(),
+  // or an element with aria-modal="true".
+  inDialog: boolean;
+}
+```
+
+In `PageHelpers`, add as its first two members:
+
+```ts
+  readStop(previous?: string): StopRead;
+  keyPrevented(): boolean;
+```
+
+Inside `pageHelpers()`, right above its `return {`, add this block (write it with the Edit tool: it holds regular expressions):
+
+```ts
+  // The last keydown the page saw, kept by a listener on window in the
+  // capture phase, which runs before any handler on an element. Whether a
+  // handler canceled the key is read off the event after dispatch, so a
+  // handler that also stops propagation is still seen. A page listener on
+  // window that was added first and stops the event leaves nothing here,
+  // and the key counts as not canceled.
+  let lastKey: KeyboardEvent | null = null;
+  addEventListener(
+    "keydown",
+    (event) => {
+      lastKey = event;
+    },
+    true,
+  );
+  function keyPrevented(): boolean {
+    const prevented = lastKey?.defaultPrevented ?? false;
+    lastKey = null;
+    return prevented;
+  }
+
+  // The words a message uses for a stop: its ARIA role when it has one I
+  // know, or what its tag is.
+  const ROLE_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    combobox: "combo box",
+    gridcell: "grid cell",
+    link: "link",
+    menuitem: "menu item",
+    menuitemcheckbox: "menu item",
+    menuitemradio: "menu item",
+    option: "option",
+    radio: "radio button",
+    searchbox: "search field",
+    slider: "slider",
+    spinbutton: "number field",
+    switch: "switch",
+    tab: "tab",
+    textbox: "text field",
+    treeitem: "tree item",
+  };
+  const INPUT_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    color: "color picker",
+    date: "date field",
+    "datetime-local": "date field",
+    file: "file picker",
+    image: "button",
+    month: "date field",
+    radio: "radio button",
+    range: "slider",
+    reset: "button",
+    submit: "button",
+    time: "time field",
+    week: "date field",
+  };
+  const TAG_WORDS: Record<string, string> = {
+    a: "link",
+    area: "link",
+    audio: "audio player",
+    button: "button",
+    frame: "frame",
+    iframe: "frame",
+    select: "select menu",
+    summary: "summary",
+    textarea: "text field",
+    video: "video",
+  };
+  function roleOf(el: Element): string {
+    const role = (el.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+    const word = ROLE_WORDS[role];
+    if (word) return word;
+    if (el instanceof HTMLInputElement) return INPUT_WORDS[el.type] ?? "text field";
+    const tag = TAG_WORDS[el.localName];
+    if (tag) return tag;
+    return el instanceof HTMLElement && el.isContentEditable ? "text field" : "element";
+  }
+
+  // The input types that take typed text and show a caret.
+  const TEXT_TYPES = ["text", "search", "email", "tel", "url", "password", "number"];
+  const takesText = (el: Element): boolean =>
+    (el instanceof HTMLInputElement && TEXT_TYPES.includes(el.type)) ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable);
+
+  // The box an element shows, or null when it has no area.
+  function boxOf(el: Element): Box | null {
+    const rect = el.getBoundingClientRect();
+    if (rect.width * rect.height === 0) return null;
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  // Where focus is now. Focus inside a shadow root shows as its host, which
+  // the walk counts as one stop, as it does a frame.
+  function readStop(previous?: string): StopRead {
+    const el = document.activeElement;
+    const hasFocus = document.hasFocus();
+    const before = previous ? document.querySelector(previous) : null;
+    const previousBox = before ? boxOf(before) : null;
+    if (!el || el === document.body || el === document.documentElement) {
+      return {
+        kind: "body",
+        hasFocus,
+        target: "body",
+        role: "page",
+        box: null,
+        previousBox,
+        tabindex: null,
+        textField: false,
+        hiddenAttribute: false,
+        fixed: false,
+        inDialog: false,
+      };
+    }
+    return {
+      kind: el.localName === "iframe" || el.localName === "frame" ? "frame" : "element",
+      hasFocus,
+      target: selector(el),
+      role: roleOf(el),
+      box: boxOf(el),
+      previousBox,
+      tabindex: null,
+      textField: takesText(el),
+      hiddenAttribute: false,
+      fixed: false,
+      inDialog: el.closest('dialog:modal, [aria-modal="true"]') !== null,
+    };
+  }
+
+```
+
+Add `readStop,` and `keyPrevented,` as the first two entries of the object `pageHelpers()` returns.
+
+Near the end of the file, replace:
+
+```ts
+const contextDestroyed = (error: unknown): boolean =>
+```
+
+with:
+
+```ts
+export const contextDestroyed = (error: unknown): boolean =>
+```
+
+- [ ] **Step 8: Write the walk**
+
+`packages/a11y/src/checks/keyboard.ts`:
+
+```ts
+import type { Page } from "@playwright/test";
+import { restoreAfter, type StopRead } from "../inpage.ts";
+import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
+import { settle, VIEWPORT } from "./layout.ts";
+import type { CheckContext } from "./types.ts";
+
+// The most key presses one walk makes before it stops with suite/walk-limit.
+// My number until the Linux run measures a real site.
+export const WALK_LIMIT = 500;
+
+// A stop the walk met. Index 0 is the focus at load, recorded only when an
+// element had it; the stops a key reached count on from 1, in the order the
+// walk met them, with no gaps.
+export interface Stop extends StopRead {
+  index: number;
+}
+
+export type WalkEvent =
+  // Focus fell back to the page after the stop with this index.
+  { kind: "dropped"; after: number };
+
+export interface Walk {
+  stops: Stop[];
+  events: WalkEvent[];
+  presses: number;
+  width: number;
+}
+
+// Runs while the stop holds focus, after the walk read it.
+export type StopHook = (page: Page, stop: Stop) => Promise<Finding[]>;
+
+// A stop that held focus over this many presses (a frame the Tab key cannot
+// leave) is named when the walk runs out of presses.
+const HELD_LONG = 20;
+
+// Sends one key, waits one macrotask so a handler that moves focus in a
+// setTimeout(0) is seen, and reads where focus is, in one round trip.
+// previous names the stop before, whose box is read in the same call.
+async function pressAndRead(
+  page: Page,
+  key: string,
+  previous: string | undefined,
+): Promise<{ stop: StopRead; prevented: boolean }> {
+  await page.keyboard.press(key);
+  return page.evaluate(
+    (before) =>
+      new Promise<{ stop: StopRead; prevented: boolean }>((resolve, reject) => {
+        setTimeout(() => {
+          // A read that throws (a client redirect took the helpers away)
+          // fails the call instead of leaving it waiting.
+          try {
+            const helpers = globalThis.__wardA11y;
+            resolve({ stop: helpers.readStop(before), prevented: helpers.keyPrevented() });
+          } catch (error) {
+            reject(error);
+          }
+        }, 0);
+      }),
+    previous,
+  );
+}
+
+// Moves the point the next Tab starts from to the top of the document. A
+// throwaway element at the start of body takes focus and is removed; a blur
+// alone leaves the point at the element that had focus.
+async function toTop(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const mark = document.createElement("span");
+    mark.tabIndex = -1;
+    document.body.prepend(mark);
+    mark.focus({ preventScroll: true });
+    mark.remove();
+  });
+}
+
+function walkLimit(walk: Walk, where: string, held: number): RunError {
+  const last = walk.stops.at(-1);
+  const holder =
+    last !== undefined && held >= HELD_LONG
+      ? ` The ${last.role} ${last.target} held focus for the last ${held} presses${last.kind === "frame" ? ", and what is inside a frame is not checked" : ""}. Check that Tab can leave it.`
+      : ` A page with this many stops is too long for one walk. A list that the arrow keys move through, such as a tab list or a menu, takes one stop.`;
+  return new RunError(
+    "suite/walk-limit",
+    oneLine(
+      `${where}: the keyboard walk pressed keys ${WALK_LIMIT} times, saw ${plural(walk.stops.length, "stop")} and never reached the end of the page.${holder}`,
+    ),
+  );
+}
+
+// The walk itself. It records a stop each time focus reaches an element it
+// has not seen since it last started over, and runs the hooks on it.
+async function walkFrom(
+  page: Page,
+  where: string,
+  hooks: StopHook[],
+  walk: Walk,
+  findings: Finding[],
+): Promise<void> {
+  let next = 0;
+  // The stops so far, by target, with their place in walk.stops: a revisit
+  // among them is a cycle.
+  const seen = new Map<string, number>();
+  // How many presses in a row focus stayed on the last stop.
+  let held = 0;
+
+  const add = async (read: StopRead): Promise<void> => {
+    const stop: Stop = { ...read, index: next++ };
+    seen.set(stop.target, walk.stops.length);
+    walk.stops.push(stop);
+    held = 0;
+    for (const hook of hooks) findings.push(...(await hook(page, stop)));
+  };
+  const press = (key: string): Promise<{ stop: StopRead; prevented: boolean }> => {
+    if (walk.presses >= WALK_LIMIT) throw walkLimit(walk, where, held);
+    walk.presses++;
+    return pressAndRead(page, key, walk.stops.at(-1)?.target);
+  };
+
+  // Where focus is when the walk starts. The first walk of a route test
+  // starts at load, where an open modal already holds focus.
+  const start = await page.evaluate(() => globalThis.__wardA11y.readStop());
+  if (start.kind === "body") {
+    next = 1;
+    await toTop(page);
+  } else {
+    await add(start);
+  }
+
+  for (;;) {
+    const { stop: read, prevented } = await press("Tab");
+    const last = walk.stops.at(-1);
+    if (read.kind === "body") {
+      if (read.hasFocus) {
+        walk.events.push({ kind: "dropped", after: last?.index ?? 0 });
+        continue;
+      }
+      // Focus left the page, so the walk is complete.
+      return;
+    }
+    if (last !== undefined && read.target === last.target) {
+      // Focus moved inside the stop, without the page canceling Tab: a
+      // frame, the parts of a date field, a shadow root. One stop.
+      if (read.kind === "frame" || !prevented) {
+        held++;
+        continue;
+      }
+      // Stuck: the page canceled Tab on this stop. The walk ends here.
+      return;
+    }
+    if (seen.has(read.target)) {
+      // A cycle: focus came back to a stop before the end. The walk ends here.
+      return;
+    }
+    await add(read);
+  }
+}
+
+// Walks the page with the Tab key from where focus is now, or from the top
+// when nothing has focus. Puts back the scroll position it found and leaves
+// no element focused. Throws suite/walk-limit after WALK_LIMIT presses.
+export async function walkPage(
+  page: Page,
+  where: string,
+  hooks: StopHook[] = [],
+): Promise<{ walk: Walk; findings: Finding[] }> {
+  const { x, y } = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  const walk: Walk = {
+    stops: [],
+    events: [],
+    presses: 0,
+    width: page.viewportSize()?.width ?? VIEWPORT.width,
+  };
+  const findings: Finding[] = [];
+  await restoreAfter(
+    () => walkFrom(page, where, hooks, walk, findings),
+    async () => {
+      await page.evaluate(
+        ({ left, top }) => {
+          (document.activeElement as HTMLElement | null)?.blur();
+          scrollTo(left, top);
+        },
+        { left: x, top: y },
+      );
+      await settle(page);
+    },
+  );
+  return { walk, findings };
+}
+
+// The findings the walk itself shows, without the hooks'. One finding per
+// rule and element, even when the walk met the element twice.
+export function walkFindings(walk: Walk, where: string): Finding[] {
+  const out = new Map<string, Finding>();
+  const add = (rule: RuleId, target: string, message: string): void => {
+    const key = `${rule} ${target}`;
+    if (!out.has(key)) out.set(key, finding(rule, where, target, message));
+  };
+  const byIndex = new Map(walk.stops.map((stop) => [stop.index, stop]));
+
+  for (const event of walk.events) {
+    const stop = byIndex.get(event.after);
+    add(
+      "keyboard/focus-dropped",
+      stop?.target ?? "body",
+      stop
+        ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
+        : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
+    );
+  }
+  return [...out.values()];
+}
+
+const WALK_RULES = ["keyboard/focus-dropped"];
+
+// The rule ids the keyboard group runs in this theme.
+export function keyboardRules(_ctx: CheckContext): readonly string[] {
+  return WALK_RULES;
+}
+
+// The keyboard group: the walk at 1280 px. It runs in every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where);
+  return [...findings, ...walkFindings(walk, ctx.where)];
+}
+```
+
+- [ ] **Step 9: Wire the group into the route test**
+
+In `packages/a11y/src/route.ts`, add the import next to the other check imports:
+
+```ts
+import { checkKeyboard, keyboardRules } from "./checks/keyboard.ts";
+```
+
+and replace the import from `./inpage.ts` with:
+
+```ts
+import { contextDestroyed, installPageHelpers, pageState, readPage } from "./inpage.ts";
+```
+
+In the `Check` interface, replace:
+
+```ts
+  rules?: readonly string[];
+```
+
+with:
+
+```ts
+  // A function gives the ids for the theme: the keyboard group's skip-link
+  // probe runs in the primary theme only.
+  rules?: readonly string[] | ((ctx: CheckContext) => readonly string[]);
+```
+
+In the comment above `runCheck`, replace:
+
+```ts
+// error kept as its cause. `shown` is the route already through oneLine.
+```
+
+with:
+
+```ts
+// error kept as its cause. A run error (suite/walk-limit) passes through as
+// it is, so it keeps its rule and stays a run error. `shown` is the route
+// already through oneLine.
+```
+
+and make the first line of its `catch` block:
+
+```ts
+    if (error instanceof RunError) throw error;
+```
+
+Keep the rest of the `catch` block as Task 1 left it.
+
+Right below `runCheck`, add:
+
+```ts
+// After a check group: a client redirect that landed while the group ran
+// fails the route in my own words, naming the group. When the group threw
+// because its page went away, the new page's URL may not be in yet, so the
+// check waits up to 2 s for the URL to change. Any other error, or none,
+// is compared with the URL as it is.
+export async function assertOnRoute(
+  page: Page,
+  where: string,
+  group: string,
+  error?: unknown,
+): Promise<void> {
+  if (error !== undefined && contextDestroyed(error)) {
+    await page
+      .waitForURL((url) => routeOfUrl(url.href) !== where, { timeout: 2000 })
+      .catch(() => undefined);
+  }
+  const landed = routeOfUrl(page.url());
+  if (landed === where) return;
+  throw new Error(
+    oneLine(
+      `ward-a11y: ${where} ended on ${landed} while the ${group} check ran. A listed route must stay on its own URL.`,
+    ),
+    error === undefined ? undefined : { cause: error },
+  );
+}
+```
+
+Replace the comment above `CHECKS` and add the keyboard entry between axe and layout, so the head of the file's check list reads:
+
+```ts
+// The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
+// goes first, because a screenshot with animations disabled changes what
+// getAnimations() returns. The keyboard walk runs in every theme. Layout
+// resizes the page and puts back the size it found before the route test
+// counts its tab stops for the last time, right before forms.
+const CHECKS: Check[] = [
+  { name: "motion", everyTheme: false, run: checkMotion },
+  { name: "structure", everyTheme: false, run: checkStructure },
+  {
+    name: "axe",
+    everyTheme: true,
+    rules: AXE_RULES.map((id) => `axe/${id}`),
+    run: (page, ctx) => checkAxe(page, ctx),
+  },
+  { name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard },
+  { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
+  { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
+];
+```
+
+Right below `rulesOf`, add:
+
+```ts
+// The rule ids a group ran in this theme.
+const rulesFor = (check: Check, ctx: CheckContext): readonly string[] =>
+  typeof check.rules === "function" ? check.rules(ctx) : (check.rules ?? rulesOf(check.name));
+```
+
+In `checkRoute`'s loop, replace:
+
+```ts
+      findings.push(...(await runCheck(check, page, ctx, shown)));
+      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      ran.push(...(check.rules ?? rulesOf(check.name)));
+```
+
+with:
+
+```ts
+      // A client redirect that lands while a group reads the page breaks the
+      // read. The route then fails on its URL, in my words, naming the group.
+      const found = await runCheck(check, page, ctx, shown).catch(async (error: unknown) => {
+        await assertOnRoute(page, where, check.name, error);
+        throw error;
+      });
+      await assertOnRoute(page, where, check.name);
+      findings.push(...found);
+      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      ran.push(...rulesFor(check, ctx));
+```
+
+The URL check after the loop stays: it covers a route whose `structure/main` finding skipped every group.
+
+- [ ] **Step 10: Run the keyboard tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/rules.ts src/route.ts src/checks/keyboard.ts e2e/keyboard.spec.ts e2e/ready.spec.ts test/keyboard.test.ts test/rules.test.ts test/meta.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts e2e/ready.spec.ts`
+Expected: `npm test` all pass. The e2e run passes: the 9 keyboard tests (the walk-limit one takes 8 to 9 s) and every ready test, the 2 new ones included.
+
+If a failing page reports a second rule, fix the page, not the check.
+
+- [ ] **Step 11: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 5 (4 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 11 (9 in `e2e/keyboard.spec.ts`, 2 in `e2e/ready.spec.ts`). `npm run test:a11y` ends with the same `variants ok` count as before: the consumer's pages walk clean in both themes, and `client-redirect` still fails with its own words.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts` and `src/inpage.ts`) and expect no output.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/checks/keyboard.ts packages/a11y/src/route.ts packages/a11y/e2e/keyboard.spec.ts packages/a11y/e2e/ready.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/test/meta.test.ts packages/a11y/fixtures/site/keyboard packages/a11y/fixtures/site/walk-limit.html packages/a11y/fixtures/site/redirect-on-key.html
+git commit -m "Add the keyboard walk with keyboard/focus-dropped and suite/walk-limit, pass run errors through runCheck, and check the route's URL after every group"
+```
+
+---
+
+### Task 4: Traps
+
+Stuck or cycling is not yet a trap. WCAG 2.1.2 lets a component hold focus as long as a standard key gets out, and its own example is a modal that cycles Tab and closes on Escape. So when Tab is stuck (the same element twice, the Tab press canceled) or cycles (a stop met again before the end), the walk tries Shift+Tab, Escape, ArrowDown, ArrowRight, ArrowUp and ArrowLeft, in that order, and the first key that moves focus out of the stuck element or the cycle wins:
+
+- **Shift+Tab** gets out backwards. That is no finding (call 2), but a Tab from the stop before the component would only enter it again. So the walk asks `nextInDomOrder()` for the first element after the component, focuses it with `el.focus()` from the page, records `jumped`, and goes on. With nothing after it, the walk records `escaped` and ends.
+- **Escape that leaves `<body>` focused with `hasFocus()` true** closed a modal that held focus from the start (call 6). The walk records `restarted`, moves the starting point to the top of the document and walks the page behind it.
+- **Any other key** that lands on an element records `escaped`, and the walk goes on from there.
+- **None of them**: `trap`, the finding `keyboard/trap` (WCAG 2.1.2) on the stuck element or the cycle's first stop, and the walk ends, since it cannot go on.
+
+The walk remembers every set it got out of. Meeting one again later, it jumps past without pressing the keys again, so a menu whose Escape sends focus back to its opener cannot loop.
+
+A native `<dialog>` opened with `showModal()` at load behaves another way (Writer notes, p2): Tab runs through it and out of the page, and the page behind it is inert, so the walk ends having seen only the dialog. So when the walk ends and a stop since its last start was in an open modal that is still open, it presses Escape once. If that closes the modal, the walk records `restarted` and walks the page.
+
+Any key but Tab may close a dialog or move a widget, and that changes the tab-stop count the route test compares at the end (call 7). The group sets `ctx.changedPage` when its walk recorded any event but `dropped`, and the route test counts the tab stops again after that group. Without it, a page that opens with a cookie dialog fails every route as `suite/not-ready` (Review Focus 1). The consumer variant `modal-at-load` pins that on the real path.
+
+**Files:**
+- Create: `packages/a11y/fixtures/site/keyboard/trap/fail.html`, `packages/a11y/fixtures/site/keyboard/trap/pass.html`, `packages/a11y/fixtures/site/keyboard/trap/native.html`
+- Modify: `packages/a11y/src/rules.ts` (the rule), `packages/a11y/src/checks/types.ts` (`changedPage`), `packages/a11y/src/inpage.ts` (`nextInDomOrder`), `packages/a11y/src/checks/keyboard.ts`, `packages/a11y/src/route.ts` (the count after a group that changed the page), `packages/a11y/fixtures/variants.mjs` (`modal-at-load`)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/keyboard.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 3 produced; `readPage` and `pageState` in `src/route.ts`.
+- Produces, in `src/checks/types.ts`: `CheckContext.changedPage?: boolean`.
+- Produces, in `src/inpage.ts`: `PageHelpers.nextInDomOrder(after: string): string | null`, the `selector()` of the first element after the one `after` names, in document order, not inside it, rendered, enabled and with a `tabIndex` of 0 or more.
+- Produces, from `src/checks/keyboard.ts`: the full `WalkEvent` union (`dropped`, `trap { at; tried }`, `escaped { key; at }`, `jumped { from; to }`, `restarted { after }`); `walkPage` handles stuck and cycling focus, the jump, both restarts and remembered sets; `walkFindings` reports `keyboard/trap`; `keyboardRules` returns `["keyboard/focus-dropped", "keyboard/trap"]`; `checkKeyboard` sets `ctx.changedPage` and writes each jump to the test's log on one line.
+- Produces, in `src/route.ts`: after a group that set `ctx.changedPage`, `stops` is counted again and the flag is cleared.
+- New rule id `keyboard/trap` (WCAG 2.1.2).
+
+- [ ] **Step 1: Add the rule and its unit test**
+
+In `packages/a11y/src/rules.ts`, add the rule to `RULES` after `"keyboard/focus-dropped"`:
+
+```ts
+  "keyboard/trap": { label: "wcag", criterion: "2.1.2", title: "Keyboard focus never gets stuck" },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("keyboard/trap is WCAG 2.1.2 and can be listed", () => {
+  assert.equal(RULES["keyboard/trap"].label, "wcag");
+  assert.equal(RULES["keyboard/trap"].criterion, "2.1.2");
+  assert.equal(canBaseline("keyboard/trap"), true);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `keyboard/trap has no fail.html`. The new rules test passes.
+
+- [ ] **Step 3: Write the fixture pages**
+
+`packages/a11y/fixtures/site/keyboard/trap/fail.html` (an editor that cancels Tab, Shift+Tab, Escape and the arrows):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, fail</title></head>
+  <body>
+    <main>
+      <h1>Kode</h1>
+      <p><a href="/">Forside</a></p>
+      <div id="editor" role="textbox" aria-label="Kode" aria-multiline="true" tabindex="0">let x = 1;</div>
+      <p><a href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // An editor that keeps every key: Tab, Shift+Tab, Escape and the arrows.
+      document.querySelector("#editor").addEventListener("keydown", (event) => {
+        event.preventDefault();
+      });
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/trap/pass.html` (a cookie dialog that opens with the page, cycles Tab and closes on Escape, Review Focus 1, and an editor that keeps Tab and lets Shift+Tab out):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, pass</title></head>
+  <body>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #111; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </div>
+    <main>
+      <h1>Kode</h1>
+      <p><a id="before" href="/">Forside</a></p>
+      <div id="editor" role="textbox" aria-label="Kode" aria-multiline="true" tabindex="0">let x = 1;</div>
+      <p><a id="after" href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // A cookie dialog that opens with the page, holds focus, cycles Tab
+      // and closes on Escape.
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+      // An editor that keeps Tab for indenting. Shift+Tab leaves it.
+      document.querySelector("#editor").addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && !event.shiftKey) event.preventDefault();
+      });
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/trap/native.html` (a native modal at load):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, a native modal at load</title></head>
+  <body>
+    <dialog id="consent" aria-labelledby="consent-title">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </dialog>
+    <main>
+      <h1>Forside</h1>
+      <p><a id="first" href="/">Forside</a> <a id="second" href="/om">Om oss</a></p>
+    </main>
+    <script>
+      document.querySelector("#consent").showModal();
+    </script>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the tests**
+
+In `packages/a11y/test/keyboard.test.ts`, replace the test "the keyboard group's rules are the same in every theme" with:
+
+```ts
+test("the keyboard group's rules are the same in every theme", () => {
+  const walk = ["keyboard/focus-dropped", "keyboard/trap"];
+  assert.deepEqual(keyboardRules(ctx(true)), walk);
+  assert.deepEqual(keyboardRules(ctx(false)), walk);
+});
+```
+
+and append:
+
+```ts
+test("a stuck stop is a WCAG trap on that stop, and a cycle names its first stop", () => {
+  const tried = ["Shift+Tab", "Escape", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"];
+  const stuck = walkFindings(
+    walkOf([stop(1), stop(2, { role: "text field" })], [{ kind: "trap", at: [2], tried }]),
+    "/",
+  );
+  assert.deepEqual(
+    stuck.map((found) => [found.rule, found.label, found.criterion, found.target]),
+    [["keyboard/trap", "wcag", "2.1.2", "#s2"]],
+  );
+  assert.match(
+    stuck[0]?.message ?? "",
+    /^Focus gets stuck on this text field: it cancels the Tab key/,
+  );
+  const cycle = walkFindings(
+    walkOf([stop(1), stop(2), stop(3)], [{ kind: "trap", at: [2, 3], tried }]),
+    "/",
+  );
+  assert.deepEqual(
+    cycle.map((found) => found.target),
+    ["#s2"],
+  );
+  assert.match(cycle[0]?.message ?? "", /^Focus cycles through 2 stops from this link on/);
+});
+
+test("a way out by a key, a jump or a restart is no finding", () => {
+  const walk = walkOf(chained([stop(0), stop(1), stop(2), stop(3), stop(4)]), [
+    { kind: "restarted", after: 1 },
+    { kind: "escaped", key: "Escape", at: [2] },
+    { kind: "jumped", from: 3, to: "#s4" },
+  ]);
+  assert.deepEqual(walkFindings(walk, "/"), []);
+});
+```
+
+In `packages/a11y/e2e/keyboard.spec.ts`, replace the imports from `../src/inpage.ts` and `../src/route.ts`:
+
+```ts
+import { installPageHelpers } from "../src/inpage.ts";
+import { assertOnRoute } from "../src/route.ts";
+```
+
+with:
+
+```ts
+import { installPageHelpers, pageState, readPage } from "../src/inpage.ts";
+import { assertOnRoute, assertStillReady, waitUntilReady } from "../src/route.ts";
+```
+
+replace `const RULES_HERE = ["keyboard/focus-dropped"];` with:
+
+```ts
+const RULES_HERE = ["keyboard/focus-dropped", "keyboard/trap"];
+```
+
+and append:
+
+```ts
+test("a trap no key gets out of ends the walk, with the keys it tried", async ({ page }) => {
+  await open(page, "/keyboard/trap/fail");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 body > main > p:nth-of-type(1) > a", "2 #editor"]);
+  expect(walk.events).toEqual([
+    {
+      kind: "trap",
+      at: [2],
+      tried: ["Shift+Tab", "Escape", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"],
+    },
+  ]);
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.criterion, found.target])).toEqual(
+    [["keyboard/trap", "wcag", "2.1.2", "#editor"]],
+  );
+  expect(findings[0]?.message).toMatch(
+    /^Focus gets stuck on this text field: it cancels the Tab key/,
+  );
+});
+
+test("a dialog at load that cycles Tab and closes on Escape starts the walk over, and a component only Shift+Tab leaves is jumped past", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/pass");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #before", "3 #editor", "4 #after"]);
+  expect(walk.events).toEqual([
+    { kind: "restarted", after: 1 },
+    { kind: "jumped", from: 3, to: "#after" },
+  ]);
+});
+
+test("a native modal at load is closed with Escape once Tab leaves the page, and the page behind it is walked", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/native");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #first", "3 #second"]);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+  expect(await rulesOn(page, "/keyboard/trap/native")).toEqual([]);
+});
+
+test("a component that keeps Tab and lets Escape out is escaped, and the walk goes on from there", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="menu" role="menu" tabindex="0" aria-label="Valg">Valg</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#menu")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "Tab") event.preventDefault();
+      if (event.key === "Escape") document.querySelector<HTMLElement>("#out")?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #menu", "5 #out"]);
+  expect(walk.events).toEqual([{ kind: "escaped", key: "Escape", at: [4] }]);
+});
+
+test("a trap the walk got out of is jumped past when the walk meets it again", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  // Escape sends focus back to the link before the menu, so the next Tab
+  // enters the menu again.
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><a id="opener" href="/">Valg</a></p><div id="menu" role="menu" tabindex="0" aria-label="Valg">Valg</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#menu")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "Tab") event.preventDefault();
+      if (event.key === "Escape") document.querySelector<HTMLElement>("#opener")?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(walk.events.map((event) => event.kind)).toEqual(["escaped", "jumped"]);
+  expect(stops.slice(-4)).toEqual(["5 #menu", "6 #opener", "7 #menu", "8 #out"]);
+});
+
+test("the group marks the page changed when the walk closed a dialog, and the route test's new count holds", async ({
+  page,
+}) => {
+  await page.goto("/keyboard/trap/pass");
+  const stops = await waitUntilReady(page);
+  await installPageHelpers(page);
+  const context = ctx();
+  await checkKeyboard(page, context);
+  expect(context.changedPage).toBe(true);
+  // What runRoute does after a group that set changedPage.
+  const now = (await readPage(page, pageState)).stops;
+  expect(now).toBe(stops - 2);
+  await assertStillReady(page, now, "/fixture");
+  await expect(assertStillReady(page, stops, "/fixture")).rejects.toThrow(/suite\/not-ready/);
+});
+
+test("a walk that pressed only Tab leaves the page unchanged", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/fail");
+  const context = ctx();
+  await checkKeyboard(page, context);
+  expect(context.changedPage).toBeUndefined();
+});
+```
+
+- [ ] **Step 5: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/keyboard.test.ts`: "a stuck stop is a WCAG trap" gets a `keyboard/focus-dropped` finding on `body` (Task 3's `walkFindings` reads every event as a drop), and "a way out by a key" gets two (on `#s1` and on `body`).
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: FAIL. "keyboard/trap: the failing page fails with exactly this rule" gets `[]` (the walk ends at the stuck editor with no event), the pass-page walk ends at stop 1 when the dialog cycles, and the native-modal walk ends after `#reject`.
+
+- [ ] **Step 6: Tell the route test when the page changed on purpose**
+
+In `packages/a11y/src/checks/types.ts`, add to `CheckContext` after `primary`:
+
+```ts
+  // Set by a group that changed the page on purpose (the keyboard walk
+  // pressed Escape and closed a dialog), so the route test counts the tab
+  // stops again after it.
+  changedPage?: boolean;
+```
+
+- [ ] **Step 7: Find the first element after a component**
+
+In `packages/a11y/src/inpage.ts`, add to `PageHelpers` after `keyPrevented(): boolean;`:
+
+```ts
+  nextInDomOrder(after: string): string | null;
+```
+
+Inside `pageHelpers()`, right below `readStop`, add:
+
+```ts
+  // The elements Tab can reach, by tag and attribute. The walk's own reads
+  // decide what really takes focus; this list is only for the jump past a
+  // component that Shift+Tab alone leaves.
+  const FOCUSABLE =
+    'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+  // The first element after the one `after` names, in document order and
+  // not inside it, that Tab could reach: rendered, enabled and not taken
+  // out of the order with a negative tabindex.
+  function nextInDomOrder(after: string): string | null {
+    const from = document.querySelector(after);
+    if (!from) return null;
+    for (const el of document.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      if (from.contains(el)) continue;
+      if (!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (el.tabIndex < 0 || el.matches(":disabled") || !rendered(el)) continue;
+      return selector(el);
+    }
+    return null;
+  }
+```
+
+and add `nextInDomOrder,` to the returned object after `keyPrevented,`.
+
+- [ ] **Step 8: Get out of stuck and cycling focus**
+
+In `packages/a11y/src/checks/keyboard.ts`, replace the `WalkEvent` type:
+
+```ts
+export type WalkEvent =
+  // Focus fell back to the page after the stop with this index.
+  { kind: "dropped"; after: number };
+```
+
+with:
+
+```ts
+export type WalkEvent =
+  // Focus fell back to the page after the stop with this index.
+  | { kind: "dropped"; after: number }
+  // No key moved focus out of these stops, and the walk ended there.
+  | { kind: "trap"; at: number[]; tried: string[] }
+  // This key moved focus out of these stops, and the walk went on.
+  | { kind: "escaped"; key: string; at: number[] }
+  // Only Shift+Tab left the stop with this index, so the walk moved focus
+  // to the first element after it in document order and went on.
+  | { kind: "jumped"; from: number; to: string }
+  // A key closed a modal, and the walk started over from the top.
+  | { kind: "restarted"; after: number };
+```
+
+Right above the comment `// A stop that held focus over this many presses`, add:
+
+```ts
+// The keys the walk tries, in this order, when Tab is stuck or cycles.
+// WCAG 2.1.2 lets a component keep focus when a standard key gets out.
+const ESCAPE_KEYS = ["Shift+Tab", "Escape", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"];
+
+```
+
+Right below `toTop`, add:
+
+```ts
+// Whether a modal is open: a dialog opened with showModal(), or a rendered
+// element with aria-modal="true".
+async function modalOpen(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () =>
+      document.querySelector("dialog:modal") !== null ||
+      [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility()),
+  );
+}
+```
+
+Replace the whole `walkFrom` function, from its comment `// The walk itself.` to its closing brace, with:
+
+```ts
+// The walk itself. It records a stop each time focus reaches an element it
+// has not seen since it last started over, and runs the hooks on it.
+async function walkFrom(
+  page: Page,
+  where: string,
+  hooks: StopHook[],
+  walk: Walk,
+  findings: Finding[],
+): Promise<void> {
+  let next = 0;
+  // The stops since the walk last started over or got out of a trap, by
+  // target, with their place in walk.stops: a revisit among them is a cycle.
+  let seen = new Map<string, number>();
+  // Where in walk.stops the walk last started over.
+  let startedAt = 0;
+  // The trap sets the walk got out of, by target. Meeting one again, it
+  // jumps past without pressing the keys again.
+  const escaped: string[][] = [];
+  // How many presses in a row focus stayed on the last stop.
+  let held = 0;
+
+  const add = async (read: StopRead): Promise<void> => {
+    const stop: Stop = { ...read, index: next++ };
+    seen.set(stop.target, walk.stops.length);
+    walk.stops.push(stop);
+    held = 0;
+    for (const hook of hooks) findings.push(...(await hook(page, stop)));
+  };
+  const press = (key: string): Promise<{ stop: StopRead; prevented: boolean }> => {
+    if (walk.presses >= WALK_LIMIT) throw walkLimit(walk, where, held);
+    walk.presses++;
+    return pressAndRead(page, key, walk.stops.at(-1)?.target);
+  };
+  const restart = async (): Promise<void> => {
+    walk.events.push({ kind: "restarted", after: walk.stops.at(-1)?.index ?? 0 });
+    await toTop(page);
+    seen = new Map();
+    startedAt = walk.stops.length;
+  };
+
+  // Moves focus to the first element after the set in document order that
+  // is not in it, and goes on from there. False when there is none.
+  const jump = async (set: Stop[]): Promise<boolean> => {
+    const targets = set.map((stop) => stop.target);
+    const from = set.at(-1);
+    if (from === undefined) return false;
+    const after = (target: string): Promise<string | null> =>
+      page.evaluate((name) => globalThis.__wardA11y.nextInDomOrder(name), target);
+    let to = await after(from.target);
+    while (to !== null && targets.includes(to)) to = await after(to);
+    if (to === null) return false;
+    const read = await page.evaluate(
+      ({ target, before }) =>
+        new Promise<StopRead>((resolve, reject) => {
+          document.querySelector<HTMLElement>(target)?.focus();
+          setTimeout(() => {
+            try {
+              resolve(globalThis.__wardA11y.readStop(before));
+            } catch (error) {
+              reject(error);
+            }
+          }, 0);
+        }),
+      { target: to, before: from.target },
+    );
+    walk.events.push({ kind: "jumped", from: from.index, to });
+    await add(read);
+    return true;
+  };
+
+  // Stuck or cycling is not yet a trap: WCAG 2.1.2 lets a component keep
+  // focus when a standard key gets out. True when the walk goes on.
+  const getOut = async (set: Stop[]): Promise<boolean> => {
+    const targets = set.map((stop) => stop.target);
+    const at = set.map((stop) => stop.index);
+    if (escaped.some((known) => known.some((target) => targets.includes(target)))) {
+      return jump(set);
+    }
+    for (const key of ESCAPE_KEYS) {
+      const { stop: read } = await press(key);
+      if (read.kind !== "body" && targets.includes(read.target)) continue;
+      escaped.push(targets);
+      // Back out is a way out (my call): the walk jumps past the component,
+      // since a Tab from the stop before it would only enter it again.
+      if (key === "Shift+Tab") {
+        if (await jump(set)) return true;
+        walk.events.push({ kind: "escaped", key, at });
+        return false;
+      }
+      if (read.kind === "body") {
+        // Escape closed a modal that held focus from the start, and focus
+        // fell back to the page: the page behind it is walked from the top.
+        if (read.hasFocus) {
+          await restart();
+          return true;
+        }
+        walk.events.push({ kind: "escaped", key, at });
+        return false;
+      }
+      walk.events.push({ kind: "escaped", key, at });
+      seen = new Map();
+      await add(read);
+      return true;
+    }
+    walk.events.push({ kind: "trap", at, tried: [...ESCAPE_KEYS] });
+    return false;
+  };
+
+  // Where focus is when the walk starts. The first walk of a route test
+  // starts at load, where an open modal already holds focus.
+  const start = await page.evaluate(() => globalThis.__wardA11y.readStop());
+  if (start.kind === "body") {
+    next = 1;
+    await toTop(page);
+  } else {
+    await add(start);
+  }
+
+  for (;;) {
+    const { stop: read, prevented } = await press("Tab");
+    const last = walk.stops.at(-1);
+    if (read.kind === "body") {
+      if (read.hasFocus) {
+        walk.events.push({ kind: "dropped", after: last?.index ?? 0 });
+        continue;
+      }
+      // Focus left the page, so the walk is complete. Unless a native modal
+      // that opened with the page held it: Tab runs through the modal and
+      // out of the page, and the page behind it is inert. Escape closes it,
+      // and the walk starts over on the page behind.
+      const inModal = walk.stops.slice(startedAt).some((stop) => stop.inDialog);
+      if (inModal && (await modalOpen(page))) {
+        await press("Escape");
+        if (!(await modalOpen(page))) {
+          await restart();
+          continue;
+        }
+      }
+      return;
+    }
+    if (last !== undefined && read.target === last.target) {
+      // Focus moved inside the stop, without the page canceling Tab: a
+      // frame, the parts of a date field, a shadow root. One stop.
+      if (read.kind === "frame" || !prevented) {
+        held++;
+        continue;
+      }
+      if (await getOut([last])) continue;
+      return;
+    }
+    const at = seen.get(read.target);
+    if (at === undefined) {
+      await add(read);
+      continue;
+    }
+    if (await getOut(walk.stops.slice(at))) continue;
+    return;
+  }
+}
+```
+
+In `walkFindings`, replace the loop over `walk.events`:
+
+```ts
+  for (const event of walk.events) {
+    const stop = byIndex.get(event.after);
+    add(
+      "keyboard/focus-dropped",
+      stop?.target ?? "body",
+      stop
+        ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
+        : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
+    );
+  }
+```
+
+with:
+
+```ts
+  for (const event of walk.events) {
+    if (event.kind === "dropped") {
+      const stop = byIndex.get(event.after);
+      add(
+        "keyboard/focus-dropped",
+        stop?.target ?? "body",
+        stop
+          ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
+          : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
+      );
+    } else if (event.kind === "trap") {
+      const first = byIndex.get(event.at[0] ?? -1);
+      const cycle = event.at.length > 1;
+      add(
+        "keyboard/trap",
+        first?.target ?? "body",
+        cycle
+          ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${event.tried.join(", ")} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
+          : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${event.tried.join(", ")} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
+      );
+    }
+  }
+```
+
+Replace everything from `const WALK_RULES` to the end of the file with:
+
+```ts
+const WALK_RULES = ["keyboard/focus-dropped", "keyboard/trap"];
+
+// The rule ids the keyboard group runs in this theme.
+export function keyboardRules(_ctx: CheckContext): readonly string[] {
+  return WALK_RULES;
+}
+
+// Writes each jump to the test's log, on one line: the walk moved focus
+// itself there, which no keyboard user can do.
+function logJumps(walk: Walk, where: string): void {
+  for (const event of walk.events) {
+    if (event.kind !== "jumped") continue;
+    const from = walk.stops.find((stop) => stop.index === event.from);
+    console.log(
+      oneLine(
+        `ward-a11y: on ${where}, only Shift+Tab left ${from?.target ?? "a stop"}, so the keyboard walk moved focus to ${event.to} and went on.`,
+      ),
+    );
+  }
+}
+
+// The keyboard group: the walk at 1280 px. It runs in every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
+  return [...findings, ...walkFindings(walk, ctx.where)];
+}
+```
+
+- [ ] **Step 9: Count the tab stops again after a group that changed the page**
+
+In `packages/a11y/src/route.ts`, in `checkRoute`, replace:
+
+```ts
+  const stops = await waitUntilReady(
+```
+
+with:
+
+```ts
+  let stops = await waitUntilReady(
+```
+
+and in the loop, right below the line `if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };`, add:
+
+```ts
+      // A group that changed the page on purpose (the walk closed a dialog
+      // with Escape) has the tab stops counted again, so the groups after it
+      // are compared with the page it left.
+      if (ctx.changedPage) {
+        stops = (await readPage(page, pageState)).stops;
+        ctx.changedPage = false;
+      }
+```
+
+- [ ] **Step 10: Run the keyboard tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/inpage.ts src/route.ts src/checks/types.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: both pass. The e2e run is 18 tests. The trap pass-page tests print one line to the log: `ward-a11y: on /fixture, only Shift+Tab left #editor, so the keyboard walk moved focus to #after and went on.`
+
+- [ ] **Step 11: Add the consumer variant that must pass with a dialog at load**
+
+In `packages/a11y/fixtures/variants.mjs`, add this page above `const day = (offset) =>`:
+
+```js
+// A cookie dialog that opens with the page, holds focus, cycles Tab and
+// closes on Escape. The keyboard walk closes it and starts over, so the page
+// has 2 fewer tab stops after the keyboard group than before: the route must
+// pass, never fail as suite/not-ready.
+const MODAL_AT_LOAD = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+```
+
+and add this entry as the last element of `VARIANTS`:
+
+```js
+  {
+    name: "modal-at-load",
+    files: { "site/about/index.html": MODAL_AT_LOAD },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+```
+
+Write both with the Edit tool: the entry holds regular expressions with backslashes.
+
+Run in `packages/a11y`: `npx biome check --write fixtures/variants.mjs` then `npm run test:a11y -- modal-at-load`
+Expected: `ok   modal-at-load`. To see it guard the recount once, change `if (ctx.changedPage) {` in `checkRoute` to `if (false) {`, run it again (expected: `FAIL modal-at-load`, and the output tail holds `suite/not-ready: /about had 3 tab stops when its checks started and 1 when they ended`: the dialog's two buttons and the link, then the link alone), and put the line back as Step 9 wrote it.
+
+- [ ] **Step 12: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 3 (2 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 9. `npm run test:a11y` ends with the previous `variants ok` count plus 1 (`modal-at-load`).
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts` and `src/inpage.ts`) and expect no output.
+
+- [ ] **Step 13: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/route.ts packages/a11y/src/checks/types.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/keyboard.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/keyboard/trap packages/a11y/fixtures/variants.mjs
+git commit -m "Report keyboard/trap only when Shift+Tab, Escape and the arrows all fail, jump past a component only Shift+Tab leaves, restart after a dialog at load, and count tab stops again after the walk changed the page"
+```
+
+---
+
+### Task 5: The per-stop rules
+
+Four rules read off each stop the walk records: `keyboard/positive-tabindex`, `keyboard/invisible-stop` and `keyboard/hidden-attribute` (house rules), and the `keyboard/order` warning. `readStop()` fills the three fields Task 3 left at `null`, `false`, `false`, and its box now means what the rule needs.
+
+What "renders no box" means, from the probes (Writer notes, p3 and p6): an `<area>` has no client rects, a 0 x 0 bounding box and a computed `display: none`, so its box is its shape on the image that uses its map. A link around a floated image reads 0 x 0 while its image shows 40 x 40, and a `display: contents` element has no box of its own, so an element with no size whose overflow shows takes the box of what it holds. A 0 x 0 button that clips its overflow shows nothing, although its text range measures 23 x 15, so the fallback never runs for an element that clips. A `<summary>` has an ordinary box. Tab skips a `display: contents` link in this Chromium, so it never becomes a stop; the fallback covers a browser that lets it.
+
+`keyboard/order` follows call 4: a stop warns when its box lies wholly above the previous stop's box and does not start to its right, or overlaps it vertically and lies wholly to its left, mirrored when the document's computed `direction` is `rtl`. The walk reads the previous stop's box in the same call as the stop's own (`previousBox`, Contract changes), because focusing a stop scrolls the page and two viewport boxes from two reads would not compare. Skipped: stop 0, a stop or a previous stop that is fixed or sticky, a stop with no box, and the stop after `jumped`, `restarted` or `escaped`, since a key other than the next Tab put focus there.
+
+A stop the walk meets twice (before and after a restart) is one finding per rule: `walkFindings` already keys its findings by rule and target.
+
+**Files:**
+- Create, under `packages/a11y/fixtures/site/keyboard/`: `positive-tabindex/fail.html`, `positive-tabindex/pass.html`, `invisible-stop/fail.html`, `invisible-stop/pass.html`, `hidden-attribute/fail.html`, `hidden-attribute/pass.html`, `order/fail.html`, `order/pass.html`, `order/rtl.html`
+- Modify: `packages/a11y/src/rules.ts` (four rules), `packages/a11y/src/inpage.ts` (the box, `tabindex`, `hiddenAttribute`, `fixed`), `packages/a11y/src/checks/keyboard.ts` (`Walk.rtl`, `outOfOrder`, `walkFindings`, `keyboardRules`)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/keyboard.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 4 produced.
+- Produces, in `src/inpage.ts`: `readStop()` fills `tabindex` (the attribute as the browser parses it, `null` when absent or not starting with a number), `hiddenAttribute` (`closest('[hidden]:not([hidden="until-found" i])')`, since a focused element renders), `fixed` (the element, or an area's image, or an ancestor is `fixed` or `sticky`) and `box` as above. `previousBox` uses the same box.
+- Produces, from `src/checks/keyboard.ts`: `Walk.rtl: boolean`, read by `walkPage` from the document element's computed `direction`; `outOfOrder(previous: Box, box: Box, rtl: boolean): boolean`; `walkFindings` adds the four rules; `keyboardRules` returns the six walk rules.
+- New rule ids: `keyboard/positive-tabindex`, `keyboard/invisible-stop`, `keyboard/hidden-attribute` (house) and `keyboard/order` (warning). A finding's `target` is the stop's target; an order finding is on the later stop and its message names the earlier one.
+
+- [ ] **Step 1: Add the rules and their unit test**
+
+In `packages/a11y/src/rules.ts`, add the four rules to `RULES` after `"keyboard/trap"`:
+
+```ts
+  "keyboard/positive-tabindex": { label: "house", title: "No tab stop has a tabindex above 0" },
+  "keyboard/invisible-stop": { label: "house", title: "Every tab stop renders a box" },
+  "keyboard/hidden-attribute": {
+    label: "house",
+    title: "No tab stop sits under a hidden attribute that a display rule overrides",
+  },
+  "keyboard/order": { label: "warning", title: "Tab order follows the order on screen" },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("the per-stop keyboard rules are house rules, and keyboard/order is a warning that cannot be listed", () => {
+  for (const rule of [
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+  ] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+    assert.equal(canBaseline(rule), true, rule);
+  }
+  assert.equal(RULES["keyboard/order"].label, "warning");
+  assert.equal(canBaseline("keyboard/order"), false);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `keyboard/positive-tabindex has no fail.html`. The new rules test passes.
+
+- [ ] **Step 3: Write the fixture pages**
+
+Each failing page has one defect, and every page keeps its stops in the order they sit on screen, so `keyboard/order` stays quiet outside its own pages.
+
+`packages/a11y/fixtures/site/keyboard/positive-tabindex/fail.html` (the button is first in the source too, so the jump ahead shows in no other rule):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Positive tabindex, fail</title></head>
+  <body>
+    <main>
+      <h1>Søk</h1>
+      <p>
+        <button id="search" type="button" tabindex="1">Søk</button>
+        <a href="/">Forside</a>
+      </p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/positive-tabindex/pass.html` (`tabindex="0"` on a custom control, and `tabindex="-1"` on a heading a script focuses):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Positive tabindex, pass</title></head>
+  <body>
+    <main>
+      <h1>Søk</h1>
+      <p>
+        <span id="custom" role="button" tabindex="0">Søk</span>
+        <a href="/">Forside</a>
+      </p>
+      <h2 id="results" tabindex="-1">Resultater</h2>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/invisible-stop/fail.html` (a button of no size that clips its text):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Invisible stop, fail</title></head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <p>
+        <a href="/">Forside</a>
+        <button id="ghost" type="button" style="width: 0; height: 0; padding: 0; border: 0; overflow: hidden">Lukk</button>
+        <a href="/kontakt">Kontakt</a>
+      </p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/invisible-stop/pass.html` (a skip link that shows on focus, two image map areas, a summary, a link around a floated image, and a `display: contents` link):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Invisible stop, pass</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Hopp til innhold</a>
+    <main id="main">
+      <h1>Kart</h1>
+      <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/%3E" width="200" height="100" usemap="#regions" alt="Regioner">
+      <map name="regions">
+        <area id="north" href="/nord" shape="rect" coords="0,0,100,100" alt="Nord">
+        <area id="south" href="/sor" shape="circle" coords="150,50,40" alt="Sør">
+      </map>
+      <details><summary id="more">Mer om kartet</summary><p>Tekst.</p></details>
+      <p><a id="logo" href="/"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E" width="40" height="40" alt="Forside" style="float: left"></a></p>
+      <div style="clear: both"><a id="contents" href="/om" style="display: contents"><span>Om oss</span></a></div>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/hidden-attribute/fail.html` (a class rule overrides the button's `hidden`):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Hidden attribute, fail</title>
+    <style>
+      .chip { display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Filter</h1>
+      <p>
+        <a href="/">Forside</a>
+        <button id="clear" class="chip" type="button" hidden>Tøm filter</button>
+        <a href="/kontakt">Kontakt</a>
+      </p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/hidden-attribute/pass.html` (the same button, hidden as its markup says):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Hidden attribute, pass</title></head>
+  <body>
+    <main>
+      <h1>Filter</h1>
+      <p>
+        <a href="/">Forside</a>
+        <button id="clear" type="button" hidden>Tøm filter</button>
+        <a href="/kontakt">Kontakt</a>
+      </p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/order/fail.html` (a row reversed by CSS, so the second link in the source sits to the left of the first):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Order, fail</title></head>
+  <body>
+    <main>
+      <h1>Handlinger</h1>
+      <p style="display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 16px">
+        <a id="save" href="/lagre">Lagre</a>
+        <a id="cancel" href="/avbryt">Avbryt</a>
+      </p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/order/pass.html` (a footer with two columns: from the bottom of the first to the top of the next is up and to the right):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Order, pass</title></head>
+  <body>
+    <main>
+      <h1>Bunntekst</h1>
+      <p><a href="/">Forside</a></p>
+    </main>
+    <footer style="display: flex; gap: 48px">
+      <ul>
+        <li><a href="/om">Om oss</a></li>
+        <li><a href="/jobb">Jobb hos oss</a></li>
+        <li><a href="/presse">Presse</a></li>
+      </ul>
+      <ul>
+        <li><a href="/hjelp">Hjelp</a></li>
+        <li><a href="/kontakt">Kontakt</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/order/rtl.html` (right to left: two links on one row, the second to the left of the first, and a footer whose next column is up and to the left):
+
+```html
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+  <head><meta charset="utf-8"><title>Order, right to left</title></head>
+  <body>
+    <main>
+      <h1>تذييل</h1>
+      <p><a href="/">الرئيسية</a> <a href="/about">من نحن</a></p>
+    </main>
+    <footer style="display: flex; gap: 48px">
+      <ul>
+        <li><a href="/help">مساعدة</a></li>
+        <li><a href="/contact">اتصل بنا</a></li>
+      </ul>
+      <ul>
+        <li><a href="/jobs">وظائف</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the tests**
+
+In `packages/a11y/test/keyboard.test.ts`, replace the import from `../src/checks/keyboard.ts` with:
+
+```ts
+import {
+  keyboardRules,
+  outOfOrder,
+  type Stop,
+  type Walk,
+  type WalkEvent,
+  walkFindings,
+} from "../src/checks/keyboard.ts";
+```
+
+replace `walkOf` with:
+
+```ts
+const walkOf = (stops: Stop[], events: WalkEvent[] = [], rtl = false): Walk => ({
+  stops,
+  events,
+  presses: stops.length + 1,
+  width: 1280,
+  rtl,
+});
+```
+
+replace the test "the keyboard group's rules are the same in every theme" with:
+
+```ts
+test("the keyboard group's rules are the same in every theme", () => {
+  const walk = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+  ];
+  assert.deepEqual(keyboardRules(ctx(true)), walk);
+  assert.deepEqual(keyboardRules(ctx(false)), walk);
+});
+```
+
+and append:
+
+```ts
+test("a tabindex above 0 is a finding, and 0, -1 or none is not", () => {
+  const walk = walkOf([
+    stop(1, { tabindex: 3 }),
+    stop(2, { tabindex: 0 }),
+    stop(3, { tabindex: -1 }),
+    stop(4),
+  ]);
+  const findings = walkFindings(walk, "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/positive-tabindex", "house", "#s1"]],
+  );
+  assert.match(findings[0]?.message ?? "", /tabindex="3"/);
+});
+
+test("a stop with no box is an invisible stop", () => {
+  const findings = walkFindings(walkOf([stop(1), stop(2, { box: null })]), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/invisible-stop", "house", "#s2"]],
+  );
+});
+
+test("a stop under an overridden hidden attribute is a finding", () => {
+  const findings = walkFindings(walkOf([stop(1, { hiddenAttribute: true })]), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/hidden-attribute", "house", "#s1"]],
+  );
+});
+
+test("a stop the walk met twice is one finding per rule", () => {
+  const twice = { target: "#again", tabindex: 2, hiddenAttribute: true };
+  const walk = walkOf(
+    [stop(1, twice), stop(2), stop(3, twice), stop(4)],
+    [{ kind: "restarted", after: 2 }],
+  );
+  assert.deepEqual(
+    walkFindings(walk, "/").map((found) => `${found.rule} ${found.target}`),
+    ["keyboard/positive-tabindex #again", "keyboard/hidden-attribute #again"],
+  );
+});
+
+test("order: wholly above and not to the right, or on the row and wholly left, is before", () => {
+  const previous = box(200, 200);
+  // Above and to the left, and above while overlapping it sideways.
+  assert.equal(outOfOrder(previous, box(0, 100), false), true);
+  assert.equal(outOfOrder(previous, box(250, 100), false), true);
+  // Above and starting to its right: the top of a footer's next column.
+  assert.equal(outOfOrder(previous, box(300, 100), false), false);
+  // On the same row: wholly left warns, to the right does not.
+  assert.equal(outOfOrder(previous, box(50, 205), false), true);
+  assert.equal(outOfOrder(previous, box(350, 205), false), false);
+  // Below, anywhere: the next line.
+  assert.equal(outOfOrder(previous, box(0, 240), false), false);
+  // Touching edges count: a box that ends where the previous starts is above.
+  assert.equal(outOfOrder(previous, box(0, 180), false), true);
+});
+
+test("order is mirrored right to left", () => {
+  const previous = box(200, 200);
+  assert.equal(outOfOrder(previous, box(350, 100), true), true);
+  assert.equal(outOfOrder(previous, box(0, 100), true), false);
+  assert.equal(outOfOrder(previous, box(350, 205), true), true);
+  assert.equal(outOfOrder(previous, box(50, 205), true), false);
+});
+
+test("an order finding is a warning on the later stop that names the one before it", () => {
+  const stops = chained([stop(1, { box: box(200, 0) }), stop(2, { box: box(0, 0) })]);
+  const findings = walkFindings(walkOf(stops), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/order", "warning", "#s2"]],
+  );
+  assert.match(
+    findings[0]?.message ?? "",
+    /comes after #s1 in the Tab order but sits above it or to its left/,
+  );
+});
+
+test("order skips stop 0, fixed stops, stops with no box, and the stop after a restart, a key or a jump", () => {
+  const left = box(0, 0);
+  const right = box(200, 0);
+  const pair = (first: Partial<Stop>, second: Partial<Stop>, events: WalkEvent[] = []) =>
+    walkFindings(
+      walkOf(
+        chained([stop(1, { box: right, ...first }), stop(2, { box: left, ...second })]),
+        events,
+      ),
+      "/",
+    ).filter((found) => found.rule === "keyboard/order");
+  assert.equal(pair({}, {}).length, 1);
+  assert.deepEqual(pair({ fixed: true }, {}), []);
+  assert.deepEqual(pair({}, { fixed: true }), []);
+  assert.deepEqual(pair({}, { box: null }), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "restarted", after: 1 }]), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "escaped", key: "Escape", at: [1] }]), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "jumped", from: 1, to: "#s2" }]), []);
+  const zero = chained([stop(0, { box: right }), stop(1, { box: left })]).map((one) =>
+    one.index === 0 ? { ...one, previousBox: left } : one,
+  );
+  assert.equal(walkFindings(walkOf(zero), "/").filter((found) => found.target === "#s0").length, 0);
+});
+```
+
+In `packages/a11y/e2e/keyboard.spec.ts`, replace `RULES_HERE` with:
+
+```ts
+const RULES_HERE = [
+  "keyboard/focus-dropped",
+  "keyboard/trap",
+  "keyboard/positive-tabindex",
+  "keyboard/invisible-stop",
+  "keyboard/hidden-attribute",
+  "keyboard/order",
+];
+```
+
+and append:
+
+```ts
+test("a stop the walk meets twice, before and after a restart, is one finding per rule", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/positive-tabindex/fail");
+  // A menu after the button that cycles Tab and hides itself on Escape, so
+  // focus falls back to the page and the walk starts over from the top.
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="sheet" role="dialog" aria-label="Valg"><button id="one" type="button">En</button> <button id="two" type="button">To</button></div>',
+      );
+    const sheet = document.querySelector<HTMLElement>("#sheet");
+    const buttons = [...document.querySelectorAll<HTMLElement>("#sheet button")];
+    sheet?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || !sheet) return;
+      if (event.key === "Escape") sheet.hidden = true;
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      buttons.find((button) => button !== document.activeElement)?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(walk.events.map((event) => event.kind)).toEqual(["restarted"]);
+  expect(stops.filter((stop) => stop.endsWith("#search"))).toHaveLength(2);
+  const findings = (await checkKeyboard(page, ctx())).filter(
+    (found) => found.rule === "keyboard/positive-tabindex",
+  );
+  expect(findings.map((found) => found.target)).toEqual(["#search"]);
+});
+
+test("an image map area, a summary and a link around a floated image all render a box", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/invisible-stop/pass");
+  const { walk } = await walkOn(page);
+  const boxed = walk.stops.map((stop) => [stop.target, stop.box !== null]);
+  expect(boxed).toEqual([
+    ["body > a", true],
+    ["#north", true],
+    ["#south", true],
+    ["#more", true],
+    ["#logo", true],
+  ]);
+  // The circle's box is its bounding square on the image.
+  const south = walk.stops.find((stop) => stop.target === "#south");
+  expect([south?.box?.width, south?.box?.height]).toEqual([80, 80]);
+});
+
+test("a fixed or sticky stop is not compared for order", async ({ page }) => {
+  await open(page, "/keyboard/order/pass");
+  // A chat button pinned to the top left, last in the source.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div style="position: fixed; top: 0; left: 0"><a id="chat" href="/chat">Chat</a></div>',
+    );
+  });
+  const { walk } = await walkOn(page);
+  expect(walk.stops.at(-1)?.target).toBe("#chat");
+  expect(walk.stops.at(-1)?.fixed).toBe(true);
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+});
+
+test("the order rule reads a right-to-left page from the right", async ({ page }) => {
+  await open(page, "/keyboard/order/rtl");
+  const { walk } = await walkOn(page);
+  expect(walk.rtl).toBe(true);
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+});
+```
+
+The `display: contents` link in the invisible-stop pass page is in no stop list on purpose: Tab skips it in this Chromium (Writer notes, p6). If a Chromium update starts to stop on it, the boxes test fails with a sixth entry; add `["#contents", true]` then, since the contents fallback gives it its span's box.
+
+- [ ] **Step 5: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/keyboard.test.ts` cannot load: `../src/checks/keyboard.ts` does not provide an export named `outOfOrder`.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: FAIL. Each of the four new failing pages gets `[]`, the boxes test finds `#north`, `#south` and `#logo` with no box, and the rtl test reads `walk.rtl` as `undefined`.
+
+- [ ] **Step 6: Read the per-stop facts in the page**
+
+In `packages/a11y/src/inpage.ts`, replace Task 3's box function:
+
+```ts
+  // The box an element shows, or null when it has no area.
+  function boxOf(el: Element): Box | null {
+    const rect = el.getBoundingClientRect();
+    if (rect.width * rect.height === 0) return null;
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+```
+
+with (write it with the Edit tool: it holds regular expressions):
+
+```ts
+  // The image that uses an area's map. An area has no box of its own: its
+  // computed display is none and it has no client rects.
+  function imageOf(area: HTMLAreaElement): Element | null {
+    const name = area.closest("map")?.name ?? "";
+    if (name === "") return null;
+    return document.querySelector(`img[usemap="#${CSS.escape(name)}" i]`);
+  }
+
+  // An area's shape on its image, from its coords in CSS pixels from the
+  // image's top left corner, cut to the image. The default shape is the
+  // whole image.
+  function areaRect(area: HTMLAreaElement): DOMRect | null {
+    const image = imageOf(area);
+    if (!image) return null;
+    const box = image.getBoundingClientRect();
+    const n = area.coords
+      .split(/[\s,]+/)
+      .filter((part) => part !== "")
+      .map(Number);
+    const shape = area.shape.toLowerCase();
+    let edges = [0, 0, box.width, box.height];
+    if (shape.startsWith("circ") && n.length >= 3) {
+      const [x = 0, y = 0, r = 0] = n;
+      edges = [x - r, y - r, x + r, y + r];
+    } else if (shape.startsWith("poly") && n.length >= 6) {
+      const xs = n.filter((_, index) => index % 2 === 0);
+      const ys = n.filter((_, index) => index % 2 === 1);
+      edges = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    } else if (shape !== "default" && n.length >= 4) {
+      const [a = 0, b = 0, c = 0, d = 0] = n;
+      edges = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    }
+    const [left = 0, top = 0, right = 0, bottom = 0] = edges;
+    const x = Math.max(left, 0);
+    const y = Math.max(top, 0);
+    return new DOMRect(
+      box.left + x,
+      box.top + y,
+      Math.min(right, box.width) - x,
+      Math.min(bottom, box.height) - y,
+    );
+  }
+
+  // The box a stop shows, or null when it renders none. An area shows its
+  // shape on the image. An element with no size whose overflow shows (a
+  // link around a floated image, or display: contents, which has no box of
+  // its own) shows what it holds. An element with no size that clips its
+  // overflow shows nothing.
+  function boxOf(el: Element): Box | null {
+    let rect = el instanceof HTMLAreaElement ? areaRect(el) : el.getBoundingClientRect();
+    if (rect === null) return null;
+    const style = getComputedStyle(el);
+    const shows = style.overflowX === "visible" && style.overflowY === "visible";
+    if (rect.width * rect.height === 0 && shows && !(el instanceof HTMLAreaElement)) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      rect = range.getBoundingClientRect();
+    }
+    if (rect.width * rect.height === 0) return null;
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  // The element whose ancestors place it: an area is placed by its image.
+  const placed = (el: Element): Element =>
+    el instanceof HTMLAreaElement ? (imageOf(el) ?? el) : el;
+
+  // Fixed or sticky, on the element or an ancestor.
+  function pinned(el: Element): boolean {
+    for (let up: Element | null = placed(el); up; up = up.parentElement) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  }
+
+  // A focused element renders, so the hidden attribute on it or an ancestor
+  // means an author display rule overrides it. hidden="until-found" renders
+  // its box on purpose and is left out.
+  const underHidden = (el: Element): boolean =>
+    el.closest('[hidden]:not([hidden="until-found" i])') !== null;
+
+  // The tabindex attribute as the browser parses it: leading spaces, a sign
+  // and digits, anything after them ignored. Null when it is absent or does
+  // not start with a number.
+  function tabindexOf(el: Element): number | null {
+    const raw = el.getAttribute("tabindex");
+    if (raw === null || !/^\s*[-+]?\d/.test(raw)) return null;
+    return el instanceof HTMLElement || el instanceof SVGElement ? el.tabIndex : null;
+  }
+```
+
+In `readStop`, in the object it returns for an element, replace:
+
+```ts
+      tabindex: null,
+      textField: takesText(el),
+      hiddenAttribute: false,
+      fixed: false,
+```
+
+with:
+
+```ts
+      tabindex: tabindexOf(el),
+      textField: takesText(el),
+      hiddenAttribute: underHidden(el),
+      fixed: pinned(el),
+```
+
+The object it returns for `<body>` keeps `null`, `false`, `false`.
+
+- [ ] **Step 7: Add the per-stop rules and the order warning**
+
+In `packages/a11y/src/checks/keyboard.ts`, replace the import from `../inpage.ts` with:
+
+```ts
+import { type Box, restoreAfter, type StopRead } from "../inpage.ts";
+```
+
+In the `Walk` interface, add after `width: number;`:
+
+```ts
+  // The document's computed direction is right to left.
+  rtl: boolean;
+```
+
+In `walkPage`, replace:
+
+```ts
+  const { x, y } = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  const walk: Walk = {
+    stops: [],
+    events: [],
+    presses: 0,
+    width: page.viewportSize()?.width ?? VIEWPORT.width,
+  };
+```
+
+with:
+
+```ts
+  const { x, y, rtl } = await page.evaluate(() => ({
+    x: scrollX,
+    y: scrollY,
+    rtl: getComputedStyle(document.documentElement).direction === "rtl",
+  }));
+  const walk: Walk = {
+    stops: [],
+    events: [],
+    presses: 0,
+    width: page.viewportSize()?.width ?? VIEWPORT.width,
+    rtl,
+  };
+```
+
+Replace the whole `walkFindings` function, from its comment `// The findings the walk itself shows` to its closing brace, with:
+
+```ts
+// Whether box lies clearly before previous in reading order: wholly above
+// it and not starting to its right, or beside it on a row it overlaps and
+// wholly to its left. Mirrored right to left. The first column of a footer
+// followed by the top of the next column is up and to the right: no warning.
+export function outOfOrder(previous: Box, box: Box, rtl: boolean): boolean {
+  const above = box.y + box.height <= previous.y;
+  const sameRow = box.y < previous.y + previous.height && box.y + box.height > previous.y;
+  const startsBeyond = rtl ? box.x + box.width <= previous.x : box.x >= previous.x + previous.width;
+  const wholeBefore = rtl ? box.x >= previous.x + previous.width : box.x + box.width <= previous.x;
+  return (above && !startsBeyond) || (sameRow && wholeBefore);
+}
+
+// The findings the walk itself shows, without the hooks'. One finding per
+// rule and element, even when the walk met the element twice.
+export function walkFindings(walk: Walk, where: string): Finding[] {
+  const out = new Map<string, Finding>();
+  const add = (rule: RuleId, target: string, message: string): void => {
+    const key = `${rule} ${target}`;
+    if (!out.has(key)) out.set(key, finding(rule, where, target, message));
+  };
+  const byIndex = new Map(walk.stops.map((stop) => [stop.index, stop]));
+  // The stops focus reached by something other than the next Tab: a key
+  // that got out of a trap, a jump, or the start over.
+  const moved = new Set<number>();
+
+  for (const event of walk.events) {
+    if (event.kind === "dropped") {
+      const stop = byIndex.get(event.after);
+      add(
+        "keyboard/focus-dropped",
+        stop?.target ?? "body",
+        stop
+          ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
+          : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
+      );
+    } else if (event.kind === "trap") {
+      const first = byIndex.get(event.at[0] ?? -1);
+      const cycle = event.at.length > 1;
+      add(
+        "keyboard/trap",
+        first?.target ?? "body",
+        cycle
+          ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${event.tried.join(", ")} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
+          : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${event.tried.join(", ")} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
+      );
+    } else if (event.kind === "escaped") {
+      moved.add(Math.max(...event.at) + 1);
+    } else if (event.kind === "jumped") {
+      moved.add(event.from + 1);
+    } else {
+      moved.add(event.after + 1);
+    }
+  }
+
+  for (const stop of walk.stops) {
+    if (stop.kind === "body") continue;
+    const what = `This ${stop.role}`;
+    if (stop.tabindex !== null && stop.tabindex > 0) {
+      add(
+        "keyboard/positive-tabindex",
+        stop.target,
+        `${what} has tabindex="${stop.tabindex}", so Tab reaches it out of the page's order. Use tabindex="0" and move the element in the source instead.`,
+      );
+    }
+    if (stop.box === null) {
+      add(
+        "keyboard/invisible-stop",
+        stop.target,
+        `${what} takes focus but renders no box, so nobody can see where focus is. Give it a size, or take it out of the Tab order while it is not shown.`,
+      );
+    }
+    if (stop.hiddenAttribute) {
+      add(
+        "keyboard/hidden-attribute",
+        stop.target,
+        `${what} sits under a hidden attribute that a display rule in the CSS overrides, so it shows and takes focus while the markup says it is hidden. Drop the attribute or the display rule.`,
+      );
+    }
+    const previous = byIndex.get(stop.index - 1);
+    if (
+      stop.index > 0 &&
+      !moved.has(stop.index) &&
+      previous !== undefined &&
+      !stop.fixed &&
+      !previous.fixed &&
+      stop.box !== null &&
+      stop.previousBox !== null &&
+      outOfOrder(stop.previousBox, stop.box, walk.rtl)
+    ) {
+      add(
+        "keyboard/order",
+        stop.target,
+        `${what} comes after ${previous.target} in the Tab order but sits ${walk.rtl ? "above it or to its right" : "above it or to its left"} on screen, so focus jumps back. Check that the order in the source follows the layout.`,
+      );
+    }
+  }
+  return [...out.values()];
+}
+```
+
+Replace `const WALK_RULES = ["keyboard/focus-dropped", "keyboard/trap"];` with:
+
+```ts
+const WALK_RULES = [
+  "keyboard/focus-dropped",
+  "keyboard/trap",
+  "keyboard/positive-tabindex",
+  "keyboard/invisible-stop",
+  "keyboard/hidden-attribute",
+  "keyboard/order",
+];
+```
+
+- [ ] **Step 8: Run the keyboard tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/inpage.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: both pass. The e2e run is 30 tests. The focus-dropped and trap pages from Tasks 3 and 4 stay at exactly their own rule.
+
+If a failing page reports a second rule, fix the page, not the check.
+
+- [ ] **Step 9: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 9 (8 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 12 (8 rule tests, 4 named ones). `npm run test:a11y` ends with the same `variants ok` count as before.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts` and `src/inpage.ts`) and expect no output.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/keyboard.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/keyboard/positive-tabindex packages/a11y/fixtures/site/keyboard/invisible-stop packages/a11y/fixtures/site/keyboard/hidden-attribute packages/a11y/fixtures/site/keyboard/order
+git commit -m "Add the per-stop keyboard rules: tabindex above 0, stops with no box, overridden hidden attributes, and the order warning read right to left on rtl pages"
+```
+
+---
+
+### Task 6: The skip-link probe
+
+`keyboard/skip-link`, a house rule: WCAG 2.4.1 is met by landmarks, and every page that gets this far has a `main`, so a broken skip link fails my rule and not the criterion (spec, Keyboard). The probe runs once per route, after the walk at 1280 px, in the primary theme only (calls 5 and 9), and `keyboardRules(ctx)` lists the rule only when `ctx.primary`, so a baseline entry for it is never stale in another theme.
+
+What counts as a skip link: the first stop Tab reached from the top of the page (the first after the walk last started over, or else the first with index 1 or more; stop 0 is the focus at load), when it is an `<a>` whose `href` attribute is `#` and an id. `href="#"` is no target, and `#/about` or `#!/about` is a hash route, so neither is probed. When no element has that id (or that `name`, which HTML's fragment rules also accept), that is the finding: the spec row fails a link to a missing target. Otherwise the probe focuses the link with `el.focus()`, presses Enter, lets one macrotask run, presses Tab, lets one more run, and reads where focus landed. It fails only when that element comes before the target in document order (`compareDocumentPosition`). On the target, inside it, after it, or on the page itself, it passes: a `main` with nothing focusable in it sends the next Tab to the first stop after it, which is correct (spec, Keyboard).
+
+Probed (Writer notes, p5): Enter on `#main` leaves `<body>` focused and the next Tab lands inside main; a click handler that cancels the link leaves the hash and focus alone, so the next Tab goes to the nav link before main. `history.replaceState` fires no `hashchange` and no `popstate` (p4b), so the probe puts the URL back with it, the scroll back with `scrollTo`, blurs the element it left focused and settles, all in `restoreAfter`. Enter itself fires `popstate` and `hashchange` once with `#main`. A hash router that only draws hashes starting with `#/` sees no route (Review Focus 3); one that reads every hash as a route still sees `#main` once, a known limit written into the code.
+
+The probe does not set `ctx.changedPage`: it puts back the hash, the scroll and focus (Writer notes, the decision flagged against call 7).
+
+**Files:**
+- Create, under `packages/a11y/fixtures/site/keyboard/skip-link/`: `fail.html`, `cancel.html`, `pass.html`, `router.html`
+- Modify: `packages/a11y/src/rules.ts` (the rule), `packages/a11y/src/checks/keyboard.ts` (`macrotask`, `skipLinkFindings`, `keyboardRules`, `checkKeyboard`)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/keyboard.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 5 produced; `restoreAfter` and `globalThis.__wardA11y.selector` from `src/inpage.ts`; `settle` from `src/checks/layout.ts`.
+- Produces, from `src/checks/keyboard.ts`: `skipLinkFindings(page: Page, walk: Walk, where: string): Promise<Finding[]>`, which leaves the URL, the scroll position and focus as it found them; `keyboardRules(ctx)` returns the six walk rules, and `keyboard/skip-link` after them when `ctx.primary`; `checkKeyboard` runs `skipLinkFindings` after the walk when `ctx.primary`.
+- New rule id `keyboard/skip-link` (house). A finding's `target` is the link's.
+
+- [ ] **Step 1: Add the rule and its unit test**
+
+In `packages/a11y/src/rules.ts`, add the rule to `RULES` after `"keyboard/order"`:
+
+```ts
+  "keyboard/skip-link": { label: "house", title: "The skip link lands on its target" },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("keyboard/skip-link is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/skip-link"].label, "house");
+  assert.equal(canBaseline("keyboard/skip-link"), true);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `keyboard/skip-link has no fail.html`. The new rules test passes.
+
+- [ ] **Step 3: Write the fixture pages**
+
+Every page hides its skip link off screen until it has focus, the usual pattern.
+
+`packages/a11y/fixtures/site/keyboard/skip-link/fail.html` (the link points to `#main`, and main's id is `content`):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Skip link, fail</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Hopp til innhold</a>
+    <nav><a href="/">Forside</a> <a href="/om">Om oss</a></nav>
+    <main id="content">
+      <h1>Innhold</h1>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/skip-link/cancel.html` (the second failing case: a click handler cancels the link, so Enter moves nothing):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Skip link, canceled</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Hopp til innhold</a>
+    <nav><a href="/">Forside</a> <a href="/om">Om oss</a></nav>
+    <main id="main">
+      <h1>Innhold</h1>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+    <script>
+      // A click handler, as an analytics script or a router may add, that
+      // cancels the link, so Enter moves nothing.
+      document.querySelector("#skip").addEventListener("click", (event) => event.preventDefault());
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/skip-link/pass.html` (a working skip link, and a main tall enough that Enter and Tab scroll the page):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Skip link, pass</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Hopp til innhold</a>
+    <nav><a href="/">Forside</a> <a href="/om">Om oss</a></nav>
+    <main id="main">
+      <h1>Innhold</h1>
+      <p style="height: 1200px">Lang tekst.</p>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/keyboard/skip-link/router.html` (Review Focus 3: a hash router and a skip link to `#main`):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Skip link, hash router</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Hopp til innhold</a>
+    <nav><a href="#/">Forside</a> <a href="#/om">Om oss</a></nav>
+    <main id="main">
+      <h1>Forside</h1>
+      <p><a href="#/kontakt">Kontakt</a></p>
+    </main>
+    <script>
+      // A tiny hash router: a hash that starts with #/ is a route, and the
+      // router counts every time it draws one.
+      globalThis.routed = 0;
+      addEventListener("hashchange", () => {
+        if (!location.hash.startsWith("#/")) return;
+        globalThis.routed++;
+        document.querySelector("main").innerHTML = "<h1>Om oss</h1>";
+      });
+    </script>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the tests**
+
+In `packages/a11y/test/keyboard.test.ts`, replace the test "the keyboard group's rules are the same in every theme" with:
+
+```ts
+test("the keyboard group runs the walk rules in every theme and the skip link in the primary one", () => {
+  const walk = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+  ];
+  assert.deepEqual(keyboardRules(ctx(false)), walk);
+  assert.deepEqual(keyboardRules(ctx(true)), [...walk, "keyboard/skip-link"]);
+});
+```
+
+In `packages/a11y/e2e/keyboard.spec.ts`, add `"keyboard/skip-link",` as the last entry of `RULES_HERE`, and append:
+
+```ts
+test("a skip link whose Enter is canceled sends the next Tab to a stop before its target", async ({
+  page,
+}) => {
+  const findings = await findingsOn(page, "/keyboard/skip-link/cancel");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect(findings[0]?.message).toContain(
+    "the next Tab lands on body > nav > a:nth-of-type(1), which comes before #main",
+  );
+});
+
+test("the skip-link probe puts back the URL, the scroll and focus, and a hash router draws no route", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/skip-link/router");
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(
+    await page.evaluate(() => [
+      Reflect.get(globalThis, "routed"),
+      scrollY,
+      document.activeElement === document.body,
+    ]),
+  ).toEqual([0, 0, true]);
+  await assertOnRoute(page, "/keyboard/skip-link/router", "keyboard");
+});
+
+test("the skip-link probe puts the scroll back after Enter scrolled to the target", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/skip-link/pass");
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+  expect(await page.evaluate(() => [location.hash, scrollY])).toEqual(["", 0]);
+});
+
+test("the skip-link probe runs in the primary theme only", async ({ page }) => {
+  await open(page, "/keyboard/skip-link/fail");
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+});
+```
+
+- [ ] **Step 5: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/keyboard.test.ts`: in the primary theme `keyboardRules` returns the six walk rules without `keyboard/skip-link`.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: FAIL. "keyboard/skip-link: the failing page fails with exactly this rule" gets `[]`, and so does the canceled-link test. The router, scroll and primary-only tests pass already, since nothing presses Enter yet.
+
+- [ ] **Step 6: Write the probe**
+
+In `packages/a11y/src/checks/keyboard.ts`, right below `pressAndRead`, add:
+
+```ts
+// Lets one macrotask run in the page, so a handler that moves focus in a
+// setTimeout(0) has run.
+async function macrotask(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+```
+
+Right below `walkFindings`, add (write it with the Edit tool: it holds a regular expression):
+
+```ts
+// The first stop Tab reached from the top of the page: the first after the
+// walk last started over, or the first after the focus at load.
+function firstTabStop(walk: Walk): Stop | undefined {
+  const restarts = walk.events.filter((event) => event.kind === "restarted");
+  const from = restarts.length > 0 ? (restarts.at(-1)?.after ?? 0) + 1 : 1;
+  return walk.stops.find((stop) => stop.index >= from);
+}
+
+// The skip-link probe, once per route: when the first stop is a link to
+// #id, Enter on it and one Tab must land on the target, inside it or after
+// it. A link to an id no element has is a finding of its own. The hash and
+// the scroll position are put back with history.replaceState and scrollTo,
+// which fire no hashchange or popstate, and no element is left focused.
+// A hash router that reads every hash as a route still sees the #id once,
+// on Enter: a known limit.
+export async function skipLinkFindings(page: Page, walk: Walk, where: string): Promise<Finding[]> {
+  const first = firstTabStop(walk);
+  if (first === undefined || first.kind !== "element") return [];
+  const link = await page.evaluate((target) => {
+    const el = document.querySelector(target);
+    if (!(el instanceof HTMLAnchorElement)) return null;
+    const href = el.getAttribute("href") ?? "";
+    // "#" is no target, and "#/about" or "#!/about" is a hash route.
+    if (!/^#[^/!]/.test(href)) return null;
+    let id = href.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // A stray % stays as it is.
+    }
+    const exists =
+      document.getElementById(id) !== null || document.getElementsByName(id).length > 0;
+    return { id, exists };
+  }, first.target);
+  if (link === null) return [];
+  const id = oneLine(link.id);
+  if (!link.exists) {
+    return [
+      finding(
+        "keyboard/skip-link",
+        where,
+        first.target,
+        `This skip link points to #${id}, and no element on the page has that id, so it goes nowhere. Give the main content id="${id}", or point the link at the id it has.`,
+      ),
+    ];
+  }
+  const before = await page.evaluate(() => ({ url: location.href, x: scrollX, y: scrollY }));
+  const landed = await restoreAfter(
+    async () => {
+      await page.evaluate(
+        (target) => document.querySelector<HTMLElement>(target)?.focus(),
+        first.target,
+      );
+      await page.keyboard.press("Enter");
+      await macrotask(page);
+      await page.keyboard.press("Tab");
+      await macrotask(page);
+      return page.evaluate((name) => {
+        const goal = document.getElementById(name) ?? document.getElementsByName(name)[0];
+        const now = document.activeElement;
+        // Focus on the page itself, on the target or around it, is not before it.
+        if (!goal || !now || now === document.body || now.contains(goal)) {
+          return { before: false, target: "body" };
+        }
+        const preceding =
+          (goal.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+        return { before: preceding, target: globalThis.__wardA11y.selector(now) };
+      }, link.id);
+    },
+    async () => {
+      await page.evaluate(({ url, x, y }) => {
+        history.replaceState(history.state, "", url);
+        (document.activeElement as HTMLElement | null)?.blur();
+        scrollTo(x, y);
+      }, before);
+      await settle(page);
+    },
+  );
+  if (!landed.before) return [];
+  return [
+    finding(
+      "keyboard/skip-link",
+      where,
+      first.target,
+      `After Enter on this skip link, the next Tab lands on ${landed.target}, which comes before #${id}, so the link skips nothing. Check that no handler cancels the link and that its target is on the page when the link is used.`,
+    ),
+  ];
+}
+```
+
+Replace `keyboardRules`:
+
+```ts
+// The rule ids the keyboard group runs in this theme.
+export function keyboardRules(_ctx: CheckContext): readonly string[] {
+  return WALK_RULES;
+}
+```
+
+with:
+
+```ts
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  return ctx.primary ? [...WALK_RULES, "keyboard/skip-link"] : WALK_RULES;
+}
+```
+
+Replace `checkKeyboard` and its comment with:
+
+```ts
+// The keyboard group: the walk at 1280 px, and in the primary theme the
+// skip-link probe after it. It runs in every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
+  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx.where) : [];
+  return [...findings, ...walkFindings(walk, ctx.where), ...skip];
+}
+```
+
+- [ ] **Step 7: Run the keyboard tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
+Expected: both pass. The e2e run is 36 tests.
+
+If a failing page reports a second rule, fix the page, not the check.
+
+- [ ] **Step 8: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 1 (`test/rules.test.ts`; the `keyboardRules` test was replaced, not added), all pass. `npm run test:e2e` is the previous count plus 6 (2 rule tests, 4 named ones). `npm run test:a11y` ends with the same `variants ok` count as before: the consumer's first stops link to routes, not to `#id`, so no probe runs there.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts`) and expect no output.
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/keyboard.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/keyboard/skip-link
+git commit -m "Add the skip-link probe: Enter and one Tab must land on the target or after it, with the URL, the scroll and focus put back and no hash route drawn"
+```
+
+---
+
+### Task 7: The focus compare
+
+The pixel compare at every stop of the walk at 1280 px, in every theme. With the stop focused, the compare captures a clip around it, blurs it, captures again, and gives it focus back with `preventScroll` and its selection as it was. pixelmatch counts the differing pixels at its default threshold in a clip with an 8 px margin, and with a 32 px margin when that count is 0. Under `CHANGED_MIN` (30) the stop is flagged: a text field (an input that takes text, a `textarea`, a `contenteditable` element) is `focus/caret-only`; anything else gets one more pair of whole-viewport captures, compared byte for byte, and is `focus/faint` when any pixel differs and `focus/not-visible` (WCAG 2.4.7) when none does. Captures are clips or the viewport, never `fullPage`; animations are stopped and the caret is hidden for each one.
+
+This task installs the two new packages and reads them before anything runs them. `pngjs` ships no types, so a declaration file covers the one call the compare makes.
+
+The walk can meet a stop twice (before and after a restart), and the hook then runs twice: the group keeps one finding per rule and element from the hooks, as `walkFindings` already does for its own.
+
+**Files:**
+- Create: `packages/a11y/src/checks/focus.ts`, `packages/a11y/src/pngjs.d.ts`, `packages/a11y/test/focus.test.ts`, `packages/a11y/e2e/focus.spec.ts`
+- Create, under `packages/a11y/fixtures/site/focus/`: `not-visible/fail.html`, `not-visible/pass.html`, `not-visible/edge.html`, `faint/fail.html`, `faint/far.html`, `faint/pass.html`, `caret-only/fail.html`, `caret-only/pass.html`
+- Modify: `packages/a11y/package.json` and `packages/a11y/package-lock.json` (the two packages), `packages/a11y/src/rules.ts` (three rules), `packages/a11y/src/checks/keyboard.ts` (the hook in the walk, `keyboardRules`, one finding per element)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`
+
+**Interfaces:**
+- Consumes: `walkPage`, `StopHook`, `Stop` (with `role`, `textField`, `box`) and `checkKeyboard` from `src/checks/keyboard.ts` as Task 6 left them; `Box` and `restoreAfter` from `src/inpage.ts`; `VIEWPORT` and `Size` from `src/checks/layout.ts`; `finding` and `plural` from `src/rules.ts`.
+- Produces, from `src/checks/focus.ts`: `CHANGED_MIN = 30`, `MARGIN = 8`, `WIDE_MARGIN = 32`; `clipAround(box: Box, margin: number, viewport: Size): Box | null`; `changedPixels(page: Page, box: Box, margin: number): Promise<number>`; `viewportChanged(page: Page): Promise<boolean>`; `compareHook(where: string): StopHook`. Both reads leave the focused element focused, with its selection and the scroll as they were.
+- Produces, from `src/checks/keyboard.ts`: `checkKeyboard` runs the walk at 1280 px with `[compareHook(ctx.where)]` and keeps one hook finding per rule and element; `keyboardRules(ctx)` adds `focus/not-visible`, `focus/faint`, `focus/caret-only` in every theme.
+- New rule ids: `focus/not-visible` (WCAG 2.4.7), `focus/faint` and `focus/caret-only` (house). `prepareCaptures` from the skeleton is not made (Contract changes).
+
+- [ ] **Step 1: Add the rules and their unit test**
+
+In `packages/a11y/src/rules.ts`, add the three rules to `RULES` after `"keyboard/skip-link"`:
+
+```ts
+  "focus/not-visible": {
+    label: "wcag",
+    criterion: "2.4.7",
+    title: "Every tab stop shows that it has focus",
+  },
+  "focus/faint": {
+    label: "house",
+    title: "The focus indicator is large enough and close to its element",
+  },
+  "focus/caret-only": {
+    label: "house",
+    title: "A text field shows more than the caret when it has focus",
+  },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("focus/not-visible is WCAG 2.4.7, and faint and caret-only are house rules, all listable", () => {
+  assert.equal(RULES["focus/not-visible"].label, "wcag");
+  assert.equal(RULES["focus/not-visible"].criterion, "2.4.7");
+  for (const rule of ["focus/faint", "focus/caret-only"] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+  }
+  for (const rule of ["focus/not-visible", "focus/faint", "focus/caret-only"]) {
+    assert.equal(canBaseline(rule), true, rule);
+  }
+});
+```
+
+- [ ] **Step 2: Install the two packages and read them before anything runs them**
+
+Run in `packages/a11y`: `npm install --save-exact pixelmatch@8.0.0 pngjs@7.0.0`
+Expected: `package.json` gains `"pixelmatch": "8.0.0"` and `"pngjs": "7.0.0"` under `dependencies`, and the lockfile has `pngjs` 7.0.0 once (pixelmatch asks for `^7.0.0`).
+
+Read the installed copies, in `packages/a11y`:
+
+```bash
+grep -rnE "require\(['\"](node:)?(https?|net|tls|dgram|dns|http2|child_process|worker_threads)['\"]\)|from ['\"](node:)?(https?|net|tls|dgram|dns|http2|child_process)['\"]|\bfetch\(|XMLHttpRequest|WebSocket|process\.env" node_modules/pixelmatch node_modules/pngjs | grep -v "browser.js"
+grep -nE "\"(pre|post)?install\"|\"prepare\"" node_modules/pixelmatch/package.json node_modules/pngjs/package.json
+grep -rhoE "require\(['\"][^'\"]+['\"]\)" node_modules/pngjs/lib | sort -u | grep -v "require(\"\./"
+grep -nE "^import" node_modules/pixelmatch/index.js node_modules/pixelmatch/bin/pixelmatch
+```
+
+Expected: the first two print nothing. The third prints the five Node modules `pngjs` uses: `require("assert")`, `require("buffer")`, `require("stream")`, `require("util")`, `require("zlib")`. The fourth prints only the three imports of `bin/pixelmatch` (`pngjs`, `fs`, `../index.js`); `index.js` imports nothing. If any of them prints anything else, stop here, uninstall both, and report it.
+
+- [ ] **Step 3: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `focus/not-visible has no fail.html`. The new rules test passes.
+
+- [ ] **Step 4: Write the fixture pages**
+
+Each failing page fails with its rule in both passes the primary theme runs (Task 8 adds forced colors): `not-visible/fail.html` gives the button a ring in forced colors only, so it fails with one rule.
+
+`packages/a11y/fixtures/site/focus/not-visible/fail.html` (a button whose focus style is taken away):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, fail</title>
+    <style>
+      #save:focus { outline: none; }
+      /* Forced colors get a ring, so the page fails with one rule. */
+      @media (forced-colors: active) {
+        #save:focus-visible { outline: 2px solid; outline-offset: 2px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/not-visible/pass.html` (a ring, and an underline that shows on focus: 98 pixels on ubuntu-latest):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, pass</title>
+    <style>
+      #save:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+      #guide { text-decoration: none; }
+      #guide:focus-visible { outline: none; text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+      <p><a id="guide" href="/guide">Les veiledningen</a></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/not-visible/edge.html` (Review Focus 5: a link in the top left corner, a row of links that scrolls sideways, and a button half outside a page that cannot scroll there):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, at the edge</title>
+    <style>
+      html { overflow-x: clip; }
+      body { margin: 0; }
+      a:focus-visible, button:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+      #corner { position: absolute; top: 0; left: 0; }
+      #row { overflow-x: auto; white-space: nowrap; margin-top: 60px; padding: 8px; }
+      #row a { display: inline-block; width: 160px; }
+      #half { position: absolute; top: 200px; right: -40px; width: 100px; }
+    </style>
+  </head>
+  <body>
+    <a id="corner" href="/">Forside</a>
+    <main>
+      <h1>Kanten</h1>
+      <div id="row"></div>
+      <button id="half" type="button">Halvveis</button>
+    </main>
+    <script>
+      // A row of links wider than the page, which scrolls sideways, and a
+      // button half outside the page, which cannot scroll there.
+      const row = document.querySelector("#row");
+      for (let n = 1; n <= 12; n++) row.insertAdjacentHTML("beforeend", `<a href="/${n}">Lenke ${n}</a>`);
+    </script>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/faint/fail.html` (a 1 px ring a shade off the background: 0 at the default threshold, not 0 in the exact pair):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, fail</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      /* A 1 px ring in a gray a shade off the background. */
+      #save:focus-visible { outline: 1px solid #2a2a2a; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/faint/far.html` (a clear ring 40 px out, past the wide margin):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, far away</title>
+    <style>
+      /* A clear ring, 40 px away from the button. */
+      #save:focus-visible { outline: 2px solid #0b57d0; outline-offset: 40px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p style="padding: 60px"><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/faint/pass.html` (a 2 px ring, and one 20 px out that the wide margin sees):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, pass</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      #save:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+      /* A ring 20 px out: the wide margin sees it. */
+      #far:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 20px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+      <p style="padding: 40px"><button id="far" type="button">Avbryt</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/caret-only/fail.html` (a filled text field whose outline is taken away: Tab selects its text, which the compare must not count):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Caret only, fail</title>
+    <style>
+      #q:focus { outline: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Reise</h1>
+      <p><label for="q">Sted</label> <input id="q" type="text" value="kart"></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/caret-only/pass.html` (an input, a textarea and a contenteditable element with an outline):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Caret only, pass</title>
+    <style>
+      input:focus-visible, textarea:focus-visible, [contenteditable]:focus-visible {
+        outline: 2px solid #0b57d0;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <p><label for="q">Søk</label> <input id="q" type="search" value="kart"></p>
+      <p><label for="note">Notat</label> <textarea id="note">Tekst</textarea></p>
+      <div id="draft" contenteditable="true" role="textbox" aria-label="Utkast">Utkast</div>
+    </main>
+  </body>
+</html>
+```
+
+- [ ] **Step 5: Write the tests**
+
+`packages/a11y/test/focus.test.ts`:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CHANGED_MIN, clipAround, MARGIN, WIDE_MARGIN } from "../src/checks/focus.ts";
+
+const VIEW = { width: 1280, height: 720 };
+
+test("the compare's numbers are the ones measured on Linux", () => {
+  assert.deepEqual([CHANGED_MIN, MARGIN, WIDE_MARGIN], [30, 8, 32]);
+});
+
+test("a clip is the box and its margin in whole pixels", () => {
+  assert.deepEqual(clipAround({ x: 100.4, y: 50.6, width: 80, height: 20.2 }, 8, VIEW), {
+    x: 92,
+    y: 42,
+    width: 97,
+    height: 37,
+  });
+});
+
+test("a clip at the edge of the viewport is cut to it", () => {
+  // The top left corner, and a box that runs past the right and bottom edges.
+  assert.deepEqual(clipAround({ x: 0, y: 0, width: 60, height: 20 }, 8, VIEW), {
+    x: 0,
+    y: 0,
+    width: 68,
+    height: 28,
+  });
+  assert.deepEqual(clipAround({ x: 1240, y: 700, width: 100, height: 40 }, 32, VIEW), {
+    x: 1208,
+    y: 668,
+    width: 72,
+    height: 52,
+  });
+});
+
+test("a box wholly outside the viewport has no clip", () => {
+  assert.equal(clipAround({ x: -10000, y: 10, width: 120, height: 20 }, 32, VIEW), null);
+  assert.equal(clipAround({ x: 10, y: 900, width: 120, height: 20 }, 8, VIEW), null);
+});
+```
+
+In `packages/a11y/test/keyboard.test.ts`, replace the test "the keyboard group runs the walk rules in every theme and the skip link in the primary one" with:
+
+```ts
+test("the keyboard group runs the walk and the compare in every theme and the skip link in the primary one", () => {
+  const every = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+    "focus/not-visible",
+    "focus/faint",
+    "focus/caret-only",
+  ];
+  assert.deepEqual(keyboardRules(ctx(false)), every);
+  assert.deepEqual(keyboardRules(ctx(true)), [...every, "keyboard/skip-link"]);
+});
+```
+
+`packages/a11y/e2e/focus.spec.ts` (write it with the Write tool: it holds regular expressions):
+
+```ts
+import { expect, type Page, test } from "@playwright/test";
+import { compareHook } from "../src/checks/focus.ts";
+import { checkKeyboard, walkPage } from "../src/checks/keyboard.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import { installPageHelpers } from "../src/inpage.ts";
+import type { Finding } from "../src/rules.ts";
+
+const ctx = (): CheckContext => ({ where: "/fixture", lang: "nb", theme: "dark", primary: true });
+
+async function open(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await installPageHelpers(page);
+}
+
+async function rulesOn(page: Page, path: string): Promise<string[]> {
+  await open(page, path);
+  return [...new Set((await checkKeyboard(page, ctx())).map((found) => found.rule))];
+}
+
+// The compare alone, on every stop of the page, as "rule target".
+async function compared(page: Page): Promise<string[]> {
+  const { findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
+  return findings.map((found: Finding) => `${found.rule} ${found.target}`);
+}
+
+const RULES_HERE = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+
+for (const rule of RULES_HERE) {
+  test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/fail`)).toEqual([rule]);
+  });
+
+  test(`${rule}: the passing page is clean`, async ({ page }) => {
+    expect(await rulesOn(page, `/${rule}/pass`)).toEqual([]);
+  });
+}
+
+test("a button with no focus style is WCAG 2.4.7, named by its role", async ({ page }) => {
+  await open(page, "/focus/not-visible/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.criterion, found.target])).toEqual(
+    [["focus/not-visible", "wcag", "2.4.7", "#save"]],
+  );
+  expect(findings[0]?.message).toMatch(
+    /^This button changes nothing on the page when it takes focus/,
+  );
+});
+
+test("a ring too faint for the threshold is focus/faint, because the exact compare sees it", async ({
+  page,
+}) => {
+  await open(page, "/focus/faint/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["focus/faint", "house", "#save"],
+  ]);
+  expect(findings[0]?.message).toContain("no change within 32 px of it stands out");
+});
+
+test("a ring 40 px away is focus/faint, and one 20 px away passes on the wide margin", async ({
+  page,
+}) => {
+  await open(page, "/focus/faint/far");
+  expect(await compared(page)).toEqual(["focus/faint #save"]);
+  await open(page, "/focus/faint/pass");
+  expect(await compared(page)).toEqual([]);
+});
+
+test("a textarea and a contenteditable with no focus style are caret-only, never not-visible", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
+      );
+  });
+  expect(await compared(page)).toEqual([
+    "focus/caret-only #q",
+    "focus/caret-only #note",
+    "focus/caret-only #draft",
+  ]);
+});
+
+test("the compare puts back focus, the selection of a filled field and the scroll", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  const seen: unknown[] = [];
+  await walkPage(page, "/fixture", [
+    async (one, stop) => {
+      const before = await one.evaluate(() => {
+        const field = document.activeElement as HTMLInputElement;
+        return [field.id, field.selectionStart, field.selectionEnd, scrollY];
+      });
+      const found = await compareHook("/fixture")(one, stop);
+      const after = await one.evaluate(() => {
+        const field = document.activeElement as HTMLInputElement;
+        return [field.id, field.selectionStart, field.selectionEnd, scrollY];
+      });
+      seen.push(before, after);
+      return found;
+    },
+  ]);
+  // Tab selected the field's text; the compare collapsed it and put it back.
+  expect(seen).toEqual([
+    ["q", 0, 4, 0],
+    ["q", 0, 4, 0],
+  ]);
+});
+
+test("an element at the edge of the viewport or partly outside it is compared in a clip cut to the viewport", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/edge");
+  const { walk, findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
+  expect(findings).toEqual([]);
+  const half = walk.stops.find((stop) => stop.target === "#half");
+  // The button runs past the right edge, and the page cannot scroll there.
+  expect((half?.box?.x ?? 0) + (half?.box?.width ?? 0)).toBeGreaterThan(1280);
+  expect(walk.stops.map((stop) => stop.target)).toContain("#corner");
+});
+
+test("a stop the walk meets twice is compared twice and reported once", async ({ page }) => {
+  await open(page, "/focus/not-visible/fail");
+  // A sheet after the button that cycles Tab and hides itself on Escape, so
+  // the walk starts over from the top and meets the button again.
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="sheet" role="dialog" aria-label="Valg"><button id="one" type="button">En</button> <button id="two" type="button">To</button></div>',
+      );
+    const sheet = document.querySelector<HTMLElement>("#sheet");
+    const buttons = [...document.querySelectorAll<HTMLElement>("#sheet button")];
+    sheet?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || !sheet) return;
+      if (event.key === "Escape") sheet.hidden = true;
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      buttons.find((button) => button !== document.activeElement)?.focus();
+    });
+  });
+  const findings = await checkKeyboard(page, ctx());
+  expect(
+    findings.filter((found) => found.rule === "focus/not-visible").map((f) => f.target),
+  ).toEqual(["#save"]);
+});
+```
+
+- [ ] **Step 6: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/focus.test.ts` cannot load `../src/checks/focus.ts`, and the `keyboardRules` test gets the walk rules without the three compare rules. The meta-test passes now.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/focus.spec.ts`
+Expected: FAIL. The spec errors with a module-not-found error for `../src/checks/focus.ts`.
+
+- [ ] **Step 7: Declare the one pngjs call**
+
+`packages/a11y/src/pngjs.d.ts`:
+
+```ts
+// pngjs ships no types. This is the one call the focus compare makes: a PNG
+// from page.screenshot() read into its RGBA pixels.
+declare module "pngjs" {
+  export const PNG: {
+    sync: {
+      read(buffer: Buffer): { width: number; height: number; data: Buffer };
+    };
+  };
+}
+```
+
+- [ ] **Step 8: Write the compare**
+
+`packages/a11y/src/checks/focus.ts` (write it with the Write tool):
+
+```ts
+import type { Page } from "@playwright/test";
+import pixelmatch from "pixelmatch";
+import { PNG } from "pngjs";
+import { type Box, restoreAfter } from "../inpage.ts";
+import { finding, plural } from "../rules.ts";
+import type { StopHook } from "./keyboard.ts";
+import { type Size, VIEWPORT } from "./layout.ts";
+
+// A stop is flagged under this many changed pixels around it. On
+// ubuntu-latest the faintest real indicator changed 98 (a link underline),
+// and the caret, which forced colors show, 15 to 19.
+export const CHANGED_MIN = 30;
+// The margin around the element that a capture takes, and the wider one it
+// takes when nothing changed in the first: a ring with a large offset.
+export const MARGIN = 8;
+export const WIDE_MARGIN = 32;
+
+type Pixels = { width: number; height: number; data: Buffer };
+
+// The capture around a box with a margin, in whole pixels and cut to the
+// viewport, so an element at the edge of the page or partly outside it still
+// gets a capture. Null when nothing of it is in the viewport.
+export function clipAround(box: Box, margin: number, viewport: Size): Box | null {
+  const x = Math.max(0, Math.floor(box.x - margin));
+  const y = Math.max(0, Math.floor(box.y - margin));
+  const right = Math.min(viewport.width, Math.ceil(box.x + box.width + margin));
+  const bottom = Math.min(viewport.height, Math.ceil(box.y + box.height + margin));
+  if (right - x < 1 || bottom - y < 1) return null;
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+// One capture of the clip, or of the viewport when there is no clip. Never
+// fullPage. Animations are stopped and the caret is hidden for the capture.
+async function capture(page: Page, clip?: Box): Promise<Pixels> {
+  const shot = await page.screenshot({
+    ...(clip ? { clip } : {}),
+    animations: "disabled",
+    caret: "hide",
+  });
+  return PNG.sync.read(shot);
+}
+
+// Where the focused element and its selection wait between the two captures.
+const HELD = "__wardA11yHeld";
+
+// Keeps the focused element and collapses its selection: Tab selects the
+// text of a filled field, and the highlight would count as a focus style.
+function hold(key: string): void {
+  const el = document.activeElement;
+  const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el : null;
+  let range: [number, number, "forward" | "backward" | "none"] | null = null;
+  // Some input types have no selection, and reading it throws there.
+  try {
+    if (field && field.selectionStart !== null && field.selectionEnd !== null) {
+      range = [field.selectionStart, field.selectionEnd, field.selectionDirection ?? "none"];
+      field.setSelectionRange(field.selectionEnd, field.selectionEnd);
+    }
+  } catch {
+    range = null;
+  }
+  const selection = getSelection();
+  const text = selection && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
+  if (text) selection?.collapseToEnd();
+  Reflect.set(globalThis, key, { el, range, text });
+}
+
+// Takes focus off the element hold() kept, without moving focus anywhere.
+function blurHeld(key: string): void {
+  const held = Reflect.get(globalThis, key) as { el: Element | null } | undefined;
+  if (held?.el instanceof HTMLElement || held?.el instanceof SVGElement) held.el.blur();
+}
+
+// Gives the element its focus back without scrolling, and its selection.
+// el.focus() after keyboard use matches :focus-visible again.
+function release(key: string): void {
+  const held = Reflect.get(globalThis, key) as
+    | {
+        el: Element | null;
+        range: [number, number, "forward" | "backward" | "none"] | null;
+        text: Range | null;
+      }
+    | undefined;
+  Reflect.deleteProperty(globalThis, key);
+  if (!held) return;
+  const { el, range, text } = held;
+  if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
+  if (range && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+    el.setSelectionRange(...range);
+  }
+  if (text) {
+    getSelection()?.removeAllRanges();
+    getSelection()?.addRange(text);
+  }
+}
+
+// The focused capture and the blurred one. The element gets its focus and
+// its selection back afterwards, also when a capture threw.
+async function pairOf(page: Page, clip?: Box): Promise<[Pixels, Pixels]> {
+  await page.evaluate(hold, HELD);
+  return restoreAfter(
+    async () => {
+      const focused = await capture(page, clip);
+      await page.evaluate(blurHeld, HELD);
+      return [focused, await capture(page, clip)];
+    },
+    async () => {
+      await page.evaluate(release, HELD);
+    },
+  );
+}
+
+// How many pixels differ around the focused element between a capture with
+// focus and one without, at pixelmatch's default threshold.
+export async function changedPixels(page: Page, box: Box, margin: number): Promise<number> {
+  const clip = clipAround(box, margin, page.viewportSize() ?? VIEWPORT);
+  if (clip === null) return 0;
+  const [focused, blurred] = await pairOf(page, clip);
+  return pixelmatch(focused.data, blurred.data, null, clip.width, clip.height);
+}
+
+// Whether any pixel of the viewport differs between a capture with focus and
+// one without, compared exactly: no threshold, byte for byte. Two captures of
+// a page where nothing changed are identical (2,400 pairs on ubuntu-latest).
+export async function viewportChanged(page: Page): Promise<boolean> {
+  const [focused, blurred] = await pairOf(page);
+  return !focused.data.equals(blurred.data);
+}
+
+// How the change around a flagged stop reads in a message.
+function nearby(count: number): string {
+  if (count === 0) return `no change within ${WIDE_MARGIN} px of it stands out`;
+  return `only ${plural(count, "pixel")} within ${MARGIN} px of it ${count === 1 ? "changes" : "change"}`;
+}
+
+// The pixel compare at each stop: focused against blurred, in a clip around
+// the element, widened when nothing changed. Under CHANGED_MIN, a text field
+// is focus/caret-only, and anything else is focus/faint when some pixel of
+// the viewport changes and focus/not-visible when none does.
+export function compareHook(where: string): StopHook {
+  return async (page, stop) => {
+    if (stop.kind !== "element" || stop.box === null) return [];
+    const near = await changedPixels(page, stop.box, MARGIN);
+    const count = near === 0 ? await changedPixels(page, stop.box, WIDE_MARGIN) : near;
+    if (count >= CHANGED_MIN) return [];
+    if (stop.textField) {
+      return [
+        finding(
+          "focus/caret-only",
+          where,
+          stop.target,
+          `With the caret hidden, ${nearby(count)} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline.`,
+        ),
+      ];
+    }
+    if (await viewportChanged(page)) {
+      return [
+        finding(
+          "focus/faint",
+          where,
+          stop.target,
+          `When this ${stop.role} takes focus, ${nearby(count)}, though something on the page does, so the focus indicator is too faint or too far away to see. Use an outline of at least 2 px in a color that stands out, close to the element.`,
+        ),
+      ];
+    }
+    return [
+      finding(
+        "focus/not-visible",
+        where,
+        stop.target,
+        `This ${stop.role} changes nothing on the page when it takes focus, so nobody can see where focus is. Give it a :focus-visible style, such as an outline.`,
+      ),
+    ];
+  };
+}
+```
+
+`hold`, `blurHeld` and `release` run in the page, so each uses nothing from outside its own braces; the key they share comes in as an argument.
+
+- [ ] **Step 9: Run the compare at every stop**
+
+In `packages/a11y/src/checks/keyboard.ts`, add the import after the import from `../rules.ts`:
+
+```ts
+import { compareHook } from "./focus.ts";
+```
+
+Replace `keyboardRules` and its comment:
+
+```ts
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  return ctx.primary ? [...WALK_RULES, "keyboard/skip-link"] : WALK_RULES;
+}
+```
+
+with:
+
+```ts
+// The rules of the pixel compare at each stop of the walk at 1280 px.
+const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  const every = [...WALK_RULES, ...COMPARE_RULES];
+  return ctx.primary ? [...every, "keyboard/skip-link"] : every;
+}
+
+// One finding per rule and element: a stop the walk met twice, before and
+// after a restart, ran its hooks twice. The first finding is kept.
+function oncePerElement(findings: Finding[]): Finding[] {
+  const out = new Map<string, Finding>();
+  for (const found of findings) {
+    const key = `${found.rule} ${found.target}`;
+    if (!out.has(key)) out.set(key, found);
+  }
+  return [...out.values()];
+}
+```
+
+Replace `checkKeyboard` and its comment:
+
+```ts
+// The keyboard group: the walk at 1280 px, and in the primary theme the
+// skip-link probe after it. It runs in every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
+  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx.where) : [];
+  return [...findings, ...walkFindings(walk, ctx.where), ...skip];
+}
+```
+
+with:
+
+```ts
+// The keyboard group: the walk at 1280 px with the pixel compare at each
+// stop, and in the primary theme the skip-link probe after it. It runs in
+// every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
+  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx.where) : [];
+  return [...oncePerElement(findings), ...walkFindings(walk, ctx.where), ...skip];
+}
+```
+
+- [ ] **Step 10: Run the focus tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/pngjs.d.ts src/checks/focus.ts src/checks/keyboard.ts e2e/focus.spec.ts test/focus.test.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/focus.spec.ts e2e/keyboard.spec.ts`
+Expected: both pass. The focus spec is 13 tests. Every keyboard fixture page from Tasks 3 to 6 stays at exactly its own rule: Chromium's own ring changed 198 to 5099 pixels on their links, buttons and editors in my probe.
+
+If a failing page reports a second rule, fix the page, not the check.
+
+- [ ] **Step 11: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 5 (4 in `test/focus.test.ts`, 1 in `test/rules.test.ts`; the `keyboardRules` test was replaced), all pass. `npm run test:e2e` is the previous count plus 13. `npm run test:a11y` ends with the same `variants ok` count as before: the consumer's links keep Chromium's ring, and its install now fetches the two packages.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts`) and expect no output.
+
+- [ ] **Step 12: Commit**
+
+```bash
+git add packages/a11y/package.json packages/a11y/package-lock.json packages/a11y/src/rules.ts packages/a11y/src/pngjs.d.ts packages/a11y/src/checks/focus.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/focus.spec.ts packages/a11y/test/focus.test.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/focus
+git commit -m "Add the focus compare at every stop: focus/not-visible from an exact viewport pair, focus/faint and focus/caret-only, with pixelmatch 8.0.0 and pngjs 7.0.0 read before use"
+```
+
+---
+
+### Task 8: Forced colors
+
+`focus/forced-colors`, a house rule, in the primary theme only: a second walk at 1280 px with forced colors emulated, and the compare again at each stop. A ring made of `box-shadow` vanishes there (766 pixels on ubuntu-latest became 0), and so does a focus style made of a background change.
+
+Three rules keep the pass honest, from the spike: every capture is a clip or the viewport, never `fullPage`; `emulateMedia` goes again before every capture; and a sentinel element with an author color (`rgb(1, 2, 3)`) is read before a capture is trusted. A tall `fullPage` screenshot drops forced colors while `matchMedia` still reports them, and the sentinel then reads its author color again.
+
+The element's own border band is left out of the count (spec decision 7): a control repaints its border when a focus style changes its background, and that repaint is no indicator. The mask is exactly the band, since one pixel wider takes a link's underline with it. One exception, found writing this task: an element that draws an outline keeps its band, because Chromium paints its own ring on a button right over the border (207 pixels, all on the 2 px band). Without the exception every default button fails.
+
+Forced colors override `caret-color`, so a text field changes 15 to 19 pixels there, all caret: under `CHANGED_MIN` a text field is `focus/caret-only` in forced colors too, never `focus/forced-colors`. A field that is caret-only in both passes is one finding whose message names both.
+
+**Files:**
+- Create, under `packages/a11y/fixtures/site/focus/forced-colors/`: `fail.html`, `background.html`, `pass.html`
+- Modify: `packages/a11y/src/rules.ts` (the rule), `packages/a11y/src/checks/focus.ts` (the sentinel, the forced captures, the band, `withForcedColors`, `forcedColorsHook`), `packages/a11y/src/checks/keyboard.ts` (the second walk, `mergePasses`, `keyboardRules`)
+- Test: `packages/a11y/test/focus.test.ts`, `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/focus.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 7 produced; `settle` from `src/checks/layout.ts`; `restoreAfter` from `src/inpage.ts`.
+- Produces, from `src/checks/focus.ts`: `forcedColorsHeld(page: Page): Promise<boolean>` (adds the sentinel when it is missing); `insideBand(box: Box, widths: [number, number, number, number]): Box` (widths top, right, bottom, left); `bandMask(clip: Box, box: Box, inner: Box): Uint8Array`; `changedPixels(page, box, margin, mask?: Box)` where `mask` is the box inside the band; `withForcedColors<T>(page: Page, run: () => Promise<T>): Promise<T>`, which emulates forced colors, settles, runs, and in a `finally` removes the sentinel, turns forced colors off and settles; `forcedColorsHook(where: string): StopHook`.
+- Produces, from `src/checks/keyboard.ts`: in the primary theme `checkKeyboard` runs the walk again inside `withForcedColors` with `[forcedColorsHook(ctx.where)]` after the skip-link probe, and keeps only that walk's hook findings; `keyboardRules(ctx)` adds `focus/forced-colors` in the primary theme.
+- New rule id `focus/forced-colors` (house).
+
+- [ ] **Step 1: Add the rule and its unit test**
+
+In `packages/a11y/src/rules.ts`, add the rule to `RULES` after `"focus/caret-only"`:
+
+```ts
+  "focus/forced-colors": { label: "house", title: "Focus stays visible in forced colors" },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("focus/forced-colors is a house rule that can be listed", () => {
+  assert.equal(RULES["focus/forced-colors"].label, "house");
+  assert.equal(canBaseline("focus/forced-colors"), true);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `focus/forced-colors has no fail.html`.
+
+- [ ] **Step 3: Write the fixture pages**
+
+`packages/a11y/fixtures/site/focus/forced-colors/fail.html` (a ring of box-shadow: it passes the compare and vanishes in forced colors):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Forced colors, fail</title>
+    <style>
+      /* A ring made of box-shadow, which forced colors drop. */
+      #save:focus-visible { outline: none; box-shadow: 0 0 0 3px #0b57d0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/forced-colors/background.html` (focus shown by the background alone):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Forced colors, a background change</title>
+    <style>
+      /* Focus shown by the background alone, which forced colors repaint. */
+      #save:focus-visible { outline: none; background: #dbe7ff; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/forced-colors/pass.html` (an outline, Chromium's own ring on a plain button, a text field with an outline, and an underline):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Forced colors, pass</title>
+    <style>
+      /* Outlines and underlines keep their shape in forced colors. #plain has
+         Chromium's own ring, drawn over its border. */
+      #save:focus-visible, #q:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+      #guide { text-decoration: none; }
+      #guide:focus-visible { outline: none; text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+      <p><button id="plain" type="button">Avbryt</button></p>
+      <p><label for="q">Søk</label> <input id="q" type="search"></p>
+      <p><a id="guide" href="/guide">Les veiledningen</a></p>
+    </main>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the tests**
+
+In `packages/a11y/test/focus.test.ts`, replace the import from `../src/checks/focus.ts` with:
+
+```ts
+import {
+  bandMask,
+  CHANGED_MIN,
+  clipAround,
+  insideBand,
+  MARGIN,
+  WIDE_MARGIN,
+} from "../src/checks/focus.ts";
+```
+
+and append:
+
+```ts
+test("the box inside the border band takes each border off, and 1 px where there is none", () => {
+  // A button with a 2 px border, and a link with none.
+  assert.deepEqual(insideBand({ x: 10, y: 20, width: 80, height: 30 }, [2, 2, 2, 2]), {
+    x: 12,
+    y: 22,
+    width: 76,
+    height: 26,
+  });
+  assert.deepEqual(insideBand({ x: 10.4, y: 20.6, width: 50, height: 18 }, [0, 0, 0, 0]), {
+    x: 11,
+    y: 22,
+    width: 48,
+    height: 16,
+  });
+});
+
+test("the mask is exactly the border band: not the inside, and not one pixel outside", () => {
+  const box = { x: 2, y: 2, width: 4, height: 4 };
+  const clip = { x: 0, y: 0, width: 8, height: 8 };
+  const mask = bandMask(clip, box, insideBand(box, [1, 1, 1, 1]));
+  const rows = [...Array(8).keys()].map((row) => [...mask.subarray(row * 8, row * 8 + 8)].join(""));
+  assert.deepEqual(rows, [
+    "00000000",
+    "00000000",
+    "00111100",
+    "00100100",
+    "00100100",
+    "00111100",
+    "00000000",
+    "00000000",
+  ]);
+});
+```
+
+In `packages/a11y/test/keyboard.test.ts`, replace the test "the keyboard group runs the walk and the compare in every theme and the skip link in the primary one" with:
+
+```ts
+test("the keyboard group runs the walk and the compare in every theme and the skip link and forced colors in the primary one", () => {
+  const every = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+    "focus/not-visible",
+    "focus/faint",
+    "focus/caret-only",
+  ];
+  assert.deepEqual(keyboardRules(ctx(false)), every);
+  assert.deepEqual(keyboardRules(ctx(true)), [
+    ...every,
+    "keyboard/skip-link",
+    "focus/forced-colors",
+  ]);
+});
+```
+
+In `packages/a11y/e2e/focus.spec.ts` (Write or Edit tool: it holds regular expressions), replace the import from `../src/checks/focus.ts` with:
+
+```ts
+import {
+  changedPixels,
+  compareHook,
+  forcedColorsHeld,
+  forcedColorsHook,
+  insideBand,
+  withForcedColors,
+} from "../src/checks/focus.ts";
+```
+
+add this helper right above the comment `// The compare alone, on every stop of the page, as "rule target".`:
+
+```ts
+// The forced-colors compare alone, on every stop of the page.
+async function comparedForced(page: Page): Promise<string[]> {
+  const { findings } = await withForcedColors(page, () =>
+    walkPage(page, "/fixture", [forcedColorsHook("/fixture")]),
+  );
+  return findings.map((found: Finding) => `${found.rule} ${found.target}`);
+}
+
+```
+
+replace the `RULES_HERE` line with:
+
+```ts
+const RULES_HERE = ["focus/not-visible", "focus/faint", "focus/caret-only", "focus/forced-colors"];
+```
+
+and append:
+
+```ts
+test("a ring made of box-shadow passes the compare and vanishes in forced colors", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/fail");
+  expect(await compared(page)).toEqual([]);
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["focus/forced-colors", "house", "#save"],
+  ]);
+  expect(findings[0]?.message).toMatch(
+    /^In forced colors, no change within 32 px of it stands out outside its own border when this button takes focus/,
+  );
+});
+
+test("a background change shows only on the element's own border band, which is left out", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/background");
+  expect(await comparedForced(page)).toEqual(["focus/forced-colors #save"]);
+});
+
+test("forced-colors checks run in the primary theme only", async ({ page }) => {
+  await open(page, "/focus/forced-colors/fail");
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+});
+
+test("a text field in forced colors shows its caret, so it is caret-only there too, never forced-colors", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
+      );
+  });
+  expect(await comparedForced(page)).toEqual([
+    "focus/caret-only #q",
+    "focus/caret-only #note",
+    "focus/caret-only #draft",
+  ]);
+});
+
+test("a field that is caret-only with and without forced colors is one finding that names both", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => found.rule)).toEqual(["focus/caret-only"]);
+  expect(findings[0]?.message).toMatch(
+    /^With the caret hidden, .* \(with and without forced colors\)$/,
+  );
+});
+
+test("a tall fullPage screenshot drops forced colors, and the next capture puts them back first", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  await page.evaluate(() => {
+    document.body.style.minHeight = "3000px";
+  });
+  await withForcedColors(page, async () => {
+    expect(await forcedColorsHeld(page)).toBe(true);
+    await page.screenshot({ fullPage: true });
+    // matchMedia still says active, and the page paints its own colors.
+    expect(await page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
+    expect(await forcedColorsHeld(page)).toBe(false);
+    await page.keyboard.press("Tab");
+    await changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
+    expect(await forcedColorsHeld(page)).toBe(true);
+  });
+});
+
+test("withForcedColors turns forced colors off and takes the sentinel out, also when the run throws", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  const failure = await withForcedColors(page, async () => {
+    await forcedColorsHeld(page);
+    throw new Error("boom");
+  }).catch((error: Error) => error.message);
+  expect(failure).toBe("boom");
+  expect(
+    await page.evaluate(() => [
+      matchMedia("(forced-colors: active)").matches,
+      document.getElementById("__ward-a11y-sentinel"),
+    ]),
+  ).toEqual([false, null]);
+});
+
+test("Chromium's own ring on a button lies on its border band, so an element that draws an outline keeps its band", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  const counts = await withForcedColors(page, async () => {
+    await page.focus("#plain");
+    const box = await page.evaluate(() => {
+      const rect = document.activeElement?.getBoundingClientRect();
+      return {
+        x: rect?.x ?? 0,
+        y: rect?.y ?? 0,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0,
+      };
+    });
+    // The button's border is 2 px wide on every side.
+    const band = insideBand(box, [2, 2, 2, 2]);
+    return [await changedPixels(page, box, 8), await changedPixels(page, box, 8, band)];
+  });
+  expect(counts[0]).toBeGreaterThanOrEqual(30);
+  expect(counts[1]).toBe(0);
+  expect(await comparedForced(page)).toEqual([]);
+});
+```
+
+- [ ] **Step 5: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/focus.test.ts` cannot load: `../src/checks/focus.ts` does not provide an export named `bandMask`.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/focus.spec.ts`
+Expected: FAIL. The spec errors on the missing exports `forcedColorsHeld`, `forcedColorsHook`, `insideBand` and `withForcedColors`.
+
+- [ ] **Step 6: Capture in forced colors, and leave the band out**
+
+In `packages/a11y/src/checks/focus.ts`, replace the import from `./layout.ts` with:
+
+```ts
+import { type Size, settle, VIEWPORT } from "./layout.ts";
+```
+
+Replace the head of `capture`, from its comment down to its first line:
+
+```ts
+// One capture of the clip, or of the viewport when there is no clip. Never
+// fullPage. Animations are stopped and the caret is hidden for the capture.
+async function capture(page: Page, clip?: Box): Promise<Pixels> {
+  const shot = await page.screenshot({
+```
+
+with:
+
+```ts
+// The pages whose captures are in forced colors: withForcedColors() adds a
+// page while it runs.
+const FORCED = new WeakSet<Page>();
+
+// The sentinel: an element with an author color that forced colors replace
+// with a system color.
+const SENTINEL = "__ward-a11y-sentinel";
+
+// Whether forced colors hold on the page now, read off the sentinel's
+// computed color. matchMedia is no proof: after a tall fullPage screenshot it
+// still reports forced colors while the page paints the author colors again.
+export async function forcedColorsHeld(page: Page): Promise<boolean> {
+  return page.evaluate((id) => {
+    let sentinel = document.getElementById(id);
+    if (!sentinel) {
+      sentinel = document.createElement("div");
+      sentinel.id = id;
+      sentinel.setAttribute("aria-hidden", "true");
+      sentinel.style.setProperty("position", "fixed");
+      sentinel.style.setProperty("left", "-500px");
+      sentinel.style.setProperty("top", "0");
+      sentinel.style.setProperty("color", "rgb(1, 2, 3)");
+      sentinel.textContent = "x";
+      document.documentElement.append(sentinel);
+    }
+    return getComputedStyle(sentinel).color !== "rgb(1, 2, 3)";
+  }, SENTINEL);
+}
+
+// One capture of the clip, or of the viewport when there is no clip. Never
+// fullPage. Animations are stopped and the caret is hidden for the capture.
+// In forced colors, emulateMedia goes again before every capture, and the
+// capture is taken only when the sentinel shows forced colors hold.
+async function capture(page: Page, clip?: Box): Promise<Pixels> {
+  if (FORCED.has(page)) {
+    await page.emulateMedia({ forcedColors: "active" });
+    if (!(await forcedColorsHeld(page))) {
+      throw new Error(
+        "ward-a11y: forced colors did not hold for a capture: the sentinel kept its author color after emulateMedia.",
+      );
+    }
+  }
+  const shot = await page.screenshot({
+```
+
+Replace `changedPixels` and its comment:
+
+```ts
+// How many pixels differ around the focused element between a capture with
+// focus and one without, at pixelmatch's default threshold.
+export async function changedPixels(page: Page, box: Box, margin: number): Promise<number> {
+  const clip = clipAround(box, margin, page.viewportSize() ?? VIEWPORT);
+  if (clip === null) return 0;
+  const [focused, blurred] = await pairOf(page, clip);
+  return pixelmatch(focused.data, blurred.data, null, clip.width, clip.height);
+}
+```
+
+with:
+
+```ts
+// The box inside an element's own border band: its border box with the
+// edges rounded, less each border width, rounded, and at least 1 px where the
+// border is thinner. widths are top, right, bottom and left.
+export function insideBand(box: Box, widths: [number, number, number, number]): Box {
+  const [top, right, bottom, left] = widths.map((width) => Math.max(1, Math.round(width)));
+  const x = Math.round(box.x) + (left ?? 1);
+  const y = Math.round(box.y) + (top ?? 1);
+  const width = Math.round(box.x + box.width) - (right ?? 1) - x;
+  const height = Math.round(box.y + box.height) - (bottom ?? 1) - y;
+  return { x, y, width: Math.max(0, width), height: Math.max(0, height) };
+}
+
+// One byte per pixel of the clip: 1 on the element's border band, which is
+// inside its rounded border box and outside inner. Exactly the band: one
+// pixel wider takes a link's underline with it.
+export function bandMask(clip: Box, box: Box, inner: Box): Uint8Array {
+  const mask = new Uint8Array(clip.width * clip.height);
+  const left = Math.round(box.x);
+  const top = Math.round(box.y);
+  const right = Math.round(box.x + box.width);
+  const bottom = Math.round(box.y + box.height);
+  for (let row = 0; row < clip.height; row++) {
+    const y = clip.y + row;
+    for (let col = 0; col < clip.width; col++) {
+      const x = clip.x + col;
+      const outer = x >= left && x < right && y >= top && y < bottom;
+      const within =
+        x >= inner.x && x < inner.x + inner.width && y >= inner.y && y < inner.y + inner.height;
+      if (outer && !within) mask[row * clip.width + col] = 1;
+    }
+  }
+  return mask;
+}
+
+// How many pixels differ around the focused element between a capture with
+// focus and one without, at pixelmatch's default threshold. With a mask (the
+// box inside the element's border), the border band is left out.
+export async function changedPixels(
+  page: Page,
+  box: Box,
+  margin: number,
+  mask?: Box,
+): Promise<number> {
+  const clip = clipAround(box, margin, page.viewportSize() ?? VIEWPORT);
+  if (clip === null) return 0;
+  const [focused, blurred] = await pairOf(page, clip);
+  const ignoreMask = mask ? bandMask(clip, box, mask) : undefined;
+  return pixelmatch(focused.data, blurred.data, null, clip.width, clip.height, { ignoreMask });
+}
+```
+
+Append to the end of the file:
+
+```ts
+// Runs with forced colors emulated, the way a high contrast theme shows the
+// page, and puts them back off afterwards, also when run threw. The sentinel
+// is taken out of the page again.
+export async function withForcedColors<T>(page: Page, run: () => Promise<T>): Promise<T> {
+  await page.emulateMedia({ forcedColors: "active" });
+  FORCED.add(page);
+  return restoreAfter(
+    async () => {
+      await settle(page);
+      return run();
+    },
+    async () => {
+      FORCED.delete(page);
+      await page.evaluate((id) => document.getElementById(id)?.remove(), SENTINEL);
+      await page.emulateMedia({ forcedColors: "none" });
+      await settle(page);
+    },
+  );
+}
+
+// The focused element's border widths (top, right, bottom and left), and
+// whether it draws an outline while it has focus.
+async function edgesOf(
+  page: Page,
+): Promise<{ widths: [number, number, number, number]; outline: boolean }> {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el) return { widths: [0, 0, 0, 0], outline: false };
+    const style = getComputedStyle(el);
+    const width = (value: string): number => Number.parseFloat(value) || 0;
+    return {
+      widths: [
+        width(style.borderTopWidth),
+        width(style.borderRightWidth),
+        width(style.borderBottomWidth),
+        width(style.borderLeftWidth),
+      ],
+      outline: style.outlineStyle !== "none" && width(style.outlineWidth) > 0,
+    };
+  });
+}
+
+// The compare again, in forced colors, with the element's own border band
+// left out: a control repaints its border when a focus style changes its
+// background, and that is no indicator. An element that draws an outline
+// keeps its band: Chromium paints its own ring on a button right over the
+// border, and that ring shows. Forced colors override caret-color, so a text
+// field under CHANGED_MIN is focus/caret-only here too, never
+// focus/forced-colors.
+export function forcedColorsHook(where: string): StopHook {
+  return async (page, stop) => {
+    if (stop.kind !== "element" || stop.box === null) return [];
+    const { widths, outline } = await edgesOf(page);
+    const inner = outline ? undefined : insideBand(stop.box, widths);
+    const near = await changedPixels(page, stop.box, MARGIN, inner);
+    const count = near === 0 ? await changedPixels(page, stop.box, WIDE_MARGIN, inner) : near;
+    if (count >= CHANGED_MIN) return [];
+    if (stop.textField) {
+      return [
+        finding(
+          "focus/caret-only",
+          where,
+          stop.target,
+          `In forced colors, ${nearby(count)} outside its border when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
+        ),
+      ];
+    }
+    return [
+      finding(
+        "focus/forced-colors",
+        where,
+        stop.target,
+        `In forced colors, ${nearby(count)} outside its own border when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
+      ),
+    ];
+  };
+}
+```
+
+`edgesOf` reads the outline while the element has focus, so an outline that only `:focus-visible` sets counts.
+
+- [ ] **Step 7: Walk again in forced colors**
+
+In `packages/a11y/src/checks/keyboard.ts`, replace the import from `./focus.ts` with:
+
+```ts
+import { compareHook, forcedColorsHook, withForcedColors } from "./focus.ts";
+```
+
+Replace from `// The rule ids the keyboard group runs in this theme.` to the closing brace of `oncePerElement`:
+
+```ts
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  const every = [...WALK_RULES, ...COMPARE_RULES];
+  return ctx.primary ? [...every, "keyboard/skip-link"] : every;
+}
+
+// One finding per rule and element: a stop the walk met twice, before and
+// after a restart, ran its hooks twice. The first finding is kept.
+function oncePerElement(findings: Finding[]): Finding[] {
+  const out = new Map<string, Finding>();
+  for (const found of findings) {
+    const key = `${found.rule} ${found.target}`;
+    if (!out.has(key)) out.set(key, found);
+  }
+  return [...out.values()];
+}
+```
+
+with:
+
+```ts
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  const every = [...WALK_RULES, ...COMPARE_RULES];
+  return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
+}
+
+const keyOf = (found: Finding): string => `${found.rule} ${found.target}`;
+
+// One finding per rule and element: a stop the walk met twice, before and
+// after a restart, ran its hooks twice. The first finding is kept.
+function oncePerElement(findings: Finding[]): Finding[] {
+  const out = new Map<string, Finding>();
+  for (const found of findings) if (!out.has(keyOf(found))) out.set(keyOf(found), found);
+  return [...out.values()];
+}
+
+// The findings of two passes over the page, one per rule and element. An
+// element that fails a rule in both keeps the first pass's message, which
+// ends naming both passes; one that fails it in the second pass alone ends
+// naming that pass, when the message does not say it already.
+function mergePasses(
+  first: Finding[],
+  second: Finding[],
+  both: string,
+  secondOnly = "",
+): Finding[] {
+  const out = new Map(first.map((found) => [keyOf(found), found]));
+  for (const found of second) {
+    const seen = out.get(keyOf(found));
+    if (seen === undefined) {
+      out.set(
+        keyOf(found),
+        secondOnly ? { ...found, message: `${found.message} ${secondOnly}` } : found,
+      );
+    } else if (!seen.message.endsWith(both)) {
+      out.set(keyOf(found), { ...seen, message: `${seen.message} ${both}` });
+    }
+  }
+  return [...out.values()];
+}
+```
+
+Replace `checkKeyboard` and its comment:
+
+```ts
+// The keyboard group: the walk at 1280 px with the pixel compare at each
+// stop, and in the primary theme the skip-link probe after it. It runs in
+// every theme.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
+  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx.where) : [];
+  return [...oncePerElement(findings), ...walkFindings(walk, ctx.where), ...skip];
+}
+```
+
+with:
+
+```ts
+// Any key but Tab may have closed a dialog or moved a widget, so the route
+// test counts the tab stops again after the group.
+function markChanged(walk: Walk, ctx: CheckContext): void {
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+}
+
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare at each stop. In the primary theme, after it: the skip-link probe,
+// and a second walk at 1280 px in forced colors with the forced-colors
+// compare, whose own walk findings repeat the first walk's and are left out.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
+  markChanged(walk, ctx);
+  logJumps(walk, ctx.where);
+  const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
+  if (!ctx.primary) return wide;
+  const skip = await skipLinkFindings(page, walk, ctx.where);
+  const forced = await withForcedColors(page, () =>
+    walkPage(page, ctx.where, [forcedColorsHook(ctx.where)]),
+  );
+  markChanged(forced.walk, ctx);
+  return mergePasses(
+    [...wide, ...skip],
+    oncePerElement(forced.findings),
+    "(with and without forced colors)",
+  );
+}
+```
+
+- [ ] **Step 8: Run the focus tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/checks/focus.ts src/checks/keyboard.ts e2e/focus.spec.ts test/focus.test.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/focus.spec.ts e2e/keyboard.spec.ts`
+Expected: both pass. The focus spec is 23 tests.
+
+To see the outline exception guard the Tasks 3 to 6 pages once, change `const inner = outline ? undefined : insideBand(stop.box, widths);` in `forcedColorsHook` to `const inner = insideBand(stop.box, widths);` and run `npm run test:e2e -- e2e/keyboard.spec.ts e2e/focus.spec.ts` again. Expected: 7 failures, each an extra `focus/forced-colors` on a plain button: the five keyboard tests whose pages hold a `<button>` (focus-dropped fail and pass, positive-tabindex fail, hidden-attribute fail, and the dropped-focus walk), the passing forced-colors page, and the "own ring" test. Put the line back.
+
+- [ ] **Step 9: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 3 (2 in `test/focus.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 10 (2 rule tests, 8 named ones). `npm run test:a11y` ends with the same `variants ok` count as before.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints and expect no output.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/checks/focus.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/focus.spec.ts packages/a11y/test/focus.test.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/focus/forced-colors
+git commit -m "Add focus/forced-colors: a second walk with forced colors emulated before every capture, a sentinel read first, and the border band left out unless the element draws an outline"
+```
+
+---
+
+### Task 9: Focus obscured
+
+Fixed or sticky content over the focused element, read at nine points (its corners 1 px in, the midpoints of its edges, its center) with `elementFromPoint`, on every walk but the forced-colors one. A point is covered when what is on top there sits in a fixed or sticky box that does not hold the element itself. All nine points under content that hides what is beneath is `focus/obscured` (WCAG 2.4.11). Some of them, or all nine under a see-through layer, is `focus/partly-obscured`, my house rule: 2.4.11 asks only that part of the element shows.
+
+What hides, from the spike (14 of 14 predicted on ubuntu-latest, and the same 14 here): a solid background color or a background image on the way from the covering element up to its fixed or sticky box, with an opacity of 1 all along. A half-transparent color, a backdrop blur, a solid layer at opacity 0.6 and a transparent layer let the element show through.
+
+A covered stop is not compared (Tasks 7 and 8 change here): the captures see the cover, so a link under a cookie banner read as `focus/not-visible`, a WCAG claim on a page that may meet 2.4.7.
+
+Review Focus 4, as this Chromium behaves (Writer notes): a forward Tab walk scrolls each next stop up from the bottom of the viewport, so a sticky header never covers one, and a cookie banner at the bottom does. The failing page has a stop under a banner at load; the passing page is the same page with `scroll-padding-bottom`, which makes the browser scroll focus clear of it.
+
+**Files:**
+- Create, under `packages/a11y/fixtures/site/focus/`: `obscured/fail.html`, `obscured/pass.html`, `obscured/variants.html`, `partly-obscured/fail.html`, `partly-obscured/pass.html`
+- Modify: `packages/a11y/src/rules.ts` (two rules), `packages/a11y/src/inpage.ts` (`Cover`, `coverOf`), `packages/a11y/src/checks/keyboard.ts` (`obscuredHook`, the hook in the walk, `keyboardRules`), `packages/a11y/src/checks/focus.ts` (no compare on a covered stop)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/test/rules.test.ts`, `packages/a11y/e2e/focus.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 8 produced; `selector`, `boxOf` and `placed` inside `pageHelpers()`.
+- Produces, in `src/inpage.ts`: `interface Cover { covered: number; opaque: boolean; by: string | null }` and `PageHelpers.coverOf(): Cover`, read for `document.activeElement`. `by` is the `selector()` of the first fixed or sticky box that covers a point; `opaque` is false when nothing is covered.
+- Produces, from `src/checks/keyboard.ts`: `obscuredHook(where: string): StopHook`; `checkKeyboard` runs the walk at 1280 px with `[compareHook, obscuredHook]`; `keyboardRules(ctx)` adds `focus/obscured` and `focus/partly-obscured` in every theme.
+- Produces, in `src/checks/focus.ts`: `compareHook` and `forcedColorsHook` return no finding for a stop that `coverOf()` finds covered at any point.
+- New rule ids `focus/obscured` (WCAG 2.4.11) and `focus/partly-obscured` (house).
+
+- [ ] **Step 1: Add the rules and their unit test**
+
+In `packages/a11y/src/rules.ts`, add the two rules to `RULES` after `"focus/forced-colors"`:
+
+```ts
+  "focus/obscured": {
+    label: "wcag",
+    criterion: "2.4.11",
+    title: "No focused element is hidden behind fixed or sticky content",
+  },
+  "focus/partly-obscured": {
+    label: "house",
+    title: "No focused element is partly covered by fixed or sticky content",
+  },
+```
+
+Append to `packages/a11y/test/rules.test.ts`:
+
+```ts
+test("focus/obscured is WCAG 2.4.11 and focus/partly-obscured a house rule, both listable", () => {
+  assert.equal(RULES["focus/obscured"].label, "wcag");
+  assert.equal(RULES["focus/obscured"].criterion, "2.4.11");
+  assert.equal(RULES["focus/partly-obscured"].label, "house");
+  assert.equal(canBaseline("focus/obscured"), true);
+  assert.equal(canBaseline("focus/partly-obscured"), true);
+});
+```
+
+- [ ] **Step 2: Run the unit tests to see the meta-test fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/meta.test.ts` with `focus/obscured has no fail.html`.
+
+- [ ] **Step 3: Write the fixture pages**
+
+The four rule pages are one page with a cookie banner fixed to the bottom, a link under it at load and one at the end of the page. They differ in the banner's background and in `scroll-padding-bottom`.
+
+`packages/a11y/fixtures/site/focus/obscured/fail.html`:
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, fail</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: #d0d4dc; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/obscured/pass.html`:
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, pass</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: #d0d4dc; }
+      /* Focus scrolls clear of the banner. */
+      html { scroll-padding-bottom: 140px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/partly-obscured/fail.html` (the banner is half transparent):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Partly obscured, fail</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: rgba(208, 212, 220, 0.5); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/partly-obscured/pass.html`:
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Partly obscured, pass</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: rgba(208, 212, 220, 0.5); }
+      /* Focus scrolls clear of the banner. */
+      html { scroll-padding-bottom: 140px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+  </body>
+</html>
+```
+
+`packages/a11y/fixtures/site/focus/obscured/variants.html` (the spike's seven covers under a sticky header and a fixed banner; a test sets `data-v` on the body):
+
+```html
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, the kinds of cover</title>
+    <style>
+      body { margin: 0; }
+      #sticky { position: sticky; top: 0; height: 100px; z-index: 2; }
+      #fixed { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; z-index: 2; }
+      .cover { height: 100%; box-sizing: border-box; padding: 12px 24px; color: #111; }
+      main { position: relative; height: 3000px; }
+      #under-sticky { position: absolute; top: 340px; left: 200px; }
+      #under-fixed { position: absolute; top: 950px; left: 200px; }
+      /* The kinds of cover, as the spike measured them. */
+      [data-v="solid"] .cover { background-color: #d0d4dc; }
+      [data-v="see-through"] .cover { background-color: rgba(208, 212, 220, 0.5); }
+      [data-v="image"] .cover { background-image: linear-gradient(#d0d4dc, #d0d4dc); }
+      [data-v="blur"] .cover { backdrop-filter: blur(8px); }
+      [data-v="faded"] .cover { background-color: #d0d4dc; opacity: 0.6; }
+      [data-v="ancestor"] #sticky, [data-v="ancestor"] #fixed { background-color: #d0d4dc; }
+    </style>
+  </head>
+  <body>
+    <header id="sticky"><div class="cover">Toppen</div></header>
+    <main>
+      <h1>Dekning</h1>
+      <button id="under-sticky" type="button">Under toppen</button>
+      <button id="under-fixed" type="button">Under banneret</button>
+    </main>
+    <div id="fixed" role="region" aria-label="Informasjonskapsler"><div class="cover">Banner</div></div>
+  </body>
+</html>
+```
+
+- [ ] **Step 4: Write the tests**
+
+In `packages/a11y/test/keyboard.test.ts`, replace the test "the keyboard group runs the walk and the compare in every theme and the skip link and forced colors in the primary one" with:
+
+```ts
+test("the keyboard group runs the walk, the compare and the obscured read in every theme and the skip link and forced colors in the primary one", () => {
+  const every = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+    "focus/not-visible",
+    "focus/faint",
+    "focus/caret-only",
+    "focus/obscured",
+    "focus/partly-obscured",
+  ];
+  assert.deepEqual(keyboardRules(ctx(false)), every);
+  assert.deepEqual(keyboardRules(ctx(true)), [
+    ...every,
+    "keyboard/skip-link",
+    "focus/forced-colors",
+  ]);
+});
+```
+
+In `packages/a11y/e2e/focus.spec.ts` (Write or Edit tool), replace the import from `../src/checks/keyboard.ts` with:
+
+```ts
+import { checkKeyboard, obscuredHook, walkPage } from "../src/checks/keyboard.ts";
+```
+
+replace the `RULES_HERE` line with:
+
+```ts
+const RULES_HERE = [
+  "focus/not-visible",
+  "focus/faint",
+  "focus/caret-only",
+  "focus/forced-colors",
+  "focus/obscured",
+  "focus/partly-obscured",
+];
+```
+
+and append:
+
+```ts
+test("a link under a solid cookie banner is WCAG 2.4.11, named with the banner, and the compare leaves it alone", async ({
+  page,
+}) => {
+  await open(page, "/focus/obscured/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.criterion, found.target])).toEqual(
+    [["focus/obscured", "wcag", "2.4.11", "#first"]],
+  );
+  expect(findings[0]?.message).toMatch(
+    /^This link is hidden behind #cookies, which is fixed or sticky, when it has focus: all 9 points/,
+  );
+});
+
+test("a link under a see-through banner is the house rule", async ({ page }) => {
+  await open(page, "/focus/partly-obscured/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["focus/partly-obscured", "house", "#first"],
+  ]);
+  expect(findings[0]?.message).toContain("all 9 points of it are under a see-through layer");
+});
+
+test("a solid bar over half a button is partly-obscured, with the points it covers", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    const rect = document.querySelector("#save")?.getBoundingClientRect();
+    if (!rect) return;
+    const bar = document.createElement("div");
+    bar.id = "bar";
+    bar.style.cssText = `position: fixed; left: 0; right: 0; top: 0; height: ${rect.top + rect.height / 2 + 1}px; background: #000`;
+    document.body.append(bar);
+  });
+  const { findings } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/partly-obscured", "#save"],
+  ]);
+  expect(findings[0]?.message).toContain("6 of 9 points of it are covered");
+});
+
+test("the opaque rule: a solid color or an image up to the fixed or sticky box, with nothing faded", async ({
+  page,
+}) => {
+  const kinds = ["solid", "see-through", "image", "blur", "faded", "ancestor", "clear"];
+  const read: string[] = [];
+  for (const kind of kinds) {
+    for (const target of ["#under-sticky", "#under-fixed"]) {
+      await open(page, "/focus/obscured/variants");
+      const cover = await page.evaluate(
+        ({ kind, target }) => {
+          document.body.dataset.v = kind;
+          scrollTo(0, 400);
+          document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+          return globalThis.__wardA11y.coverOf();
+        },
+        { kind, target },
+      );
+      read.push(`${kind} ${target} ${cover.covered} ${cover.opaque}`);
+    }
+  }
+  expect(read).toEqual([
+    "solid #under-sticky 9 true",
+    "solid #under-fixed 9 true",
+    "see-through #under-sticky 9 false",
+    "see-through #under-fixed 9 false",
+    "image #under-sticky 9 true",
+    "image #under-fixed 9 true",
+    "blur #under-sticky 9 false",
+    "blur #under-fixed 9 false",
+    "faded #under-sticky 9 false",
+    "faded #under-fixed 9 false",
+    "ancestor #under-sticky 9 true",
+    "ancestor #under-fixed 9 true",
+    "clear #under-sticky 9 false",
+    "clear #under-fixed 9 false",
+  ]);
+});
+
+test("a forward walk never leaves a stop under a sticky header: Chromium scrolls the next stop up from below", async ({
+  page,
+}) => {
+  await open(page, "/focus/obscured/pass");
+  await page.evaluate(() => {
+    document.querySelector("#cookies")?.remove();
+    document.body.insertAdjacentHTML(
+      "afterbegin",
+      '<header style="position: sticky; top: 0; height: 100px; background: #d0d4dc">Toppen</header>',
+    );
+    const main = document.querySelector("main");
+    for (let n = 1; n <= 30; n++) {
+      main?.insertAdjacentHTML(
+        "beforeend",
+        `<p style="margin: 0; height: 60px"><a href="/${n}">Lenke ${n}</a></p>`,
+      );
+    }
+  });
+  const { walk, findings } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(walk.stops.length).toBe(32);
+  expect(findings).toEqual([]);
+});
+```
+
+- [ ] **Step 5: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL in `test/keyboard.test.ts`: `keyboardRules` returns the list without the two obscured rules.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/focus.spec.ts`
+Expected: FAIL. The spec errors on the missing export `obscuredHook`.
+
+- [ ] **Step 6: Read the cover in the page**
+
+In `packages/a11y/src/inpage.ts`, add right above `export interface PageHelpers {`:
+
+```ts
+// What fixed or sticky content covers of the focused element, read at nine
+// sample points.
+export interface Cover {
+  // How many of the nine points it covers.
+  covered: number;
+  // Every covered point is under content that hides what is beneath it.
+  opaque: boolean;
+  // selector() of the first fixed or sticky box that covers a point.
+  by: string | null;
+}
+
+```
+
+add to `PageHelpers` after `nextInDomOrder(after: string): string | null;`:
+
+```ts
+  coverOf(): Cover;
+```
+
+inside `pageHelpers()`, right above its `return {`, add (write it with the Edit tool: it holds a regular expression):
+
+```ts
+  // How much a computed color lets through: the alpha after a slash, the
+  // fourth part of rgba(), 0 for transparent, and 1 for anything else.
+  function alphaOf(color: string): number {
+    if (color === "transparent") return 0;
+    const slash = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+    if (slash) return Number(slash[1]) / (slash[2] ? 100 : 1);
+    const parts = color.match(/^rgba\(([^)]*)\)$/)?.[1]?.split(",") ?? [];
+    return parts.length === 4 ? Number(parts[3]) : 1;
+  }
+
+  // The fixed or sticky box an element sits in: itself or its nearest
+  // ancestor with that position. Null when there is none.
+  function pinnedBox(el: Element): Element | null {
+    for (let up: Element | null = el; up; up = up.parentElement) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return up;
+    }
+    return null;
+  }
+
+  // Whether the content from a covering element up to its fixed or sticky
+  // box hides what is under it: a solid background color or a background
+  // image on the way, and an opacity of 1 all along. A see-through color, a
+  // backdrop blur and a faded layer let the element show through (spike M4:
+  // 14 of 14 predicted on ubuntu-latest).
+  function hides(hit: Element, box: Element): boolean {
+    let solid = false;
+    for (let up: Element | null = hit; up; up = up.parentElement) {
+      const style = getComputedStyle(up);
+      if (Number(style.opacity) < 1) return false;
+      if (alphaOf(style.backgroundColor) === 1 || style.backgroundImage !== "none") solid = true;
+      if (up === box) break;
+    }
+    return solid;
+  }
+
+  // The nine sample points of the focused element (its corners 1 px in, the
+  // midpoints of its edges, its center) read with elementFromPoint. A point
+  // is covered when what is on top there is fixed or sticky content outside
+  // the element's own fixed or sticky box: a header, a banner, a chat button.
+  // Content that ignores the pointer (pointer-events: none) is not seen: a
+  // known limit.
+  function coverOf(): Cover {
+    const none: Cover = { covered: 0, opaque: false, by: null };
+    const el = document.activeElement;
+    if (!el || el === document.body) return none;
+    const box = boxOf(el);
+    if (!box) return none;
+    const xs = [box.x + 1, box.x + box.width / 2, box.x + box.width - 1];
+    const ys = [box.y + 1, box.y + box.height / 2, box.y + box.height - 1];
+    let covered = 0;
+    let opaque = true;
+    let by: string | null = null;
+    for (const y of ys) {
+      for (const x of xs) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit === el || el.contains(hit) || hit === placed(el)) continue;
+        const pin = pinnedBox(hit);
+        if (!pin || pin.contains(el)) continue;
+        covered++;
+        by ??= selector(pin);
+        if (!hides(hit, pin)) opaque = false;
+      }
+    }
+    return covered === 0 ? none : { covered, opaque, by };
+  }
+```
+
+and add `coverOf,` to the returned object after `nextInDomOrder,`.
+
+- [ ] **Step 7: Report the cover, and compare only what shows**
+
+In `packages/a11y/src/checks/keyboard.ts`, add right above the comment `// The first stop Tab reached from the top of the page`:
+
+```ts
+// The sample points of the obscured read.
+const SAMPLES = 9;
+
+// Fixed or sticky content over the focused element, read at nine points.
+// All nine under content that hides what is beneath is WCAG 2.4.11. Some of
+// them, or all nine under a see-through layer, is my house rule: 2.4.11 only
+// asks that part of the element shows, and 2.4.12 is my bar.
+export function obscuredHook(where: string): StopHook {
+  return async (page, stop) => {
+    if (stop.kind !== "element" || stop.box === null) return [];
+    const cover = await page.evaluate(() => globalThis.__wardA11y.coverOf());
+    if (cover.covered === 0) return [];
+    const by = cover.by ?? "fixed content";
+    const fix = `Set scroll-padding on the page as tall as ${by}, so the browser scrolls focus clear of it, or keep ${by} out of the way.`;
+    if (cover.covered === SAMPLES && cover.opaque) {
+      return [
+        finding(
+          "focus/obscured",
+          where,
+          stop.target,
+          `This ${stop.role} is hidden behind ${by}, which is fixed or sticky, when it has focus: all ${SAMPLES} points of it are under a solid background, so nobody can see where focus is. ${fix}`,
+        ),
+      ];
+    }
+    const how =
+      cover.covered === SAMPLES
+        ? `all ${SAMPLES} points of it are under a see-through layer`
+        : `${cover.covered} of ${SAMPLES} points of it are covered`;
+    return [
+      finding(
+        "focus/partly-obscured",
+        where,
+        stop.target,
+        `This ${stop.role} is partly covered by ${by}, which is fixed or sticky, when it has focus: ${how}. ${fix}`,
+      ),
+    ];
+  };
+}
+
+```
+
+Replace:
+
+```ts
+// The rules of the pixel compare at each stop of the walk at 1280 px.
+const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+```
+
+with:
+
+```ts
+// The rules of the pixel compare and the obscured read at each stop.
+const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+const OBSCURED_RULES = ["focus/obscured", "focus/partly-obscured"];
+```
+
+In `keyboardRules`, replace:
+
+```ts
+  const every = [...WALK_RULES, ...COMPARE_RULES];
+```
+
+with:
+
+```ts
+  const every = [...WALK_RULES, ...COMPARE_RULES, ...OBSCURED_RULES];
+```
+
+Replace the head of `checkKeyboard`, from its comment to its first line:
+
+```ts
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare at each stop. In the primary theme, after it: the skip-link probe,
+// and a second walk at 1280 px in forced colors with the forced-colors
+// compare, whose own walk findings repeat the first walk's and are left out.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
+```
+
+with:
+
+```ts
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare and the obscured read at each stop. In the primary theme, after
+// it: the skip-link probe, and a second walk at 1280 px in forced colors with
+// the forced-colors compare, whose own walk findings repeat the first walk's
+// and are left out.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [
+    compareHook(ctx.where),
+    obscuredHook(ctx.where),
+  ]);
+```
+
+In `packages/a11y/src/checks/focus.ts`, add right above the comment `// The pixel compare at each stop: focused against blurred`:
+
+```ts
+// Whether fixed or sticky content covers any sample point of the focused
+// element. The captures would see the cover and not the element, so such a
+// stop is left to focus/obscured and focus/partly-obscured.
+async function covered(page: Page): Promise<boolean> {
+  return page.evaluate(() => globalThis.__wardA11y.coverOf().covered > 0);
+}
+
+```
+
+and in both `compareHook` and `forcedColorsHook`, replace their first line:
+
+```ts
+    if (stop.kind !== "element" || stop.box === null) return [];
+```
+
+with:
+
+```ts
+    if (stop.kind !== "element" || stop.box === null || (await covered(page))) return [];
+```
+
+- [ ] **Step 8: Run the focus tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/rules.ts src/inpage.ts src/checks/focus.ts src/checks/keyboard.ts e2e/focus.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/focus.spec.ts e2e/keyboard.spec.ts`
+Expected: both pass. The focus spec is 32 tests.
+
+To see the compare skip guard the WCAG label once, take `|| (await covered(page))` out of `compareHook` and run `npm run test:e2e -- e2e/focus.spec.ts -g "cookie banner"` again. Expected: FAIL, with `focus/not-visible` on `#first` beside `focus/obscured`. Put it back.
+
+- [ ] **Step 9: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 1 (`test/rules.test.ts`; the `keyboardRules` test was replaced), all pass. `npm run test:e2e` is the previous count plus 9 (4 rule tests, 5 named ones). `npm run test:a11y` ends with the same `variants ok` count as before.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+Run the invisible-character check from Global Constraints (this task touched `src/rules.ts` and `src/inpage.ts`) and expect no output.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add packages/a11y/src/rules.ts packages/a11y/src/inpage.ts packages/a11y/src/checks/focus.ts packages/a11y/src/checks/keyboard.ts packages/a11y/e2e/focus.spec.ts packages/a11y/test/keyboard.test.ts packages/a11y/test/rules.test.ts packages/a11y/fixtures/site/focus/obscured packages/a11y/fixtures/site/focus/partly-obscured
+git commit -m "Add focus/obscured and focus/partly-obscured from nine elementFromPoint samples and the cover's background, and leave a covered stop out of the pixel compare"
+```
+
+---
+
+### Task 10: The walk at 320 px, one finding across widths, the resize list, the settle chain
+
+In the primary theme the keyboard group ends with a walk at 320 px (call 1): every walk rule and the obscured read, no pixel compare, inside `atViewport`, which puts back the size it found. A finding with the same rule and target at both widths is one finding whose message ends "(at 1280 px and at 320 px)"; one at 320 px only ends "(at 320 px)". The rules per theme need no change: Tasks 6 to 9 listed each rule in the theme where it runs.
+
+The keyboard group now resizes the page before layout does, so the route test keeps a list of resizes instead of one. `Check.resizes` holds the widths each group resizes to, and the route test records the tab stops around a group only in the primary theme, where both groups resize. `assertStillReady` names the first group whose count moved across its resize, with its widths, and names content that was still loading as the other cause, with the ready advice (the ward#79 Review item: the resize was blamed for a change a late fetch made). A group that changed the page on purpose (`ctx.changedPage`) records no resize, since its count is taken again. The consumer variant `resize-sticks` now blames the keyboard group at 320 px, which comes first.
+
+The settle chain (Writer notes): every step that puts the page back settled, even when the next step changed the page again and settled itself. The walks and the skip-link probe now put back focus and the scroll and leave the settle to the step after them: `withForcedColors` settles after it turns forced colors on and off, `atViewport` after each resize, and in a theme that is not primary the group settles once after its one walk. `checkLayout` goes from 320 px straight to 640 x 360 inside one `atViewport`. On four fixture pages the keyboard group went from 7 or 8 settles to 4 and layout from 6 to 5.
+
+**Files:**
+- Modify: `packages/a11y/src/checks/keyboard.ts` (`mergeWidths`, the walk at 320 px, no settle in `walkPage` and `skipLinkFindings`), `packages/a11y/src/checks/layout.ts` (one `atViewport` for 320 and 640 px), `packages/a11y/src/route.ts` (`Check.resizes`, `Resize`, `assertStillReady`, the loop), `packages/a11y/fixtures/variants.mjs` (`resize-sticks`)
+- Test: `packages/a11y/test/keyboard.test.ts`, `packages/a11y/e2e/keyboard.spec.ts`, `packages/a11y/e2e/ready.spec.ts`
+
+**Interfaces:**
+- Consumes: everything Task 9 produced; `atViewport`, `NARROW`, `ZOOM` and `settle` from `src/checks/layout.ts`.
+- Produces, from `src/checks/keyboard.ts`: `mergeWidths(wide: Finding[], narrow: Finding[]): Finding[]`; `checkKeyboard` in the primary theme runs, in this order, the walk at 1280 px with `[compareHook, obscuredHook]`, the skip-link probe, the forced-colors walk, and `atViewport(page, NARROW, ...)` with the walk and `[obscuredHook]`, and returns the merged findings with the page at the size it found. `walkPage` and `skipLinkFindings` do not settle.
+- Produces, in `src/route.ts`: `Check.resizes?: readonly number[]`; `export interface Resize { group: string; widths: readonly number[]; before: number; after: number }`; `assertStillReady(page, stops, route, hasReady = false, resizes: readonly Resize[] = [])`; the keyboard entry `{ name: "keyboard", everyTheme: true, resizes: [NARROW.width], rules: keyboardRules, run: checkKeyboard }` and the layout entry with `resizes: [NARROW.width, ZOOM.width]`.
+- No new rule id.
+
+- [ ] **Step 1: Write the tests**
+
+In `packages/a11y/test/keyboard.test.ts`, replace the import from `../src/checks/keyboard.ts` and the two imports after it:
+
+```ts
+import {
+  keyboardRules,
+  outOfOrder,
+  type Stop,
+  type Walk,
+  type WalkEvent,
+  walkFindings,
+} from "../src/checks/keyboard.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import type { Box } from "../src/inpage.ts";
+```
+
+with:
+
+```ts
+import {
+  keyboardRules,
+  mergeWidths,
+  outOfOrder,
+  type Stop,
+  type Walk,
+  type WalkEvent,
+  walkFindings,
+} from "../src/checks/keyboard.ts";
+import type { CheckContext } from "../src/checks/types.ts";
+import type { Box } from "../src/inpage.ts";
+import { finding } from "../src/rules.ts";
+```
+
+and append:
+
+```ts
+test("one finding per rule and element across both widths, naming the widths it failed at", () => {
+  const trap = (message: string) => finding("keyboard/trap", "/", "#editor", message);
+  const order = finding("keyboard/order", "/", "#s2", "Out of order.");
+  const cover = finding("focus/obscured", "/", "#save", "Covered.");
+  const merged = mergeWidths([trap("Stuck."), order], [trap("Stuck at 320."), cover]);
+  assert.deepEqual(
+    merged.map((found) => [found.rule, found.target, found.message]),
+    [
+      ["keyboard/trap", "#editor", "Stuck. (at 1280 px and at 320 px)"],
+      ["keyboard/order", "#s2", "Out of order."],
+      ["focus/obscured", "#save", "Covered. (at 320 px)"],
+    ],
+  );
+});
+```
+
+Append to `packages/a11y/e2e/keyboard.spec.ts` (Write or Edit tool: it holds regular expressions):
+
+```ts
+
+test("a trap at 1280 px and at 320 px is one finding that names both widths", async ({ page }) => {
+  await open(page, "/keyboard/trap/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/trap", "#editor"],
+  ]);
+  expect(findings[0]?.message).toMatch(/ \(at 1280 px and at 320 px\)$/);
+});
+
+test("fixed content that covers a stop at 320 px only is a finding that names that width", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/pass");
+  // A bar that shows on narrow screens only, over the top of the page.
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>#bar { display: none; position: fixed; inset: 0 0 auto 0; height: 200px; background: #000; } @media (max-width: 767px) { #bar { display: block; } }</style>",
+    );
+    document.body.insertAdjacentHTML("beforeend", '<div id="bar">Meny</div>');
+  });
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/obscured", "#save"],
+    ["focus/obscured", "#guide"],
+  ]);
+  for (const found of findings) expect(found.message).toMatch(/ \(at 320 px\)$/);
+  // The walk at 320 px runs in the primary theme only, and the size is back.
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+  expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
+});
+```
+
+In `packages/a11y/e2e/ready.spec.ts` (Write or Edit tool), replace the two tests "tab stops that change only across the layout resize name the resize, not the ready selector" and "tab stops that change only after the layout group keep the ready advice" with:
+
+```ts
+test("tab stops that change only across a resize name that group and its widths, and late content as the other cause", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  const layout = { group: "layout", widths: [320, 640], before: stops, after: stops + 1 };
+  const failure = await assertStillReady(page, stops, "/", false, [layout]).catch(
+    (error: Error) => error,
+  );
+  expect((failure as Error).message).toMatch(
+    /^suite\/not-ready: \/ had \d+ tab stops before the layout check resized it to 320 and 640 px and \d+ after it put the size back, so the page did not return to its tab stops\./,
+  );
+  expect((failure as Error).message).toMatch(
+    /If content that was still loading landed meanwhile instead: Add a ready selector for this route/,
+  );
+  // A count that had already moved before the resize keeps the ready advice alone.
+  await expect(
+    assertStillReady(page, stops, "/", false, [{ ...layout, before: stops + 1, after: stops + 1 }]),
+  ).rejects.toThrow(/when its checks started and \d+ when they ended/);
+});
+
+test("the first group whose count moved across its resize is the one named", async ({ page }) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  const keyboard = { group: "keyboard", widths: [320], before: stops, after: stops + 1 };
+  const layout = { group: "layout", widths: [320, 640], before: stops + 1, after: stops + 1 };
+  await expect(assertStillReady(page, stops, "/", true, [keyboard, layout])).rejects.toThrow(
+    /before the keyboard check resized it to 320 px and \d+ after it put the size back.*it needs a selector that appears later/,
+  );
+});
+
+test("tab stops that change only after the layout group keep the ready advice", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stops = await waitUntilReady(page);
+  // The count held across the resize, then moved before the last count.
+  await page.evaluate(() => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+  });
+  await expect(
+    assertStillReady(page, stops, "/", false, [
+      { group: "layout", widths: [320, 640], before: stops, after: stops },
+    ]),
+  ).rejects.toThrow(
+    /had \d+ tab stops when its checks started and \d+ when they ended.*Add a ready selector/,
+  );
+});
+```
+
+In `packages/a11y/fixtures/variants.mjs` (Edit tool: it holds regular expressions), replace the comment above `RESIZE_STICKS`:
+
+```js
+// A header that swaps its links for a menu button the first time the screen
+// is narrow and never swaps back. The layout checks resize the page and put
+// the size back, and the route ends with fewer tab stops than it started
+// with. That is the resize, not a page that was still loading.
+```
+
+with:
+
+```js
+// A header that swaps its links for a menu button the first time the screen
+// is narrow and never swaps back. The keyboard walk at 320 px is the first
+// resize, and the route ends with fewer tab stops than it started with. That
+// is the keyboard group's resize, not a page that was still loading.
+```
+
+and in the `resize-sticks` entry replace:
+
+```js
+      /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
+    ],
+    absent: [/Add a ready selector/],
+```
+
+with:
+
+```js
+      /suite\/not-ready: \/ had 3 tab stops before the keyboard check resized it to 320 px and 1 after it put the size back/,
+    ],
+    absent: [/when its checks started/, /before the layout check/],
+```
+
+- [ ] **Step 2: Run the new tests to see them fail**
+
+Run in `packages/a11y`: `npm test`
+Expected: FAIL. `test/keyboard.test.ts` cannot load: `../src/checks/keyboard.ts` does not provide an export named `mergeWidths`.
+
+Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts e2e/ready.spec.ts`
+Expected: FAIL, 4 tests. In `e2e/keyboard.spec.ts` the trap's message has no "(at 1280 px and at 320 px)", and the bar that shows at 320 px only is never seen. In `e2e/ready.spec.ts` the old `assertStillReady` reads the list as no resize and gives the late-loading message, so both new resize tests fail; the test that keeps the ready advice passes already.
+
+- [ ] **Step 3: Walk at 320 px and merge the widths**
+
+In `packages/a11y/src/checks/keyboard.ts`, replace the import from `./layout.ts` with:
+
+```ts
+import { atViewport, NARROW, settle, VIEWPORT } from "./layout.ts";
+```
+
+Add right above the comment `// Any key but Tab may have closed a dialog or moved a widget, so the route`:
+
+```ts
+// One finding per rule and element across the walks at 1280 px and at 320
+// px. An element that fails a rule at both widths is one finding whose
+// message names both; one that fails it at 320 px alone names that width.
+export function mergeWidths(wide: Finding[], narrow: Finding[]): Finding[] {
+  return mergePasses(wide, narrow, "(at 1280 px and at 320 px)", "(at 320 px)");
+}
+
+```
+
+Replace `checkKeyboard` and its comment:
+
+```ts
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare and the obscured read at each stop. In the primary theme, after
+// it: the skip-link probe, and a second walk at 1280 px in forced colors with
+// the forced-colors compare, whose own walk findings repeat the first walk's
+// and are left out.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [
+    compareHook(ctx.where),
+    obscuredHook(ctx.where),
+  ]);
+  markChanged(walk, ctx);
+  logJumps(walk, ctx.where);
+  const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
+  if (!ctx.primary) return wide;
+  const skip = await skipLinkFindings(page, walk, ctx.where);
+  const forced = await withForcedColors(page, () =>
+    walkPage(page, ctx.where, [forcedColorsHook(ctx.where)]),
+  );
+  markChanged(forced.walk, ctx);
+  return mergePasses(
+    [...wide, ...skip],
+    oncePerElement(forced.findings),
+    "(with and without forced colors)",
+  );
+}
+```
+
+with:
+
+```ts
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare and the obscured read at each stop. In the primary theme, after
+// it: the skip-link probe; a second walk at 1280 px in forced colors with the
+// forced-colors compare, whose own walk findings repeat the first walk's and
+// are left out; and a walk at 320 px with every walk rule and the obscured
+// read, but no pixel compare. The page is back at the size it had when this
+// returns. It settles once per change of the page, not once per pass:
+// withForcedColors() settles after it turns forced colors on and off, and
+// atViewport() after each resize, so the walks and the skip-link probe put
+// back focus and the scroll and leave the settle to the step after them.
+export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const { walk, findings } = await walkPage(page, ctx.where, [
+    compareHook(ctx.where),
+    obscuredHook(ctx.where),
+  ]);
+  markChanged(walk, ctx);
+  logJumps(walk, ctx.where);
+  const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
+  if (!ctx.primary) {
+    // The one settle after the walk put back focus and the scroll.
+    await settle(page);
+    return wide;
+  }
+  const skip = await skipLinkFindings(page, walk, ctx.where);
+  const forced = await withForcedColors(page, () =>
+    walkPage(page, ctx.where, [forcedColorsHook(ctx.where)]),
+  );
+  markChanged(forced.walk, ctx);
+  const narrow = await atViewport(page, NARROW, () =>
+    walkPage(page, ctx.where, [obscuredHook(ctx.where)]),
+  );
+  markChanged(narrow.walk, ctx);
+  return mergeWidths(
+    mergePasses(
+      [...wide, ...skip],
+      oncePerElement(forced.findings),
+      "(with and without forced colors)",
+    ),
+    [...oncePerElement(narrow.findings), ...walkFindings(narrow.walk, ctx.where)],
+  );
+}
+```
+
+- [ ] **Step 4: Settle once per change of the page**
+
+In `packages/a11y/src/checks/keyboard.ts`, replace the comment above `walkPage`:
+
+```ts
+// Walks the page with the Tab key from where focus is now, or from the top
+// when nothing has focus. Puts back the scroll position it found and leaves
+// no element focused. Throws suite/walk-limit after WALK_LIMIT presses.
+```
+
+with:
+
+```ts
+// Walks the page with the Tab key from where focus is now, or from the top
+// when nothing has focus. Puts back the scroll position it found and leaves
+// no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
+// does not settle: the keyboard group settles once after its last pass.
+```
+
+and in `walkPage`'s restore, remove the line `      await settle(page);` right after `        { left: x, top: y },` and `      );`.
+
+In the comment above `skipLinkFindings`, replace:
+
+```ts
+// A hash router that reads every hash as a route still sees the #id once,
+// on Enter: a known limit.
+```
+
+with:
+
+```ts
+// A hash router that reads every hash as a route still sees the #id once,
+// on Enter: a known limit. It does not settle: the forced-colors walk comes
+// next and settles first.
+```
+
+and in its restore, remove the line `      await settle(page);` right after `      }, before);`.
+
+In `packages/a11y/src/checks/layout.ts`, in `checkLayout`, replace:
+
+```ts
+  const narrow = await atViewport(page, NARROW, async () => ({
+    facts: await page.evaluate(() => {
+      const helpers = globalThis.__wardA11y;
+      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+    }),
+    targets: await page.evaluate(measureTargets),
+    overlaps: await page.evaluate(findOverlaps),
+  }));
+  const zoomed = await atViewport(page, ZOOM, read);
+```
+
+with:
+
+```ts
+  // From 320 px straight to 640 x 360 and back to the size the page had, so
+  // the page settles at 1280 px once and not between the two reads.
+  const { narrow, zoomed } = await atViewport(page, NARROW, async () => {
+    const narrow = {
+      facts: await page.evaluate(() => {
+        const helpers = globalThis.__wardA11y;
+        return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+      }),
+      targets: await page.evaluate(measureTargets),
+      overlaps: await page.evaluate(findOverlaps),
+    };
+    await page.setViewportSize(ZOOM);
+    await settle(page);
+    return { narrow, zoomed: await read() };
+  });
+```
+
+- [ ] **Step 5: Keep a list of resizes in the route test**
+
+In `packages/a11y/src/route.ts`, replace the import from `./checks/layout.ts` with:
+
+```ts
+import { checkLayout, NARROW, ZOOM } from "./checks/layout.ts";
+```
+
+In the `Check` interface, replace:
+
+```ts
+  // True for a group that resizes the page and puts the size back. The route
+  // test counts its tab stops right before it, so a page that does not come
+  // back from the resize is told apart from a page that was still loading.
+  resizes?: boolean;
+```
+
+with:
+
+```ts
+  // The widths a group resizes the page to and puts the size back from, in
+  // the primary theme (the only theme where either group resizes). The route
+  // test counts its tab stops right before and after it, so a page that does
+  // not come back from a resize is told apart from a page that was still
+  // loading.
+  resizes?: readonly number[];
+```
+
+In `CHECKS`, replace the keyboard and layout entries:
+
+```ts
+  { name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard },
+  { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
+```
+
+with:
+
+```ts
+  {
+    name: "keyboard",
+    everyTheme: true,
+    resizes: [NARROW.width],
+    rules: keyboardRules,
+    run: checkKeyboard,
+  },
+  {
+    name: "layout",
+    everyTheme: false,
+    resizes: [NARROW.width, ZOOM.width],
+    run: checkLayout,
+  },
+```
+
+Replace from the comment `// One Varde route showed 23 tab stops` down to the line before `assertStillReady`'s last `throw new RunError(`:
+
+```ts
+// One Varde route showed 23 tab stops when it hydrated and 118 once its data
+// arrived, and two reads during that fetch both said 23. So the stops are
+// counted once more when the checks are done. resize holds the counts right
+// before and right after the layout checks resized the page and put it back:
+// when the start still held before and the count moved across them, the
+// change came with the resize, and a ready selector would not help. A change
+// that first shows after them keeps the ready advice.
+export async function assertStillReady(
+  page: Page,
+  stops: number,
+  route: string,
+  hasReady = false,
+  resize?: { before: number; after: number },
+): Promise<void> {
+  const now = (await readPage(page, pageState)).stops;
+  if (now === stops) return;
+  if (resize !== undefined && resize.before === stops && resize.after !== resize.before) {
+    throw new RunError(
+      "suite/not-ready",
+      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${resize.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
+    );
+  }
+  const advice = hasReady
+    ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
+    : "Add a ready selector for this route in playwright.a11y.config.ts.";
+```
+
+with:
+
+```ts
+// The tab stops right before and right after a group that resized the page
+// and put the size back, with the widths it resized to.
+export interface Resize {
+  group: string;
+  widths: readonly number[];
+  before: number;
+  after: number;
+}
+
+// One Varde route showed 23 tab stops when it hydrated and 118 once its data
+// arrived, and two reads during that fetch both said 23. So the stops are
+// counted once more when the checks are done. resizes holds the counts
+// around each group that resized the page, in the order they ran. The first
+// one whose count moved across it is named when the count still held at its
+// start: the change came with that resize, or with content that was still
+// loading and landed while it ran, and the message names both. A change that
+// first shows outside every resize keeps the ready advice alone.
+export async function assertStillReady(
+  page: Page,
+  stops: number,
+  route: string,
+  hasReady = false,
+  resizes: readonly Resize[] = [],
+): Promise<void> {
+  const now = (await readPage(page, pageState)).stops;
+  if (now === stops) return;
+  const advice = hasReady
+    ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
+    : "Add a ready selector for this route in playwright.a11y.config.ts.";
+  const moved = resizes.find((one) => one.after !== one.before);
+  if (moved !== undefined && moved.before === stops) {
+    throw new RunError(
+      "suite/not-ready",
+      `${oneLine(route)} had ${stops} tab stops before the ${moved.group} check resized it to ${moved.widths.join(" and ")} px and ${moved.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form. If content that was still loading landed meanwhile instead: ${advice}`,
+    );
+  }
+```
+
+In `checkRoute`, replace:
+
+```ts
+  let resize: { before: number; after: number } | undefined;
+```
+
+with:
+
+```ts
+  const resized: Resize[] = [];
+```
+
+replace both calls `assertStillReady(page, stops, route, hasReady, resize)` with `assertStillReady(page, stops, route, hasReady, resized)`, replace:
+
+```ts
+      const before = check.resizes ? (await readPage(page, pageState)).stops : undefined;
+```
+
+with:
+
+```ts
+      const widths = meta.primary ? (check.resizes ?? []) : [];
+      const before = widths.length > 0 ? (await readPage(page, pageState)).stops : undefined;
+```
+
+and replace:
+
+```ts
+      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      // A group that changed the page on purpose (the walk closed a dialog
+      // with Escape) has the tab stops counted again, so the groups after it
+      // are compared with the page it left.
+      if (ctx.changedPage) {
+        stops = (await readPage(page, pageState)).stops;
+        ctx.changedPage = false;
+      }
+```
+
+with:
+
+```ts
+      // A group that changed the page on purpose (the walk closed a dialog
+      // with Escape) has the tab stops counted again, so the groups after it
+      // are compared with the page it left. Its resize is not compared then:
+      // the count moved on purpose.
+      if (ctx.changedPage) {
+        stops = (await readPage(page, pageState)).stops;
+        ctx.changedPage = false;
+      } else if (before !== undefined) {
+        resized.push({
+          group: check.name,
+          widths,
+          before,
+          after: (await readPage(page, pageState)).stops,
+        });
+      }
+```
+
+- [ ] **Step 6: Run the tests to see them pass**
+
+Run in `packages/a11y`: `npx biome check --write src/route.ts src/checks/keyboard.ts src/checks/layout.ts fixtures/variants.mjs e2e/keyboard.spec.ts e2e/ready.spec.ts test/keyboard.test.ts` then `npm test` and `npm run test:e2e`
+Expected: both pass. The e2e run is faster than after Task 9 even with the three new tests (on Windows 42.2 s before, 36.0 s after).
+
+Run: `npm run test:a11y -- resize-sticks responsive-header responsive-debounced modal-at-load`
+Expected: `4 variants ok`. `resize-sticks` names the keyboard check at 320 px; the two responsive headers come back from both resizes; `modal-at-load` records no keyboard resize, since its walk closed the dialog.
+
+- [ ] **Step 7: Run every suite**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` is the previous count plus 1 (`test/keyboard.test.ts`), all pass. `npm run test:e2e` is the previous count plus 3 (2 in `e2e/keyboard.spec.ts`; in `e2e/ready.spec.ts` two tests replaced by three). `npm run test:a11y` ends with the same `variants ok` count as before.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add packages/a11y/src/route.ts packages/a11y/src/checks/keyboard.ts packages/a11y/src/checks/layout.ts packages/a11y/fixtures/variants.mjs packages/a11y/e2e/keyboard.spec.ts packages/a11y/e2e/ready.spec.ts packages/a11y/test/keyboard.test.ts
+git commit -m "Walk at 320 px in the primary theme with one finding across both widths, name the group and its widths when a resize moves the tab stops, and settle once per change of the page"
+```
+
+---
+
+### Task 11: The consumer fixture, the Linux run, the spec lines
+
+Tasks 3 to 10 built the keyboard group and wired it into every route test. This task proves it on the real path a repo runs (the packed tarball, `defineSuite`, the baseline compare, the exit code), measures the whole node job on `ubuntu-latest` against call 12, and brings the spec in line with what the spike measured and what I decided while writing this plan.
+
+Probed 14.12.2026 on Windows with Playwright 1.65.2's headless shell: the consumer site's link, with no focus style of its own, changes 392 changed pixels (light) and 596 (dark) between the focused and the blurred capture in an 8 px clip, the same with `forcedColors: "active"`. That is far above `CHANGED_MIN`, so the consumer site is expected to stay clean under the keyboard group as it is.
+
+**Files:**
+- Modify: `packages/a11y/fixtures/variants.mjs` (three variants, the `WALK_LIMIT` import)
+- Modify: `packages/a11y/scripts/consumer.mjs` (each variant's slowest test on its result line)
+- Modify: `packages/a11y/test/meta.test.ts` (the walk-limit guard)
+- Modify, only if Step 1 goes red: `packages/a11y/fixtures/consumer/site/index.html`, `site/about/index.html`, `site/en/index.html`, `site/en/about.html`, and `THEME` in `packages/a11y/fixtures/variants.mjs`
+- Modify: `docs/specs/2026-12-01-a11y-package-design.md` (the Limits paragraph, § Keyboard, § Not proven yet)
+
+**Interfaces:**
+- Consumes: `WALK_LIMIT` from `src/checks/keyboard.ts` (3); the `keyboard` entry in `CHECKS` (3, with `resizes` and the function form of `rules` from 10); `runCheck` passing a `RunError` through (3); the rule ids `keyboard/trap` (4), `focus/not-visible` (7), `focus/forced-colors` (8); `mergeWidths` and its "(at 1280 px and at 320 px)" message (10); the `GUARDS` list in `test/meta.test.ts` as Tasks 3 to 9 left it.
+- Produces: consumer variants `focus-not-visible`, `keyboard-trap` and `walk-limit`; one `GUARDS` entry for the walk-limit variant; a result line per variant that ends with its slowest test. No source change.
+
+- [ ] **Step 1: Run the consumer fixture under the full keyboard group**
+
+Run in `packages/a11y`: `npm run test:a11y`
+Expected: every variant `ok`, the count equal to Task 10's. `clean` still ends with `10 passed` and `No findings.` in its summary: each consumer page has one link, and Chromium's own focus ring on it changes several hundred pixels (probe above).
+
+If `clean` or another variant that must exit 0 goes red with `focus/not-visible`, `focus/faint` or `focus/forced-colors` on the consumer's links or buttons, the fix is a ring of my own, made with `outline`, which survives forced colors. Add this line after the theme `<script>` in the `<head>` of `fixtures/consumer/site/index.html`, `site/about/index.html`, `site/en/index.html` and `site/en/about.html`:
+
+```html
+    <style>a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid; outline-offset: 2px; }</style>
+```
+
+and the same rule to `THEME` in `fixtures/variants.mjs`, which every variant page's head starts with:
+
+```js
+const THEME =
+  '<script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "dark";</script><style>a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid; outline-offset: 2px; }</style>';
+```
+
+Run `npm run test:a11y` again and expect every variant `ok`. Any other red here is a defect in Tasks 3 to 10: stop and report it with the variant's output tail.
+
+- [ ] **Step 2: Print each variant's slowest test**
+
+`consumer.mjs` prints a variant's Playwright output only when the variant fails, so a green run in CI shows no route test durations. Task 11 needs them to check the 120 s timeout on Linux.
+
+In `packages/a11y/scripts/consumer.mjs`, add this right above `function runVariant(` (Write or Edit tool: it holds a regular expression):
+
+```js
+// The slowest test in a run, read off the lines of Playwright's list
+// reporter, so a CI log shows how close a route test came to its timeout.
+const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60 };
+function slowestTest(output) {
+  let top = null;
+  for (const line of output.split("\n")) {
+    const found = line.match(/^\s+(?:ok|x|-)\s+\d+\s+(.+)\s\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/);
+    if (!found) continue;
+    const seconds = Number(found[2]) * UNIT_SECONDS[found[3]];
+    if (!top || seconds > top.seconds) top = { title: found[1], seconds };
+  }
+  return top;
+}
+```
+
+In `runVariant`, replace:
+
+```js
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}`);
+```
+
+with:
+
+```js
+  const top = slowestTest(output);
+  const took = top ? `  (slowest test ${top.seconds.toFixed(1)} s: ${top.title})` : "";
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}${took}`);
+```
+
+The line still starts with `ok` or `FAIL`, so nothing a child printed can start it.
+
+Run in `packages/a11y`: `npx biome check --write scripts/consumer.mjs` then `npm run test:a11y -- clean build-missing`
+Expected (shape checked on Plan 2's code, 14.12.2026): `ok   clean  (slowest test N s: [dark-nb] › e2e\a11y\suite.spec.ts:3:30 › a11y:nb /about)` with some route as the slowest (slashes as the platform prints them), and `ok   build-missing` with no suffix, since no test ran.
+
+- [ ] **Step 3: Add the three keyboard variants and the guard**
+
+In `packages/a11y/fixtures/variants.mjs`, add the import as the file's first statement, after the opening comment:
+
+```js
+import { WALK_LIMIT } from "../src/checks/keyboard.ts";
+```
+
+Add these constants after `RESIZE_STICKS`:
+
+```js
+// A button whose focus style is taken away and nothing put in its place.
+const NO_FOCUS_STYLE = page({
+  body: '<main><h1>Om</h1><p><button id="quiet" type="button" style="outline: none; min-width: 44px; min-height: 44px">Lagre</button></p></main>',
+});
+
+// A button that cancels Tab, Shift+Tab, Escape and the arrow keys: focus
+// that reaches it never leaves.
+const TRAP = page({
+  body: `<main><h1>Om</h1><p><button id="trap" type="button" style="min-width: 44px; min-height: 44px">Fanget</button></p></main>
+    <script>
+      document.querySelector("#trap").addEventListener("keydown", (event) => {
+        if (["Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) event.preventDefault();
+      });
+    </script>`,
+});
+
+// One link more than the walk presses Tab, so the walk reaches its cap
+// before it leaves the page.
+const PAST_THE_CAP = page({
+  body: `<main><h1>Om</h1><ul>${Array.from(
+    { length: WALK_LIMIT + 1 },
+    (_, index) =>
+      `<li><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px">Lenke ${index + 1}</a></li>`,
+  ).join("")}</ul></main>`,
+});
+```
+
+Add these entries to `VARIANTS`, after `resize-sticks`, at the end of the array:
+
+```js
+  {
+    // The WCAG 2.4.7 failure through the whole path: the finding, the label
+    // and the entry ready to paste. In the primary theme the same button
+    // shows nothing in forced colors either.
+    name: "focus-not-visible",
+    files: { "site/about/index.html": NO_FOCUS_STYLE },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 2 findings not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.4\.7 {2}focus\/not-visible {2}#quiet/,
+      /house rule {2}focus\/forced-colors {2}#quiet/,
+      /"rule": "focus\/not-visible"/,
+      /"target": "#quiet"/,
+      /"reason": ""/,
+    ],
+    absent: [/focus\/faint/, /suite\/walk-limit/],
+  },
+  {
+    // Stuck on one button, and no escape key moves focus out: a trap at
+    // 1280 px and at 320 px is one finding that names both widths.
+    name: "keyboard-trap",
+    files: { "site/about/index.html": TRAP },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.1\.2 {2}keyboard\/trap {2}#trap/,
+      /at 1280 px and at 320 px/,
+      /"rule": "keyboard\/trap"/,
+    ],
+    absent: [/suite\/walk-limit/, /keyboard\/focus-dropped/, /suite\/not-ready/],
+  },
+  {
+    // A walk that reaches its cap is a run error: no finding, no entry to
+    // paste. One theme, so the run holds one capped walk; its time is the
+    // closest a route test comes to the 120 s timeout.
+    name: "walk-limit",
+    files: {
+      "site/about/index.html": PAST_THE_CAP,
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+    },
+    exit: 1,
+    output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
+    absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
+  },
+```
+
+`5 passed`: with one theme the run is the four route tests in `dark-nb` and `dark-en` plus the language scenario in each, and only `/about` in `dark-nb` fails.
+
+Then check whether Task 3 already registered the guard:
+
+Run in the Ward root: `grep -n '"suite/walk-limit"' packages/a11y/test/meta.test.ts`
+
+If that prints a line (Task 3's e2e guard), add this entry to `GUARDS` after `"a repeat that writes over another repeat's record"`:
+
+```ts
+  "suite/walk-limit in a consumer run, with no entry to paste": [
+    "fixtures/variants.mjs",
+    'name: "walk-limit"',
+  ],
+```
+
+If it prints nothing, add this one instead:
+
+```ts
+  "suite/walk-limit": ["fixtures/variants.mjs", 'name: "walk-limit"'],
+```
+
+- [ ] **Step 4: Run the new variants, and see one guard its rule**
+
+Run in `packages/a11y`: `npx biome check --write fixtures/variants.mjs test/meta.test.ts` then `npm run test:a11y -- focus-not-visible keyboard-trap walk-limit`
+Expected: `3 variants ok`. The `walk-limit` line names `/about` in `dark-nb` as its slowest test, under 120 s.
+
+If `focus-not-visible` fails only on the `dark-nb` count or the `focus/forced-colors` line, read what Task 8 reports for a button with `outline: none` in forced colors and make the two patterns say that; the `focus/not-visible` patterns stay.
+
+To see the variant guard its rule once, take `outline: none; ` out of `NO_FOCUS_STYLE` and run `npm run test:a11y -- focus-not-visible` again. Expected: `FAIL focus-not-visible`, `exit code 0, expected 1`, since Chromium's own ring is back. Put `outline: none; ` back.
+
+- [ ] **Step 5: Run every suite and commit the variants**
+
+Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
+Expected: `npm test` and `npm run test:e2e` with the same counts as after Task 10, all pass (the meta-test passes with the new guard). `npm run test:a11y` ends with Task 10's `variants ok` count plus 3.
+
+Then in the Ward root: `npm run lint && npm test`, both green with the same counts.
+
+```bash
+git add packages/a11y/fixtures/variants.mjs packages/a11y/scripts/consumer.mjs packages/a11y/test/meta.test.ts
+git commit -m "Add consumer variants for a focus style taken away, a keyboard trap and a walk past its cap, and print each variant's slowest test"
+```
+
+If Step 1 needed the ring, add the four consumer pages to that `git add` and end the message with ", and give the consumer site an outline focus ring".
+
+- [ ] **Step 6: Run Ward's gate on Linux and read the node job's time**
+
+Ward's `push` trigger covers `main` only, so the branch run is started by hand after the push.
+
+```bash
+git push -u origin feat/a11y-keyboard
+gh workflow run ward.yml --ref feat/a11y-keyboard
+gh run list --workflow ward.yml --branch feat/a11y-keyboard --event workflow_dispatch --limit 1 --json databaseId,headSha,status
+```
+
+Expected: the push succeeds, and the list shows one run whose `headSha` is `git rev-parse HEAD`. Call its id `<run>`. Wait for it:
+
+```bash
+gh run watch <run> --exit-status
+```
+
+Expected: every job green, `ward-a11y / node` included.
+
+Read the node job's start and end:
+
+```bash
+gh run view <run> --json jobs --jq '.jobs[] | select(.name == "ward-a11y / node") | {databaseId, conclusion, startedAt, completedAt}'
+node -e "const [a, b] = process.argv.slice(1).map(Date.parse); console.log(((b - a) / 60000).toFixed(1))" <startedAt> <completedAt>
+```
+
+Expected: `conclusion` is `success`, and the second command prints the job's minutes. It was 8 min 27 s before any walk (merge run 48858163697). The job holds every task of this plan, so this number is the projection call 12 means.
+
+**If it prints more than 20.0, stop here.** Commit nothing more and push nothing more. Report both numbers to me: the node job's minutes against 20 of its 30, and the slowest route test from Step 7 against 120 s. Call 12: I decide, and the limits are not lowered to fit.
+
+- [ ] **Step 7: Confirm the 120 s timeout held for every route test**
+
+With the `databaseId` from Step 6 as `<job>`, save the job's log outside the repo (`$TEMP` in Git Bash on Windows), read it, and delete it:
+
+```bash
+gh run view --job <job> --log > "$TEMP/node-job.log"
+grep -c "Test timeout of" "$TEMP/node-job.log"
+grep -o "slowest test [0-9.]* s: .*)" "$TEMP/node-job.log" | sort -t' ' -k3,3 -g | tail -3
+rm "$TEMP/node-job.log"
+```
+
+Expected: the first command prints `0`: no test in the job hit a timeout. The second prints the three slowest route tests across every consumer variant, slowest last; the last one is the `walk-limit` route, `[dark-nb] › ... › a11y:nb /about`, under 120 s. If the slowest is over 100 s, report it with the job time even when the job is under 20 minutes: a slower runner would cross the timeout before the cap.
+
+- [ ] **Step 8: Bring the spec in line with the Linux numbers and my calls**
+
+The numbers below come from "Measured on Linux". Before pasting, check each against that section; if one differs, the section wins.
+
+In `docs/specs/2026-12-01-a11y-package-design.md`, replace:
+
+```
+**Limits.** The config sets a test timeout of 120 s per route, and a walk stops after 500 Tab
+presses and fails as `suite/walk-limit`. Both numbers hold until the full run is measured on Linux
+(see "Not proven yet"): Ward's node job has 30 minutes for the whole contract.
+```
+
+with:
+
+```
+**Limits.** The config sets a test timeout of 120 s per route, and a walk stops after 500 key
+presses and fails as `suite/walk-limit`. Both hold on `ubuntu-latest` (4 vCPUs), measured on 12
+Varde routes: the longest walk had 118 stops, the slowest keyboard group took 31.4 s with every walk,
+compare and theme, so a route test stays near 41 s, and a walk that reaches the cap ends after
+about 8 s (about 42 s if every press is a new stop with the compare). Plan 2's checks took 20.8
+minutes for Varde's 301 routes in two themes on 2 workers, and the keyboard group projects to about
+22 more, so a site that size shards its run across CI jobs (Plan 5). Ward's node job runs only its
+fixtures and stays inside its 30 minutes.
+```
+
+In § Keyboard, replace:
+
+```
+**Stuck or cycling is not yet a trap.** WCAG 2.1.2 allows a component that holds focus as long as a
+standard key gets the user out, and its own example is a modal that cycles Tab and closes on
+Escape. So the walk then tries Shift+Tab, Escape and the arrow keys. If one of them moves focus out
+of the cycle, the walk goes on from there and nothing is reported. A page that opens with a modal
+passes this way. Only when all of them fail is it `keyboard/trap`.
+```
+
+with:
+
+```
+**Stuck or cycling is not yet a trap.** WCAG 2.1.2 allows a component that holds focus as long as a
+standard key gets the user out, and its own example is a modal that cycles Tab and closes on
+Escape. So the walk then tries Shift+Tab, Escape and the arrow keys. If one of them moves focus out
+of the cycle, the walk goes on from there and nothing is reported. Only when all of them fail is it
+`keyboard/trap`.
+
+**A component only Shift+Tab leaves** is not a trap either, as WCAG 2.1.2 reads. Going on from
+where Shift+Tab lands would walk the page backward, so the walk focuses the first focusable element
+after the component in DOM order and goes on from there, and the stops after it are still checked.
+The jump is written to the test's log.
+
+**A modal that opens with the page.** When Escape closes it and focus lands on `<body>` with
+`hasFocus()` true, the walk starts over from the top of the page. That is a restart, not
+`keyboard/focus-dropped`. Escape or an arrow key may change the page on purpose (a dialog closes, a
+widget moves), so when the walk pressed anything but Tab, the route test counts the tab stops again
+after the group, and layout and forms compare against the page the walk left.
+
+**Which walk checks what.** In every theme the walk runs at 1280 px with the focus compare and the
+obscured read at each stop. In the primary theme three more passes follow: the skip-link probe,
+once; a second walk at 1280 px in forced colors with the forced-colors compare; and a walk at 320
+px with the obscured read and no compare. The 320 px walk checks every walk rule but the pixel
+compare: `keyboard/trap`, `keyboard/focus-dropped`, `keyboard/positive-tabindex`,
+`keyboard/invisible-stop`, `keyboard/hidden-attribute`, `focus/obscured`, `focus/partly-obscured`
+and `keyboard/order`. A finding with the same rule and target at both widths is one finding whose
+message names both widths.
+```
+
+In the rule table of § Keyboard, replace the two rows:
+
+```
+| `focus/caret-only` | house rule | a text field shows no change besides the caret |
+```
+
+```
+| `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen |
+```
+
+with:
+
+```
+| `focus/caret-only` | house rule | a text field (an input that takes text, a `textarea` or a `contenteditable` element) shows no change besides the caret |
+```
+
+```
+| `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen, as defined under "Order" below |
+```
+
+Under "Why three of these are house rules and not WCAG", after the `focus/faint` bullet, add:
+
+```
+
+**The skip-link probe** runs once, after the walk at 1280 px in the primary theme, and only when the
+first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter,
+then Tab, then puts the hash back with `history.replaceState` and the scroll position back, so a
+hash router never sees a navigation.
+
+**Order.** A stop warns when its box lies wholly above the previous stop's box and does not start
+to its right, or overlaps it vertically and lies wholly to its left. Both are mirrored when the
+document's direction is `rtl`. A footer's next column, up and to the right, does not warn. Stops
+that are fixed or sticky, stop 0, and the stop after a jump or a restart are skipped.
+```
+
+In the focus-compare list, replace:
+
+```
+- A stop is flagged under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
+  indicator 120. The margin is 8 px and widens to 32 px when the count is 0, for rings with a large
+  offset.
+```
+
+with:
+
+```
+- A stop is flagged under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
+  indicator 120 on Windows. On `ubuntu-latest` the faintest real indicator changed 98 pixels (a
+  link underline), and a text field with the caret hidden changed 0. Forced colors overrides
+  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px and
+  widens to 32 px when the count is 0, for rings with a large offset.
+```
+
+and replace:
+
+```
+- A flagged stop gets one more pair of captures, of the whole viewport, compared exactly with no
+  threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
+  difference makes it `focus/faint`. The build fails either way. The second compare only decides
+  which label is true.
+```
+
+with:
+
+```
+- A flagged stop gets one more pair of captures, of the whole viewport, compared exactly with no
+  threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
+  difference makes it `focus/faint`. The build fails either way. The second compare only decides
+  which label is true. It can: on `ubuntu-latest`, 2,400 capture pairs of pages where nothing
+  changed (600 of them whole-viewport on Varde) were identical pixel for pixel. A faint ring that
+  pixelmatch's threshold reads as 0 still differs in the exact pair, so it is `focus/faint`.
+- With the caret hidden, a text field (an input that takes text, a `textarea` or a
+  `contenteditable` element) under the threshold is `focus/caret-only`, never `focus/not-visible`.
+```
+
+In the forced-colors paragraph, replace:
+
+```
+as active (spike). Pixels on the element's own border band are masked out before counting
+(decision 7). A control whose only forced-colors focus style is its own border therefore fails; the
+fix is an outline.
+```
+
+with:
+
+```
+as active (spike). Pixels on the element's own border band are masked out before counting
+(decision 7) when the element draws no outline. Chromium's own ring on a default button sits on
+the border band, so masking it always would fail every default-styled button. On `ubuntu-latest`, in forced colors, a focus style made of a background change
+changed 446 pixels, all on the band, and 0 outside it; `outline: none` and a box-shadow ring changed
+0; a 2 px outline changed 532 outside the band. Widening the band by 1 px zeroes a link's underline,
+so the mask stays exact. Forced colors also drops after a tall `fullPage` screenshot, which is why
+every capture is a clip and the sentinel is read first. A control whose only forced-colors focus
+style is its own border or background therefore fails; the fix is an outline. The forced-colors compare is a second walk at 1280 px in the
+primary theme; the obscured read does not run in it.
+```
+
+In the focus-obscured paragraph, replace:
+
+```
+about content that hides the element, so the WCAG label needs an opaque background on the covering
+element or one of its ancestors up to the fixed or sticky box. The walk runs on the page as it
+loads, so everything it meets is content the user did not open: a cookie banner over a focused
+element fails.
+```
+
+with:
+
+```
+about content that hides the element, so the WCAG label needs an opaque background on the covering
+element or one of its ancestors up to the fixed or sticky box. On `ubuntu-latest` a button under
+a solid fixed bar read 9 of 9 samples covered with an opaque cover, and
+under a see-through bar 9 of 9 with no opaque cover. The walk runs on the
+page as it loads, so everything it meets is content the user did not open: a cookie banner over a
+focused element fails. The read runs on the walks at 1280 px and at 320 px. A stop that fixed
+or sticky content covers is not pixel compared, since the captures would see the cover: the
+obscured rules report it, and its own indicator gets no verdict until the cover moves.
+```
+
+In § Not proven yet, remove these five items, which the pre-plan run on `ubuntu-latest` and this plan proved and whose values now stand in § Keyboard and the Limits paragraph:
+
+```
+- Everything measured in the spikes on Linux, where CI runs. The pixel thresholds were measured on
+  Windows.
+- How long the full run takes on Varde on `ubuntu-latest`, in minutes, against the 30 minutes
+  Ward's node job has for the whole contract. The 120 s test timeout and the 500-press cap are set
+  from that number.
+- That two viewport captures of a page where nothing changed are identical pixel for pixel. The
+  `focus/not-visible` label rests on it. If they are not, a stop with no indicator is reported as
+  `focus/faint`: still a failure, under the weaker label, and never a false WCAG claim.
+- Telling an opaque covering layer from a see-through one by its computed background.
+```
+
+```
+- Border-band masking in the forced-colors compare, and its threshold.
+```
+
+The section then starts with "The plan proves these with a failing test first, before anything is built on them." and its first item is "The recorder's handling of shadow roots, and that the log survives the poll loop under load." Nothing else in it changes.
+
+Check the edit:
+
+Run in the Ward root: `grep -n "{{LINUX" docs/specs/2026-12-01-a11y-package-design.md; LC_ALL=C.UTF-8 grep -cP "\x{2014}" docs/specs/2026-12-01-a11y-package-design.md`
+Expected: the first command prints nothing; the second prints `0` (no em dash, matched by its escape).
+
+Run: `npm run lint && npm test`
+Expected: green with the same counts (the root lint skips `*.md`, and nothing in `packages/a11y` changed).
+
+- [ ] **Step 9: Commit and push the spec**
+
+```bash
+git add docs/specs/2026-12-01-a11y-package-design.md
+git commit -m "Bring the spec's keyboard section, the limits and Not proven yet in line with the Linux measurements and the Plan 3 calls"
+git push
+```
+
+Expected: the push succeeds. The pull request comes after the whole-branch review, not in this task.
+
