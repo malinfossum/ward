@@ -43,7 +43,7 @@ malinfossum/ward (public)
 └── docs/
 ```
 
-**Why public:** Wend and Rookdex live in other organisations. A public caller can only reach a public
+**Why public:** Wend and Rookdex live in other organizations. A public caller can only reach a public
 reusable workflow, and cross-owner calls cannot use `secrets: inherit` — no module takes secrets, so
 that limit does not bite.
 
@@ -72,7 +72,7 @@ those the audit reports a `token` warning for them, while a `token` finding on m
 the run. Until Plan 5 rolled the caller and the settings out, `repo-audit.yml` passed
 `--warn-kinds caller,baseline,ruleset`, so the drift Plan 5 fixed was a warning and a red audit meant
 drift of another kind, not the rollout itself; removed 2026-10-08 at the end of Plan 5. Ward is MIT-licensed, the same text as workbench, so the
-code that moved in keeps the licence it left with. `stacks.json` carries each module's detection
+code that moved in keeps the license it left with. `stacks.json` carries each module's detection
 files and the caller input it maps to; the scripts a module requires live in that module's docs, not
 in `stacks.json`. Spindle's `commit-identity.yml` retires in Plan 5, when the Ward caller replaces
 it, not in this plan.
