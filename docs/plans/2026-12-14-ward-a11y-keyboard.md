@@ -1830,6 +1830,53 @@ test("a frame the Tab key cannot leave ends in suite/walk-limit, naming the fram
   );
 });
 
+// The spec's macrotask: without the wait after each press, the read sees
+// #late still focused with Tab canceled, and the walk stops there.
+test("a handler that moves focus in a setTimeout(0) is seen, and the walk goes on from where it put focus", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><button id="late" type="button">Senere</button> <a id="skipped" href="/">Hoppes over</a> <a id="far" href="/">Langt unna</a></p>',
+      );
+    document.querySelector("#late")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== "Tab") return;
+      event.preventDefault();
+      setTimeout(() => document.querySelector<HTMLElement>("#far")?.focus(), 0);
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #late", "5 #far"]);
+  expect(walk.events).toEqual([]);
+});
+
+test("an element that takes focus back in a setTimeout(0) after every Tab ends in suite/walk-limit, naming it", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><button id="hold" type="button">Hold</button> <a id="after-hold" href="/">Etter</a></p>',
+      );
+    const hold = document.querySelector<HTMLElement>("#hold");
+    hold?.addEventListener("keydown", (event) => {
+      if (event instanceof KeyboardEvent && event.key === "Tab") setTimeout(() => hold.focus(), 0);
+    });
+  });
+  const failure = await walkPage(page, "/hold").catch((error: unknown) => error);
+  expect((failure as RunError).rule).toBe("suite/walk-limit");
+  expect((failure as RunError).message).toMatch(
+    /saw 4 stops and never reached the end of the page\. The button #hold held focus for the last \d+ presses\. Check that Tab can leave it\.$/,
+  );
+});
+
 test("a client redirect that lands during the walk fails the route on its URL, naming the group", async ({
   page,
 }) => {
@@ -2474,14 +2521,14 @@ The URL check after the loop stays: it covers a route whose `structure/main` fin
 - [ ] **Step 10: Run the keyboard tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/inpage.ts src/rules.ts src/route.ts src/checks/keyboard.ts e2e/keyboard.spec.ts e2e/ready.spec.ts test/keyboard.test.ts test/rules.test.ts test/meta.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts e2e/ready.spec.ts`
-Expected: `npm test` all pass. The e2e run passes: the 9 keyboard tests (the walk-limit one takes 8 to 9 s) and every ready test, the 2 new ones included.
+Expected: `npm test` all pass. The e2e run passes: the 11 keyboard tests (the 520-button walk-limit test and the held-focus one take about 8 to 9 s each) and every ready test, the 2 new ones included.
 
 If a failing page reports a second rule, fix the page, not the check.
 
 - [ ] **Step 11: Run every suite**
 
 Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count plus 5 (4 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 11 (9 in `e2e/keyboard.spec.ts`, 2 in `e2e/ready.spec.ts`). `npm run test:a11y` ends with the same `variants ok` count as before: the consumer's pages walk clean in both themes, and `client-redirect` still fails with its own words.
+Expected: `npm test` is the previous count plus 5 (4 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 13 (11 in `e2e/keyboard.spec.ts`, 2 in `e2e/ready.spec.ts`). `npm run test:a11y` ends with the same `variants ok` count as before: the consumer's pages walk clean in both themes, and `client-redirect` still fails with its own words.
 
 Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
 
@@ -2689,7 +2736,11 @@ test("a way out by a key, a jump or a restart is no finding", () => {
 });
 ```
 
-In `packages/a11y/e2e/keyboard.spec.ts`, replace the imports from `../src/inpage.ts` and `../src/route.ts`:
+In `packages/a11y/e2e/keyboard.spec.ts`, replace the imports from `../src/checks/keyboard.ts`, `../src/inpage.ts` and `../src/route.ts`:
+
+```ts
+import { checkKeyboard, WALK_LIMIT, type Walk, walkPage } from "../src/checks/keyboard.ts";
+```
 
 ```ts
 import { installPageHelpers } from "../src/inpage.ts";
@@ -2697,6 +2748,16 @@ import { assertOnRoute } from "../src/route.ts";
 ```
 
 with:
+
+```ts
+import {
+  checkKeyboard,
+  WALK_LIMIT,
+  type Walk,
+  walkFindings,
+  walkPage,
+} from "../src/checks/keyboard.ts";
+```
 
 ```ts
 import { installPageHelpers, pageState, readPage } from "../src/inpage.ts";
@@ -2776,6 +2837,69 @@ test("a component that keeps Tab and lets Escape out is escaped, and the walk go
   expect(walk.events).toEqual([{ kind: "escaped", key: "Escape", at: [4] }]);
 });
 
+test("a component that keeps Tab, Shift+Tab and Escape and lets an arrow key out is escaped with that key", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="grid" role="application" tabindex="0" aria-label="Rutenett">Rutenett</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#grid")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "ArrowDown") {
+        document.querySelector<HTMLElement>("#out")?.focus();
+        return;
+      }
+      event.preventDefault();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #grid", "5 #out"]);
+  expect(walk.events).toEqual([{ kind: "escaped", key: "ArrowDown", at: [4] }]);
+});
+
+// Both trap pages are stuck on one element; this is the cycle a script modal
+// with no Escape makes, the trap most pages have.
+test("a cycle no key gets out of is a WCAG trap on its first stop", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="choices" role="group" aria-label="Valg"><button id="c1" type="button">En</button> <button id="c2" type="button">To</button></div><p><a id="out" href="/">Ut</a></p>',
+      );
+    const box = document.querySelector("#choices");
+    const buttons = [...(box?.querySelectorAll<HTMLElement>("button") ?? [])];
+    box?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      event.preventDefault();
+      if (event.key !== "Tab") return;
+      const at = buttons.indexOf(document.activeElement as HTMLElement);
+      const step = event.shiftKey ? -1 : 1;
+      buttons[(at + step + buttons.length) % buttons.length]?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #c1", "5 #c2"]);
+  expect(walk.events).toEqual([
+    {
+      kind: "trap",
+      at: [4, 5],
+      tried: ["Shift+Tab", "Escape", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"],
+    },
+  ]);
+  const traps = walkFindings(walk, "/fixture").filter((found) => found.rule === "keyboard/trap");
+  expect(traps.map((found) => [found.rule, found.criterion, found.target])).toEqual([
+    ["keyboard/trap", "2.1.2", "#c1"],
+  ]);
+  expect(traps[0]?.message).toMatch(/^Focus cycles through 2 stops from this button on/);
+});
+
 test("a trap the walk got out of is jumped past when the walk meets it again", async ({ page }) => {
   await open(page, "/keyboard/focus-dropped/pass");
   // Escape sends focus back to the link before the menu, so the next Tab
@@ -2828,7 +2952,7 @@ Run in `packages/a11y`: `npm test`
 Expected: FAIL in `test/keyboard.test.ts`: "a stuck stop is a WCAG trap" gets a `keyboard/focus-dropped` finding on `body` (Task 3's `walkFindings` reads every event as a drop), and "a way out by a key" gets two (on `#s1` and on `body`).
 
 Run in `packages/a11y`: `npm run test:e2e -- e2e/keyboard.spec.ts`
-Expected: FAIL. "keyboard/trap: the failing page fails with exactly this rule" gets `[]` (the walk ends at the stuck editor with no event), the pass-page walk ends at stop 1 when the dialog cycles, and the native-modal walk ends after `#reject`.
+Expected: FAIL. "keyboard/trap: the failing page fails with exactly this rule" gets `[]` (the walk ends at the stuck editor with no event), the pass-page walk ends at stop 1 when the dialog cycles, the native-modal walk ends after `#reject`, and the arrow-key and cycle walks end on `#grid` and after `#c2` with no event.
 
 - [ ] **Step 6: Tell the route test when the page changed on purpose**
 
@@ -3195,7 +3319,7 @@ and in the loop, right below the line `if (before !== undefined) resize = { befo
 - [ ] **Step 10: Run the keyboard tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/rules.ts src/inpage.ts src/route.ts src/checks/types.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
-Expected: both pass. The e2e run is 18 tests. The trap pass-page tests print one line to the log: `ward-a11y: on /fixture, only Shift+Tab left #editor, so the keyboard walk moved focus to #after and went on.`
+Expected: both pass. The e2e run is 22 tests. The trap pass-page tests print one line to the log: `ward-a11y: on /fixture, only Shift+Tab left #editor, so the keyboard walk moved focus to #after and went on.`
 
 - [ ] **Step 11: Add the consumer variant that must pass with a dialog at load**
 
@@ -3252,7 +3376,7 @@ Expected: `ok   modal-at-load`. To see it guard the recount once, change `if (ct
 - [ ] **Step 12: Run every suite**
 
 Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
-Expected: `npm test` is the previous count plus 3 (2 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 9. `npm run test:a11y` ends with the previous `variants ok` count plus 1 (`modal-at-load`).
+Expected: `npm test` is the previous count plus 3 (2 in `test/keyboard.test.ts`, 1 in `test/rules.test.ts`), all pass. `npm run test:e2e` is the previous count plus 11. `npm run test:a11y` ends with the previous `variants ok` count plus 1 (`modal-at-load`).
 
 Then in the Ward root: `npm run lint && npm test`, both green with the same counts as before.
 
@@ -4067,7 +4191,7 @@ const WALK_RULES = [
 - [ ] **Step 8: Run the keyboard tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/rules.ts src/inpage.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
-Expected: both pass. The e2e run is 30 tests. The focus-dropped and trap pages from Tasks 3 and 4 stay at exactly their own rule.
+Expected: both pass. The e2e run is 34 tests. The focus-dropped and trap pages from Tasks 3 and 4 stay at exactly their own rule.
 
 If a failing page reports a second rule, fix the page, not the check.
 
@@ -4461,7 +4585,7 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
 - [ ] **Step 7: Run the keyboard tests to see them pass**
 
 Run in `packages/a11y`: `npx biome check --write src/rules.ts src/checks/keyboard.ts e2e/keyboard.spec.ts test/keyboard.test.ts test/rules.test.ts` then `npm test` and `npm run test:e2e -- e2e/keyboard.spec.ts`
-Expected: both pass. The e2e run is 36 tests.
+Expected: both pass. The e2e run is 40 tests.
 
 If a failing page reports a second rule, fix the page, not the check.
 
@@ -7298,7 +7422,7 @@ with:
   console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}${took}`);
 ```
 
-The line still starts with `ok` or `FAIL`, so nothing a child printed can start it.
+The line still starts with `ok` or `FAIL`, so nothing a child printed can start it. The regular expression holds on Linux (read in Playwright 1.65.2's list reporter, 14.12.2026): the mark is `✓` or `✘` there, `runVariant` sets `FORCE_COLOR: "0"` so no color codes wrap the mark or the duration, a piped run has no screen width so no line is cut, and a retry adds ` (retry #1)` before the duration, which the title group takes in.
 
 Run in `packages/a11y`: `npx biome check --write scripts/consumer.mjs` then `npm run test:a11y -- clean build-missing`
 Expected (shape checked on Plan 2's code, 14.12.2026): `ok   clean  (slowest test N s: [dark-nb] › e2e\a11y\suite.spec.ts:3:30 › a11y:nb /about)` with some route as the slowest (slashes as the platform prints them), and `ok   build-missing` with no suffix, since no test ran.
@@ -7466,7 +7590,7 @@ grep -o "slowest test [0-9.]* s: .*)" "$TEMP/node-job.log" | sort -t' ' -k3,3 -g
 rm "$TEMP/node-job.log"
 ```
 
-Expected: the first command prints `0`: no test in the job hit a timeout. The second prints the three slowest route tests across every consumer variant, slowest last; the last one is the `walk-limit` route, `[dark-nb] › ... › a11y:nb /about`, under 120 s. If the slowest is over 100 s, report it with the job time even when the job is under 20 minutes: a slower runner would cross the timeout before the cap.
+Expected: the first command prints `0`: no test in the job hit a timeout (`consumer.mjs` prints a variant's Playwright output only when it fails, so this reads the e2e run and any failed variant; a timeout inside a variant would also have turned the job red). The second prints the three slowest route tests across every consumer variant, slowest last; the last one is the `walk-limit` route, `[dark-nb] › ... › a11y:nb /about`, under 120 s. If the slowest is over 100 s, report it with the job time even when the job is under 20 minutes: a slower runner would cross the timeout before the cap.
 
 - [ ] **Step 8: Bring the spec in line with the Linux numbers and my calls**
 
