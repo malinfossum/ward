@@ -84,6 +84,7 @@ function identityAfterMerge({
   branchAuthor,
   subject,
   mergeCommitter = "noreply@github.com",
+  mergeAuthor = ME,
   push = MAIN_PUSH,
 }) {
   return identityRepo(
@@ -93,7 +94,7 @@ function identityAfterMerge({
       setup(["switch", "--quiet", "-c", "fork"]);
       setup([...as(branchAuthor), "commit", "--quiet", "--allow-empty", "-m", "Fix"]);
       setup(["switch", "--quiet", "main"]);
-      const merge = [...as(ME), "merge", "--quiet", "--no-ff", "-m", subject, "fork"];
+      const merge = [...as(mergeAuthor), "merge", "--quiet", "--no-ff", "-m", subject, "fork"];
       setup(merge, { GIT_COMMITTER_EMAIL: mergeCommitter });
       return { BASE: base };
     },
@@ -189,6 +190,27 @@ test("identity gives the merge commit notice only for a person's noreply address
   const agent = identity("198982749+Copilot@users.noreply.github.com", "Fix", MAIN_PUSH);
   assert.equal(agent.status, 1, agent.out);
   assert.doesNotMatch(agent.out, /::notice::/, agent.out);
+  const mergeItself = identityAfterMerge({
+    branchAuthor: KIM_NOREPLY,
+    subject: "Merge pull request #7 from kim-dev/fix/counts",
+    mergeAuthor: "1+someone@users.noreply.github.com",
+  });
+  assert.equal(mergeItself.status, 1, mergeItself.out);
+  assert.match(mergeItself.out, /authored by <1…@users\.noreply\.github\.com> \(Merge/);
+  assert.doesNotMatch(mergeItself.out, /::notice::/, mergeItself.out);
+});
+
+test("identity points a fork contributor to the noreply address only for a real address", () => {
+  const { status, out } = identity("77+someone@users.noreply.github.com", "Fix", KIM_FORK_PR);
+  assert.equal(status, 1, out);
+  assert.doesNotMatch(out, /::notice::/, out);
+});
+
+test("identity escapes a commit subject so it can't start a workflow command", () => {
+  const { status, out } = identity("kim@example.com", "Fix\r::warning::forged");
+  assert.equal(status, 1, out);
+  assert.match(out, /\(Fix%0D::warning::forged\)/, out);
+  assert.doesNotMatch(out, /\r/, out);
 });
 
 test("identity passes a fork's commit under a GitHub merge whose subject is the PR title", () => {
@@ -261,18 +283,29 @@ const REJECTS = {
     {
       name: "another account's commit that a GitHub merge brought into a fork PR",
       run: () =>
-        identityRepo(({ setup, as }) => {
-          setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
-          const base = setup(["rev-parse", "HEAD"]);
-          setup(["switch", "--quiet", "-c", "inner"]);
-          const other = "77+someone@users.noreply.github.com";
-          setup([...as(other), "commit", "--quiet", "--allow-empty", "-m", "Theirs"]);
-          setup(["switch", "--quiet", "main"]);
-          const merge = [...as(KIM_NOREPLY), "merge", "--quiet", "--no-ff", "-m", "Merge", "inner"];
-          setup(merge, { GIT_COMMITTER_EMAIL: "noreply@github.com" });
-          setup([...as(KIM_NOREPLY), "commit", "--quiet", "--allow-empty", "-m", "Fix"]);
-          return { BASE: base };
-        }, KIM_FORK_PR),
+        identityRepo(
+          ({ setup, as }) => {
+            setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+            const base = setup(["rev-parse", "HEAD"]);
+            setup(["switch", "--quiet", "-c", "inner"]);
+            const other = "77+someone@users.noreply.github.com";
+            setup([...as(other), "commit", "--quiet", "--allow-empty", "-m", "Theirs"]);
+            setup(["switch", "--quiet", "main"]);
+            const merge = [
+              ...as(KIM_NOREPLY),
+              "merge",
+              "--quiet",
+              "--no-ff",
+              "-m",
+              "Merge",
+              "inner",
+            ];
+            setup(merge, { GIT_COMMITTER_EMAIL: "noreply@github.com" });
+            setup([...as(KIM_NOREPLY), "commit", "--quiet", "--allow-empty", "-m", "Fix"]);
+            return { BASE: base };
+          },
+          { ...KIM_FORK_PR, ...MAIN_PUSH },
+        ),
       expect: /authored by <7…@users\.noreply\.github\.com> \(Theirs\)/,
     },
     {

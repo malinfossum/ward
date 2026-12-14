@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   commitProblems,
   DEPENDABOT,
+  escapeData,
   forkGuest,
   GITHUB_WEB,
   isGitHubMerge,
@@ -49,6 +50,10 @@ test("parseLog keeps separator bytes inside a message, so a later trailer is sti
   assert.equal(parsed.body, body);
   assert.equal(parsed.subject, "Fix\x1fmore\x1e");
   assert.deepEqual(commitProblems(parsed, policy), ["attribution line: Claude-Session: abc"]);
+});
+
+test("escapeData keeps a commit's text from starting a workflow command", () => {
+  assert.equal(escapeData("Fix\r::warning::forged 100%\n"), "Fix%0D::warning::forged 100%25%0A");
 });
 
 const KIM = { login: "kim-dev", id: 4242 };

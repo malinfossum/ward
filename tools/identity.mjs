@@ -19,6 +19,7 @@ const NOREPLY = /^(?:(\d+)\+)?([a-z\d][a-z\d-]*)@users\.noreply\.github\.com$/i;
 // AI agents with a plain account rather than a `[bot]` one, which NOREPLY
 // already refuses. Exact logins, so a person named jean-claude still passes.
 const AI_AGENT_LOGIN = /^(copilot|claude)$/i;
+const NOREPLY_DOMAIN = /@users\.noreply\.github\.com$/i;
 
 // CI logs on a public repo are public: show enough to recognize an address,
 // not enough to publish it.
@@ -28,6 +29,11 @@ export function redact(address) {
 }
 
 const redactLine = (line) => line.replace(ADDRESS, redact);
+
+// The runner reads a lone \r as a line end, so text from a commit could
+// otherwise start a workflow command of its own.
+export const escapeData = (text) =>
+  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
 export function parseAllowed(value) {
   return value
@@ -129,23 +135,28 @@ export function prTextProblems({ author, title, body }, policy) {
   return textProblems(`${title}\n${body}`, policy);
 }
 
+// The author and committer addresses that fail, each with its role.
 // `guest(address)` is true for an address that passes beyond the allowed ones.
-export function isAllowed(address, policy, guest = () => false) {
-  const lower = address.toLowerCase();
-  return policy.allowed.includes(lower) || lower === DEPENDABOT || guest(address);
+export function failingAddresses(commit, policy, guest = () => false) {
+  const allowed = (address) => {
+    const lower = address.toLowerCase();
+    return policy.allowed.includes(lower) || lower === DEPENDABOT || guest(address);
+  };
+  const failing = [];
+  if (!allowed(commit.author)) failing.push({ role: "authored", address: commit.author });
+  if (!allowed(commit.committer) && commit.committer.toLowerCase() !== GITHUB_WEB) {
+    failing.push({ role: "committed", address: commit.committer });
+  }
+  return failing;
 }
 
 export function commitProblems(commit, policy, guest = () => false) {
-  const allowed = (address) => isAllowed(address, policy, guest);
-  const problems = [];
-  if (!allowed(commit.author)) {
-    problems.push(`authored by <${redact(commit.author)}>`);
-  }
-  if (!allowed(commit.committer) && commit.committer.toLowerCase() !== GITHUB_WEB) {
-    problems.push(`committed by <${redact(commit.committer)}>`);
-  }
-  problems.push(...textProblems(commit.body, policy));
-  return problems;
+  return [
+    ...failingAddresses(commit, policy, guest).map(
+      ({ role, address }) => `${role} by <${redact(address)}>`,
+    ),
+    ...textProblems(commit.body, policy),
+  ];
 }
 
 function main() {
@@ -190,30 +201,34 @@ function main() {
   }
 
   let bad = 0;
-  let addressProblems = 0;
+  let realAddresses = 0;
   let noreplyProblems = 0;
   for (const commit of commits) {
     const guest = (address) =>
       (prGuest !== undefined && isNoreplyOf(address, prGuest)) ||
       (merged.has(commit.sha) && isNoreply(address));
     for (const problem of commitProblems(commit, policy, guest)) {
-      console.log(`::error::${commit.sha.slice(0, 7)} ${problem} (${commit.subject})`);
+      console.log(
+        `::error::${escapeData(`${commit.sha.slice(0, 7)} ${problem} (${commit.subject})`)}`,
+      );
       bad++;
-      if (/^(authored|committed) by /.test(problem)) addressProblems++;
     }
-    // A person's noreply address that still failed, so no merge vouched for the
-    // commit: the trace a squash or rebase merge of a fork PR leaves.
-    const failed = (address) => isNoreply(address) && !isAllowed(address, policy, guest);
-    if (failed(commit.author) || failed(commit.committer)) noreplyProblems++;
+    const failing = failingAddresses(commit, policy, guest).map(({ address }) => address);
+    // A real address, which a fork contributor can swap for their noreply one.
+    if (failing.some((address) => !NOREPLY_DOMAIN.test(address))) realAddresses++;
+    // A person's noreply address on a commit no GitHub merge brought in (and
+    // that is no such merge itself): the trace a squash or rebase merge of a
+    // fork PR leaves.
+    if (!isGitHubMerge(commit) && failing.some(isNoreply)) noreplyProblems++;
   }
   const pr = { author: env.PR_AUTHOR ?? "", title: env.PR_TITLE ?? "", body: env.PR_BODY ?? "" };
   for (const problem of prTextProblems(pr, policy)) {
-    console.log(`::error::Pull request ${problem}`);
+    console.log(`::error::${escapeData(`Pull request ${problem}`)}`);
     bad++;
   }
   if (bad === 0) {
     console.log("Every commit is authored by an allowed address and carries no AI attribution.");
-  } else if (prGuest && addressProblems) {
+  } else if (prGuest && realAddresses) {
     console.log(
       "::notice::Commits on a pull request from a fork pass when they use your GitHub noreply address: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address",
     );
