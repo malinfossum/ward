@@ -2,8 +2,8 @@
 // AI attribution. On a pull request from a fork, the PR author's own GitHub
 // noreply address is allowed too, since an outside contributor cannot be in
 // allowed-emails. The identity job in ci.yml runs this.
-import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { git } from "./git.mjs";
 
 export const DEPENDABOT = "49699333+dependabot[bot]@users.noreply.github.com";
 export const DEPENDABOT_LOGIN = "dependabot[bot]";
@@ -16,8 +16,6 @@ const ADDRESS = /[^\s<>]+@[^\s<>]+/g;
 // GitHub's noreply address for an account: `<id>+<login>@users.noreply.github.com`,
 // or `<login>@users.noreply.github.com` for accounts made before July 2017.
 const NOREPLY = /^(?:(\d+)\+)?([a-z\d][a-z\d-]*)@users\.noreply\.github\.com$/i;
-// The subject GitHub gives the merge commit it makes when a pull request merges.
-const MERGED_PR = /^Merge pull request #\d+ from ([a-z\d][a-z\d-]*)\//i;
 
 // CI logs on a public repo are public: show enough to recognise an address,
 // not enough to publish it.
@@ -46,32 +44,31 @@ export function parseLog(raw) {
     });
 }
 
-// True when the address is this account's GitHub noreply address. The id is
-// compared when both sides have one; the login alone decides the older form.
+export const isNoreply = (address) => NOREPLY.test(address);
+
+// True when the address is this account's GitHub noreply address. The id
+// decides when both sides carry one, because it survives a rename of the
+// account; the login decides the older form.
 export function isNoreplyOf(address, { login, id }) {
   const match = NOREPLY.exec(address);
-  if (!match || match[2].toLowerCase() !== login.toLowerCase()) return false;
-  return !match[1] || !id || match[1] === String(id);
+  if (!match) return false;
+  if (match[1] && id) return match[1] === String(id);
+  return match[2].toLowerCase() === login.toLowerCase();
 }
 
 // The PR author, when the pull request comes from a fork; nobody otherwise. A
 // branch in the repo itself belongs to someone with write access, who goes in
-// allowed-emails instead.
+// allowed-emails instead. GitHub empties the head repo when the fork is
+// deleted, which only a fork can be while its pull request stays open.
 export function forkGuest({ login, id, headRepo, repository }) {
-  if (!login || !headRepo || headRepo.toLowerCase() === repository.toLowerCase()) return undefined;
+  if (!login || headRepo.toLowerCase() === repository.toLowerCase()) return undefined;
   return { login, id };
 }
 
-// The fork owner named by a merge commit GitHub made for a pull request, or
-// undefined. The commits that merge brought in were checked on that pull
-// request, under its author's noreply address. A merge from a branch in the
-// repo itself names the repo's owner and gets no guest.
-export function mergedForkLogin(commit, owner) {
-  if (commit.committer.toLowerCase() !== GITHUB_WEB) return undefined;
-  const login = MERGED_PR.exec(commit.subject)?.[1];
-  if (!login || login.toLowerCase() === owner?.toLowerCase()) return undefined;
-  return login;
-}
+// A merge commit GitHub made. GitHub makes one only when a pull request merges,
+// whatever subject the merge box or the repo's default gives it.
+export const isGitHubMerge = (commit) =>
+  commit.parents.length > 1 && commit.committer.toLowerCase() === GITHUB_WEB;
 
 export function textProblems(text, { allowed, allowHumanCoauthors }) {
   // A squash merge adds a co-author line for every other author, including me
@@ -99,11 +96,10 @@ export function prTextProblems({ author, title, body }, policy) {
   return textProblems(`${title}\n${body}`, policy);
 }
 
-// `guest` is a fork PR's author ({ login, id }), whose noreply address passes.
-export function commitProblems(commit, policy, guest) {
+// `guest(address)` is true for an address that passes beyond the allowed ones.
+export function commitProblems(commit, policy, guest = () => false) {
   const own = new Set([...policy.allowed, DEPENDABOT]);
-  const allowed = (address) =>
-    own.has(address.toLowerCase()) || (guest !== undefined && isNoreplyOf(address, guest));
+  const allowed = (address) => own.has(address.toLowerCase()) || guest(address);
   const problems = [];
   if (!allowed(commit.author)) {
     problems.push(`authored by <${redact(commit.author)}>`);
@@ -124,34 +120,42 @@ function main() {
   const head = env.HEAD || "HEAD";
   const range = /^0*$/.test(env.BASE ?? "") ? ["-1", head] : [`${env.BASE}..${head}`];
   const format = "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%s%x1f%B%x1e";
-  const git = (args) => execFileSync("git", args, { encoding: "utf8" });
-  const commits = parseLog(git(["log", format, ...range]));
+  const read = (args) => {
+    const result = git(process.cwd(), args);
+    if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr}`);
+    return result.stdout;
+  };
+  const commits = parseLog(read(["log", format, ...range]));
 
-  const repository = env.REPOSITORY ?? "";
   const prGuest = forkGuest({
     login: env.PR_AUTHOR ?? "",
     id: env.PR_AUTHOR_ID ?? "",
     headRepo: env.PR_HEAD_REPO ?? "",
-    repository,
+    repository: env.REPOSITORY ?? "",
   });
-  // On a push, each GitHub merge of a fork PR vouches for the commits it brought in.
-  const mergedGuests = new Map();
-  for (const commit of commits) {
-    const login = mergedForkLogin(commit, repository.split("/")[0]);
-    const [main, branch] = commit.parents;
-    if (!login || !branch) continue;
-    const brought = git(["rev-list", `${main}..${branch}`])
-      .split("\n")
-      .filter(Boolean);
-    for (const sha of brought) mergedGuests.set(sha, { login });
+  // The commits a merge GitHub made brought in. Their pull request's own run
+  // checked each against its author, which a push run can't name, so any
+  // GitHub noreply address passes on them.
+  const merged = new Set();
+  for (const commit of commits.filter(isGitHubMerge)) {
+    const [firstParent, ...mergedParents] = commit.parents;
+    for (const parent of mergedParents) {
+      for (const sha of read(["rev-list", `${firstParent}..${parent}`]).split("\n")) {
+        if (sha) merged.add(sha);
+      }
+    }
   }
 
   let bad = 0;
+  let addressProblems = 0;
   for (const commit of commits) {
-    const guest = prGuest ?? mergedGuests.get(commit.sha);
+    const guest = (address) =>
+      (prGuest !== undefined && isNoreplyOf(address, prGuest)) ||
+      (merged.has(commit.sha) && isNoreply(address));
     for (const problem of commitProblems(commit, policy, guest)) {
       console.log(`::error::${commit.sha.slice(0, 7)} ${problem} (${commit.subject})`);
       bad++;
+      if (/^(authored|committed) by /.test(problem)) addressProblems++;
     }
   }
   const pr = { author: env.PR_AUTHOR ?? "", title: env.PR_TITLE ?? "", body: env.PR_BODY ?? "" };
@@ -161,7 +165,7 @@ function main() {
   }
   if (bad === 0) {
     console.log("Every commit is authored by an allowed address and carries no AI attribution.");
-  } else if (prGuest) {
+  } else if (prGuest && addressProblems) {
     console.log(
       "::notice::Commits on a pull request from a fork pass when they use your GitHub noreply address: https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address",
     );

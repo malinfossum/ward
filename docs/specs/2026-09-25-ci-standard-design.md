@@ -184,17 +184,19 @@ GitHub's verified signature on Dependabot's commits.
 A joint repo lists the co-owner in `allowed-emails` only with their consent, and only by their GitHub
 noreply address, because the caller file is public.
 
-**Outside contributors (decided 14.12.2026):** a first-time contributor can't be in `allowed-emails`, so
+**Outside contributors (decided 2026-12-14):** a first-time contributor can't be in `allowed-emails`, so
 every pull request from a fork failed `identity` and with it `ward / gate`. On a pull request whose head
-repo is not the repo itself, the PR author's own GitHub noreply address now passes as author and
-committer, in both of GitHub's forms (`<id>+<login>@` and the pre-2017 `<login>@`), with the id
-checked against the PR author's. Any other address still fails, and the job adds a notice that links
-GitHub's guide to setting the commit email. On the push run after the merge, a commit passes under the
-same rule when a merge commit GitHub made (committer `noreply@github.com`, subject "Merge pull request
-#N from `<login>`/...") brought it in and it carries that login's noreply address. The push run has no
-PR author id, so there the login alone decides. A squash or rebase merge leaves no such merge commit,
-so a fork PR merged that way still fails the push run: merge fork PRs with a merge commit. The
-attribution rules are unchanged for fork commits.
+repo is not the repo itself (or is gone, since only a fork can be deleted while its pull request stays
+open), the PR author's own GitHub noreply address now passes as author and committer. Both of GitHub's
+forms count: `<id>+<login>@`, where the id decides so a renamed account keeps passing, and the pre-2017
+`<login>@`. Any other address still fails, and then the job adds a notice that links GitHub's guide to
+setting the commit email. The push run after the merge can't name the PR author, so there a commit
+that a merge commit GitHub made (two parents, committer `noreply@github.com`) brought in passes with
+any GitHub noreply address: GitHub makes that merge only for a pull request, and that pull request's
+run checked the commit against its author. The subject doesn't matter, because the merge box and the
+repo's default message can change it. A squash or rebase merge leaves no merge commit, so a fork PR
+merged that way still fails the push run: merge fork PRs with a merge commit. The attribution rules
+apply to fork commits unchanged.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code

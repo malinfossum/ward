@@ -157,6 +157,20 @@ test("identity passes a fork PR author's own noreply address", () => {
   assert.equal(status, 0, out);
 });
 
+test("identity points a fork contributor to the noreply address only for an address problem", () => {
+  const address = identity("kim@example.com", "Fix", KIM_FORK_PR);
+  assert.match(address.out, /::notice::.*noreply address/, address.out);
+  const attribution = identity(KIM_NOREPLY, "Fix\n\nClaude-Session: abc", KIM_FORK_PR);
+  assert.equal(attribution.status, 1, attribution.out);
+  assert.doesNotMatch(attribution.out, /::notice::/, attribution.out);
+});
+
+test("identity passes a fork's commit under a GitHub merge whose subject is the PR title", () => {
+  const subject = "Name the counts for screen readers (#7)";
+  const { status, out } = identityAfterMerge({ branchAuthor: KIM_NOREPLY, subject });
+  assert.equal(status, 0, out);
+});
+
 test("identity passes a fork's commit that a GitHub merge brought onto main", () => {
   const subject = "Merge pull request #7 from kim-dev/fix/counts";
   const { status, out } = identityAfterMerge({ branchAuthor: KIM_NOREPLY, subject });
@@ -219,13 +233,13 @@ const REJECTS = {
       expect: /authored by <4…@users\.noreply\.github\.com>/,
     },
     {
-      name: "a fork's commit under a merge that names another account",
+      name: "a real address that a GitHub merge brought onto main",
       run: () =>
         identityAfterMerge({
-          branchAuthor: KIM_NOREPLY,
-          subject: "Merge pull request #7 from someone/fix/counts",
+          branchAuthor: "kim@example.com",
+          subject: "Merge pull request #7 from kim-dev/fix/counts",
         }),
-      expect: /authored by <4…@users\.noreply\.github\.com> \(Fix\)/,
+      expect: /authored by <k…@example\.com> \(Fix\)/,
     },
     {
       name: "a fork's commit under a merge GitHub did not make",

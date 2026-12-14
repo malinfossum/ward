@@ -5,8 +5,9 @@ import {
   DEPENDABOT,
   forkGuest,
   GITHUB_WEB,
+  isGitHubMerge,
+  isNoreply,
   isNoreplyOf,
-  mergedForkLogin,
   parseAllowed,
   parseLog,
   prTextProblems,
@@ -43,6 +44,7 @@ test("parseLog splits records and fields", () => {
 
 const KIM = { login: "kim-dev", id: 4242 };
 const KIM_NOREPLY = "4242+kim-dev@users.noreply.github.com";
+const kim = (address) => isNoreplyOf(address, KIM);
 
 test("isNoreplyOf matches an account's noreply address in both of GitHub's forms", () => {
   assert.ok(isNoreplyOf(KIM_NOREPLY, KIM));
@@ -51,12 +53,24 @@ test("isNoreplyOf matches an account's noreply address in both of GitHub's forms
   assert.ok(isNoreplyOf(KIM_NOREPLY, { login: "kim-dev" }));
 });
 
-test("isNoreplyOf refuses another account, another id and real addresses", () => {
-  assert.ok(!isNoreplyOf("4242+kim@users.noreply.github.com", KIM));
+test("isNoreplyOf lets the id decide, so a renamed account keeps its old address", () => {
+  assert.ok(isNoreplyOf("4242+kim-old@users.noreply.github.com", KIM));
   assert.ok(!isNoreplyOf("9999+kim-dev@users.noreply.github.com", KIM));
+});
+
+test("isNoreplyOf refuses another account and real addresses", () => {
+  assert.ok(!isNoreplyOf("kim@users.noreply.github.com", KIM));
+  assert.ok(!isNoreplyOf("4242+kim@users.noreply.github.com", { login: "kim-dev" }));
   assert.ok(!isNoreplyOf("kim-dev@example.com", KIM));
   assert.ok(!isNoreplyOf("kim-dev@users.noreply.github.com.evil.example", KIM));
   assert.ok(!isNoreplyOf(GITHUB_WEB, KIM));
+});
+
+test("isNoreply matches any account's noreply address and nothing else", () => {
+  assert.ok(isNoreply(KIM_NOREPLY));
+  assert.ok(isNoreply("kim-dev@users.noreply.github.com"));
+  assert.ok(!isNoreply(GITHUB_WEB));
+  assert.ok(!isNoreply(ME));
 });
 
 test("forkGuest names the PR author only on a pull request from a fork", () => {
@@ -66,43 +80,44 @@ test("forkGuest names the PR author only on a pull request from a fork", () => {
     id: "4242",
   });
   assert.equal(forkGuest({ ...pr, headRepo: "Rookdex/Rookdex" }), undefined);
-  assert.equal(forkGuest({ ...pr, headRepo: "" }), undefined);
   assert.equal(forkGuest({ ...pr, login: "", headRepo: "kim-dev/rookdex" }), undefined);
 });
 
-test("a fork PR author's own noreply address passes as author and committer", () => {
+test("forkGuest still names the PR author once the fork is deleted", () => {
+  const pr = { login: "kim-dev", id: "4242", repository: "rookdex/rookdex", headRepo: "" };
+  assert.deepEqual(forkGuest(pr), { login: "kim-dev", id: "4242" });
+});
+
+test("a guest's address passes as author and committer", () => {
   const c = commit({ author: KIM_NOREPLY, committer: KIM_NOREPLY });
-  assert.deepEqual(commitProblems(c, policy, KIM), []);
+  assert.deepEqual(commitProblems(c, policy, kim), []);
   assert.deepEqual(
-    commitProblems(commit({ author: KIM_NOREPLY, committer: GITHUB_WEB }), policy, KIM),
+    commitProblems(commit({ author: KIM_NOREPLY, committer: GITHUB_WEB }), policy, kim),
     [],
   );
 });
 
-test("a fork PR still fails another account's noreply address or the author's real address", () => {
+test("a guest leaves other accounts and real addresses failing", () => {
   const other = commit({ author: "77+someone@users.noreply.github.com" });
-  assert.deepEqual(commitProblems(other, policy, KIM), [
+  assert.deepEqual(commitProblems(other, policy, kim), [
     "authored by <7…@users.noreply.github.com>",
   ]);
-  assert.equal(commitProblems(commit({ author: "kim@example.com" }), policy, KIM).length, 1);
+  assert.equal(commitProblems(commit({ author: "kim@example.com" }), policy, kim).length, 1);
   assert.equal(commitProblems(commit({ author: KIM_NOREPLY }), policy).length, 1);
 });
 
-test("mergedForkLogin reads the fork owner from a merge commit GitHub made", () => {
+test("a guest's commit still fails an AI attribution line", () => {
+  const body = "Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n";
+  const c = commit({ author: KIM_NOREPLY, committer: KIM_NOREPLY, body });
+  assert.equal(commitProblems(c, policy, kim).length, 1);
+});
+
+test("isGitHubMerge needs two parents and GitHub as committer, whatever the subject", () => {
   const merge = (over = {}) =>
-    commit({
-      committer: GITHUB_WEB,
-      subject: "Merge pull request #234 from kim-dev/fix/counts",
-      ...over,
-    });
-  assert.equal(mergedForkLogin(merge(), "rookdex"), "kim-dev");
-  assert.equal(mergedForkLogin(merge({ committer: ME }), "rookdex"), undefined);
-  assert.equal(mergedForkLogin(merge({ subject: "Merge branch 'main'" }), "rookdex"), undefined);
-  assert.equal(
-    mergedForkLogin(merge({ subject: "Merge pull request #235 from rookdex/fix/x" }), "Rookdex"),
-    undefined,
-  );
-  assert.equal(mergedForkLogin(merge(), undefined), "kim-dev");
+    commit({ parents: ["a", "b"], committer: GITHUB_WEB, subject: "Name the counts", ...over });
+  assert.ok(isGitHubMerge(merge()));
+  assert.ok(!isGitHubMerge(merge({ committer: ME })));
+  assert.ok(!isGitHubMerge(merge({ parents: ["a"] })));
 });
 
 test("parseAllowed splits on commas and newlines and lowercases", () => {
