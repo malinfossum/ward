@@ -32,22 +32,64 @@ function run(script, args, { cwd, env = {} } = {}) {
   return { status: result.status, out: result.stdout + result.stderr };
 }
 
-// A throwaway git repo with one commit, run through the identity CLI.
-function identity(email, message) {
+const IDENTITY_ENV = {
+  ALLOWED: ME,
+  BASE: "",
+  HEAD: "HEAD",
+  PR_AUTHOR: "",
+  PR_TITLE: "",
+  PR_BODY: "",
+};
+const KIM_NOREPLY = "4242+kim-dev@users.noreply.github.com";
+const KIM_FORK_PR = {
+  PR_AUTHOR: "kim-dev",
+  PR_AUTHOR_ID: "4242",
+  PR_HEAD_REPO: "kim-dev/repo",
+  REPOSITORY: "owner/repo",
+};
+
+// A throwaway git repo for the identity CLI, with `build` making its commits.
+function identityRepo(build, env) {
   const dir = mkdtempSync(join(tmpdir(), "ward-identity-"));
   try {
-    const setup = (...args) => {
-      const result = git(dir, args);
+    const setup = (args, extraEnv) => {
+      const options = extraEnv ? { env: { ...process.env, ...extraEnv } } : {};
+      const result = git(dir, args, options);
       assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+      return result.stdout.trim();
     };
-    setup("init", "--quiet");
-    const author = ["-c", "user.name=Fixture", "-c", `user.email=${email}`];
-    setup(...author, "commit", "--quiet", "--allow-empty", "-m", message);
-    const env = { ALLOWED: ME, BASE: "", HEAD: "HEAD", PR_AUTHOR: "", PR_TITLE: "", PR_BODY: "" };
-    return run("identity.mjs", [], { cwd: dir, env });
+    const as = (email) => ["-c", "user.name=Fixture", "-c", `user.email=${email}`];
+    setup(["init", "--quiet", "--initial-branch=main"]);
+    const extra = build({ setup, as });
+    return run("identity.mjs", [], { cwd: dir, env: { ...IDENTITY_ENV, ...env, ...extra } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// One commit, run through the identity CLI.
+function identity(email, message, env = {}) {
+  return identityRepo(({ setup, as }) => {
+    setup([...as(email), "commit", "--quiet", "--allow-empty", "-m", message]);
+  }, env);
+}
+
+// A merge that brings one branch commit onto main, checked the way the push run
+// after it sees the range. GitHub makes its merge commits as noreply@github.com.
+function identityAfterMerge({ branchAuthor, subject, mergeCommitter = "noreply@github.com" }) {
+  return identityRepo(
+    ({ setup, as }) => {
+      setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+      const base = setup(["rev-parse", "HEAD"]);
+      setup(["switch", "--quiet", "-c", "fork"]);
+      setup([...as(branchAuthor), "commit", "--quiet", "--allow-empty", "-m", "Fix"]);
+      setup(["switch", "--quiet", "main"]);
+      const merge = [...as(ME), "merge", "--quiet", "--no-ff", "-m", subject, "fork"];
+      setup(merge, { GIT_COMMITTER_EMAIL: mergeCommitter });
+      return { BASE: base };
+    },
+    { REPOSITORY: "owner/repo" },
+  );
 }
 
 // A fixture copied out of Ward and run through the node contract, in a git
@@ -110,6 +152,17 @@ test("identity passes my own commit", () => {
   assert.equal(status, 0, out);
 });
 
+test("identity passes a fork PR author's own noreply address", () => {
+  const { status, out } = identity(KIM_NOREPLY, "Fix", KIM_FORK_PR);
+  assert.equal(status, 0, out);
+});
+
+test("identity passes a fork's commit that a GitHub merge brought onto main", () => {
+  const subject = "Merge pull request #7 from kim-dev/fix/counts";
+  const { status, out } = identityAfterMerge({ branchAuthor: KIM_NOREPLY, subject });
+  assert.equal(status, 0, out);
+});
+
 test("node-ok passes the contract", () => {
   const { status, out } = copied("node-ok");
   assert.equal(status, 0, out);
@@ -159,6 +212,30 @@ const REJECTS = {
       run: () =>
         identity("someone@example.com", "Fix\n\nCo-authored-by: Someone <someone@example.com>"),
       expect: /authored by <s…@example\.com>[\s\S]*co-author line/,
+    },
+    {
+      name: "a noreply address on a pull request from a branch in the same repo",
+      run: () => identity(KIM_NOREPLY, "Fix", { ...KIM_FORK_PR, PR_HEAD_REPO: "owner/repo" }),
+      expect: /authored by <4…@users\.noreply\.github\.com>/,
+    },
+    {
+      name: "a fork's commit under a merge that names another account",
+      run: () =>
+        identityAfterMerge({
+          branchAuthor: KIM_NOREPLY,
+          subject: "Merge pull request #7 from someone/fix/counts",
+        }),
+      expect: /authored by <4…@users\.noreply\.github\.com> \(Fix\)/,
+    },
+    {
+      name: "a fork's commit under a merge GitHub did not make",
+      run: () =>
+        identityAfterMerge({
+          branchAuthor: KIM_NOREPLY,
+          subject: "Merge pull request #7 from kim-dev/fix/counts",
+          mergeCommitter: ME,
+        }),
+      expect: /authored by <4…@users\.noreply\.github\.com> \(Fix\)/,
     },
   ],
   node: [

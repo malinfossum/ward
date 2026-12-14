@@ -163,7 +163,7 @@ instead of burning runner time. Every module runs with .NET, Astro and Wrangler 
 | Private vulnerability reporting | A vulnerability reported in a public issue before a fix exists | Repo setting; the policy in `malinfossum/.github` points to it |
 | CodeQL default setup + Copilot Autofix | Injection, XSS, unsafe deserialisation, workflow script injection (the `actions` language); Autofix proposes the patch on the PR | Repo setting |
 | Ruleset on `main` | Merging red, force-pushing, deleting `main` | `templates/ruleset.json` via API |
-| `identity` job | Commits authored as anyone but me or Dependabot; `Co-Authored-By` / `Claude-Session` / "Generated with" trailers; a PR that changes the files deciding what Ward checks (warning) | `identity` job in `ci.yml`, always on |
+| `identity` job | Commits authored as anyone but me or Dependabot (a fork PR's author passes by their own noreply address); `Co-Authored-By` / `Claude-Session` / "Generated with" trailers; a PR that changes the files deciding what Ward checks (warning) | `identity` job in `ci.yml`, always on |
 | `repo-hygiene` job | README drift against the repo | Existing checker, `warn` by default |
 
 **Identity rules:** the attribution check matches only lines that start with the trailer or the
@@ -183,6 +183,18 @@ GitHub's verified signature on Dependabot's commits.
 
 A joint repo lists the co-owner in `allowed-emails` only with their consent, and only by their GitHub
 noreply address, because the caller file is public.
+
+**Outside contributors (decided 14.12.2026):** a first-time contributor can't be in `allowed-emails`, so
+every pull request from a fork failed `identity` and with it `ward / gate`. On a pull request whose head
+repo is not the repo itself, the PR author's own GitHub noreply address now passes as author and
+committer, in both of GitHub's forms (`<id>+<login>@` and the pre-2017 `<login>@`), with the id
+checked against the PR author's. Any other address still fails, and the job adds a notice that links
+GitHub's guide to setting the commit email. On the push run after the merge, a commit passes under the
+same rule when a merge commit GitHub made (committer `noreply@github.com`, subject "Merge pull request
+#N from `<login>`/...") brought it in and it carries that login's noreply address. The push run has no
+PR author id, so there the login alone decides. A squash or rebase merge leaves no such merge commit,
+so a fork PR merged that way still fails the push run: merge fork PRs with a merge commit. The
+attribution rules are unchanged for fork commits.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code
