@@ -179,15 +179,22 @@ function main() {
   // A pull request into a branch behind the default one (a stacked PR) would
   // otherwise re-check commits the default branch already holds, such as a
   // fork's commits a GitHub merge brought in, against this PR's author. Those
-  // commits passed their own gate, so the range stops at the default branch.
+  // commits are on the default branch already, so this PR brings nothing new
+  // from them, and the range stops there. A push run never cuts its range:
+  // on the default branch that would leave nothing to check.
   const mainRef = `refs/remotes/origin/${defaultBranch}`;
-  const onMain =
-    pullRequest &&
-    defaultBranch !== "" &&
-    git(process.cwd(), ["rev-parse", "--verify", "--quiet", mainRef]).status === 0
-      ? ["--not", mainRef]
-      : [];
-  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range, ...onMain]));
+  let onMain = [];
+  if (pullRequest && defaultBranch !== "") {
+    if (git(process.cwd(), ["rev-parse", "--verify", "--quiet", mainRef]).status === 0) {
+      onMain = ["--not", mainRef];
+    } else {
+      console.log(
+        `::notice::${escapeData(`${mainRef} wasn't fetched, so commits the default branch already holds were checked too.`)}`,
+      );
+    }
+  }
+  // The closing "--" keeps git from reading a ref as a path in the tree.
+  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range, ...onMain, "--"]));
 
   const prGuest = forkGuest({
     login: env.PR_AUTHOR ?? "",
@@ -237,7 +244,9 @@ function main() {
     console.log(`::error::${escapeData(`Pull request ${problem}`)}`);
     bad++;
   }
-  if (bad === 0) {
+  if (bad === 0 && commits.length === 0 && onMain.length > 0) {
+    console.log("No commits beyond the default branch to check.");
+  } else if (bad === 0) {
     console.log("Every commit is authored by an allowed address and carries no AI attribution.");
   } else if (prGuest && realAddresses) {
     console.log(

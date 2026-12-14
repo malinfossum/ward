@@ -202,7 +202,8 @@ change it. A squash or rebase merge leaves no merge commit, so a fork PR merged 
 the push run, with a notice saying so: merge fork PRs with a merge commit. The attribution rules apply
 to fork commits unchanged. A pull request run stops its range at the default branch (`--not
 origin/<default>`), so a pull request into a branch behind main doesn't re-check commits main already
-holds against its own author.
+holds against its own author: those commits are on main already, so the pull request brings nothing new
+from them. A push run never cuts its range this way.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code
