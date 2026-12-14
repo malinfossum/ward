@@ -287,11 +287,15 @@ test("identity reads the default branch as a ref even when the tree holds a file
 test("identity says so when a pull request run has no default branch to stop at", () => {
   const { status, out } = identityStacked(ME, { onOrigin: false });
   assert.equal(status, 1, out);
-  assert.match(out, /::notice::refs\/remotes\/origin\/main wasn't fetched/, out);
+  assert.match(
+    out,
+    /::notice::refs\/remotes\/origin\/main wasn't found, so the range wasn't cut/,
+    out,
+  );
   assert.match(out, /\(Theirs\)/, out);
 });
 
-test("identity says a pull request had nothing beyond the default branch to check", () => {
+test("identity says so when the default branch leaves a pull request no commits to check", () => {
   const { status, out } = identityRepo(({ setup, as }) => {
     setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
     const base = setup(["rev-parse", "HEAD"]);
@@ -300,7 +304,7 @@ test("identity says a pull request had nothing beyond the default branch to chec
     return { BASE: base };
   }, SAME_REPO_PR);
   assert.equal(status, 0, out);
-  assert.match(out, /No commits beyond the default branch to check\./, out);
+  assert.match(out, /No commits to check\./, out);
 });
 
 test("identity never cuts a push run's range at the default branch", () => {

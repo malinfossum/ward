@@ -185,11 +185,12 @@ function main() {
   const mainRef = `refs/remotes/origin/${defaultBranch}`;
   let onMain = [];
   if (pullRequest && defaultBranch !== "") {
-    if (git(process.cwd(), ["rev-parse", "--verify", "--quiet", mainRef]).status === 0) {
+    const verify = ["rev-parse", "--verify", "--quiet", `${mainRef}^{commit}`];
+    if (git(process.cwd(), verify).status === 0) {
       onMain = ["--not", mainRef];
     } else {
       console.log(
-        `::notice::${escapeData(`${mainRef} wasn't fetched, so commits the default branch already holds were checked too.`)}`,
+        `::notice::${escapeData(`${mainRef} wasn't found, so the range wasn't cut at the default branch.`)}`,
       );
     }
   }
@@ -212,7 +213,7 @@ function main() {
   for (const commit of vouches ? commits.filter(isGitHubMerge) : []) {
     const [firstParent, ...mergedParents] = commit.parents;
     for (const parent of mergedParents) {
-      for (const sha of read(["rev-list", `${firstParent}..${parent}`]).split("\n")) {
+      for (const sha of read(["rev-list", `${firstParent}..${parent}`, "--"]).split("\n")) {
         if (sha) merged.add(sha);
       }
     }
@@ -244,8 +245,8 @@ function main() {
     console.log(`::error::${escapeData(`Pull request ${problem}`)}`);
     bad++;
   }
-  if (bad === 0 && commits.length === 0 && onMain.length > 0) {
-    console.log("No commits beyond the default branch to check.");
+  if (bad === 0 && commits.length === 0) {
+    console.log("No commits to check.");
   } else if (bad === 0) {
     console.log("Every commit is authored by an allowed address and carries no AI attribution.");
   } else if (prGuest && realAddresses) {
