@@ -63,7 +63,7 @@ test("an input with shell characters stays one argument", () => {
   assert.equal(steps[4].args.filter((arg) => arg === hostile).length, 2);
 });
 
-test("a test project is recognised by its test SDK", () => {
+test("a test project is recognized by its test SDK", () => {
   assert.equal(hasTestProject(['<PackageReference Include="Microsoft.NET.Test.Sdk" />']), true);
   assert.equal(hasTestProject(['<Project Sdk="MSTest.Sdk/3.9.0">']), true);
   assert.equal(hasTestProject(['<Project Sdk="Microsoft.NET.Sdk">']), false);

@@ -174,7 +174,20 @@ function main() {
     }
     return result.stdout;
   };
-  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range]));
+  const pullRequest = Boolean(env.PR_AUTHOR);
+  const defaultBranch = env.DEFAULT_BRANCH ?? "";
+  // A pull request into a branch behind the default one (a stacked PR) would
+  // otherwise re-check commits the default branch already holds, such as a
+  // fork's commits a GitHub merge brought in, against this PR's author. Those
+  // commits passed their own gate, so the range stops at the default branch.
+  const mainRef = `refs/remotes/origin/${defaultBranch}`;
+  const onMain =
+    pullRequest &&
+    defaultBranch !== "" &&
+    git(process.cwd(), ["rev-parse", "--verify", "--quiet", mainRef]).status === 0
+      ? ["--not", mainRef]
+      : [];
+  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range, ...onMain]));
 
   const prGuest = forkGuest({
     login: env.PR_AUTHOR ?? "",
@@ -187,8 +200,6 @@ function main() {
   // can't name, so any person's GitHub noreply address passes on them. No other
   // run vouches this way: a merge inside a fork, on a stacked branch or on any
   // branch the ruleset doesn't guard went through no gate.
-  const pullRequest = Boolean(env.PR_AUTHOR);
-  const defaultBranch = env.DEFAULT_BRANCH ?? "";
   const vouches = !pullRequest && defaultBranch !== "" && env.REF === `refs/heads/${defaultBranch}`;
   const merged = new Set();
   for (const commit of vouches ? commits.filter(isGitHubMerge) : []) {

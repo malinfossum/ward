@@ -225,6 +225,47 @@ test("identity passes a fork's commit that a GitHub merge brought onto main", ()
   assert.equal(status, 0, out);
 });
 
+// A pull request into `stack`, a branch cut before a fork's commit was merged
+// onto main, from a branch cut after it: base..head holds that merged commit.
+function identityStacked(featureAuthor, { onOrigin = true } = {}) {
+  return identityRepo(
+    ({ setup, as }) => {
+      setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+      const base = setup(["rev-parse", "HEAD"]);
+      setup(["switch", "--quiet", "-c", "fork"]);
+      const other = "77+someone@users.noreply.github.com";
+      setup([...as(other), "commit", "--quiet", "--allow-empty", "-m", "Theirs"]);
+      setup(["switch", "--quiet", "main"]);
+      const merge = [...as(ME), "merge", "--quiet", "--no-ff", "-m", "Merge", "fork"];
+      setup(merge, { GIT_COMMITTER_EMAIL: "noreply@github.com" });
+      if (onOrigin) setup(["update-ref", "refs/remotes/origin/main", "main"]);
+      setup(["switch", "--quiet", "-c", "feature"]);
+      setup([...as(featureAuthor), "commit", "--quiet", "--allow-empty", "-m", "Mine"]);
+      return { BASE: base };
+    },
+    {
+      PR_AUTHOR: "malinfossum",
+      PR_AUTHOR_ID: "1",
+      PR_HEAD_REPO: "owner/repo",
+      REPOSITORY: "owner/repo",
+      REF: "refs/pull/1/merge",
+      DEFAULT_BRANCH: "main",
+    },
+  );
+}
+
+test("identity skips commits the default branch already holds on a stacked pull request", () => {
+  const passes = identityStacked(ME);
+  assert.equal(passes.status, 0, passes.out);
+  const own = identityStacked("kim@example.com");
+  assert.equal(own.status, 1, own.out);
+  assert.match(own.out, /authored by <k…@example\.com> \(Mine\)/, own.out);
+  assert.doesNotMatch(own.out, /\(Theirs\)/, own.out);
+  const noOrigin = identityStacked(ME, { onOrigin: false });
+  assert.equal(noOrigin.status, 1, noOrigin.out);
+  assert.match(noOrigin.out, /\(Theirs\)/, noOrigin.out);
+});
+
 test("node-ok passes the contract", () => {
   const { status, out } = copied("node-ok");
   assert.equal(status, 0, out);
