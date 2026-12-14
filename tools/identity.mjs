@@ -174,7 +174,28 @@ function main() {
     }
     return result.stdout;
   };
-  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range]));
+  const pullRequest = Boolean(env.PR_AUTHOR);
+  const defaultBranch = env.DEFAULT_BRANCH ?? "";
+  // A pull request into a branch behind the default one (a stacked PR) would
+  // otherwise re-check commits the default branch already holds, such as a
+  // fork's commits a GitHub merge brought in, against this PR's author. Those
+  // commits are on the default branch already, so this PR brings nothing new
+  // from them, and the range stops there. A push run never cuts its range:
+  // on the default branch that would leave nothing to check.
+  const mainRef = `refs/remotes/origin/${defaultBranch}`;
+  let onMain = [];
+  if (pullRequest && defaultBranch !== "") {
+    const verify = ["rev-parse", "--verify", "--quiet", `${mainRef}^{commit}`];
+    if (git(process.cwd(), verify).status === 0) {
+      onMain = ["--not", mainRef];
+    } else {
+      console.log(
+        `::notice::${escapeData(`${mainRef} wasn't found, so the range wasn't cut at the default branch.`)}`,
+      );
+    }
+  }
+  // The closing "--" keeps git from reading a ref as a path in the tree.
+  const commits = parseLog(read(["log", "-z", LOG_FORMAT, ...range, ...onMain, "--"]));
 
   const prGuest = forkGuest({
     login: env.PR_AUTHOR ?? "",
@@ -187,14 +208,12 @@ function main() {
   // can't name, so any person's GitHub noreply address passes on them. No other
   // run vouches this way: a merge inside a fork, on a stacked branch or on any
   // branch the ruleset doesn't guard went through no gate.
-  const pullRequest = Boolean(env.PR_AUTHOR);
-  const defaultBranch = env.DEFAULT_BRANCH ?? "";
   const vouches = !pullRequest && defaultBranch !== "" && env.REF === `refs/heads/${defaultBranch}`;
   const merged = new Set();
   for (const commit of vouches ? commits.filter(isGitHubMerge) : []) {
     const [firstParent, ...mergedParents] = commit.parents;
     for (const parent of mergedParents) {
-      for (const sha of read(["rev-list", `${firstParent}..${parent}`]).split("\n")) {
+      for (const sha of read(["rev-list", `${firstParent}..${parent}`, "--"]).split("\n")) {
         if (sha) merged.add(sha);
       }
     }
@@ -226,7 +245,9 @@ function main() {
     console.log(`::error::${escapeData(`Pull request ${problem}`)}`);
     bad++;
   }
-  if (bad === 0) {
+  if (bad === 0 && commits.length === 0) {
+    console.log("No commits to check.");
+  } else if (bad === 0) {
     console.log("Every commit is authored by an allowed address and carries no AI attribution.");
   } else if (prGuest && realAddresses) {
     console.log(

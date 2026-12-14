@@ -43,7 +43,7 @@ malinfossum/ward (public)
 └── docs/
 ```
 
-**Why public:** Wend and Rookdex live in other organisations. A public caller can only reach a public
+**Why public:** Wend and Rookdex live in other organizations. A public caller can only reach a public
 reusable workflow, and cross-owner calls cannot use `secrets: inherit` — no module takes secrets, so
 that limit does not bite.
 
@@ -72,7 +72,7 @@ those the audit reports a `token` warning for them, while a `token` finding on m
 the run. Until Plan 5 rolled the caller and the settings out, `repo-audit.yml` passed
 `--warn-kinds caller,baseline,ruleset`, so the drift Plan 5 fixed was a warning and a red audit meant
 drift of another kind, not the rollout itself; removed 2026-10-08 at the end of Plan 5. Ward is MIT-licensed, the same text as workbench, so the
-code that moved in keeps the licence it left with. `stacks.json` carries each module's detection
+code that moved in keeps the license it left with. `stacks.json` carries each module's detection
 files and the caller input it maps to; the scripts a module requires live in that module's docs, not
 in `stacks.json`. Spindle's `commit-identity.yml` retires in Plan 5, when the Ward caller replaces
 it, not in this plan.
@@ -200,7 +200,11 @@ another branch), because a merge GitHub made inside a fork, on a stacked branch 
 ruleset doesn't guard (Update branch, Sync fork, a merged stacked PR) went through no gate. The subject doesn't matter, because the merge box and the repo's default message can
 change it. A squash or rebase merge leaves no merge commit, so a fork PR merged that way still fails
 the push run, with a notice saying so: merge fork PRs with a merge commit. The attribution rules apply
-to fork commits unchanged.
+to fork commits unchanged. A pull request run stops its range at the default branch (`--not
+origin/<default>`), so a pull request into a branch behind main doesn't re-check commits main already
+holds against its own author: those commits are on main already, so the pull request brings nothing new
+from them. When `origin/<default>` wasn't fetched, the run checks the whole range and says so in a
+notice. A push run never cuts its range this way.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code

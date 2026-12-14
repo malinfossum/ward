@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -64,7 +72,7 @@ function identityRepo(build, env) {
     };
     const as = (email) => ["-c", "user.name=Fixture", "-c", `user.email=${email}`];
     setup(["init", "--quiet", "--initial-branch=main"]);
-    const extra = build({ setup, as });
+    const extra = build({ setup, as, dir });
     return run("identity.mjs", [], { cwd: dir, env: { ...IDENTITY_ENV, ...env, ...extra } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -223,6 +231,90 @@ test("identity passes a fork's commit that a GitHub merge brought onto main", ()
   const subject = "Merge pull request #7 from kim-dev/fix/counts";
   const { status, out } = identityAfterMerge({ branchAuthor: KIM_NOREPLY, subject });
   assert.equal(status, 0, out);
+});
+
+// A pull request into `stack`, a branch cut before a fork's commit was merged
+// onto main, from a branch cut after it: base..head holds that merged commit.
+// With refFile, the feature branch also commits a file at the ref's own path.
+function identityStacked(featureAuthor, { onOrigin = true, refFile = false } = {}) {
+  return identityRepo(({ setup, as, dir }) => {
+    setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+    const base = setup(["rev-parse", "HEAD"]);
+    setup(["switch", "--quiet", "-c", "fork"]);
+    const other = "77+someone@users.noreply.github.com";
+    setup([...as(other), "commit", "--quiet", "--allow-empty", "-m", "Theirs"]);
+    setup(["switch", "--quiet", "main"]);
+    const merge = [...as(ME), "merge", "--quiet", "--no-ff", "-m", "Merge", "fork"];
+    setup(merge, { GIT_COMMITTER_EMAIL: "noreply@github.com" });
+    if (onOrigin) setup(["update-ref", "refs/remotes/origin/main", "main"]);
+    setup(["switch", "--quiet", "-c", "feature"]);
+    if (refFile) {
+      mkdirSync(join(dir, "refs", "remotes", "origin"), { recursive: true });
+      writeFileSync(join(dir, "refs", "remotes", "origin", "main"), "x\n");
+      setup(["add", "."]);
+    }
+    const commit = [...as(featureAuthor), "commit", "--quiet", "--allow-empty", "-m", "Mine"];
+    setup(commit);
+    return { BASE: base };
+  }, SAME_REPO_PR);
+}
+
+// A pull request from a branch in the repo itself, into a branch other than main.
+const SAME_REPO_PR = {
+  PR_AUTHOR: "malinfossum",
+  PR_AUTHOR_ID: "1",
+  PR_HEAD_REPO: "owner/repo",
+  REPOSITORY: "owner/repo",
+  REF: "refs/pull/1/merge",
+  DEFAULT_BRANCH: "main",
+};
+
+test("identity skips commits the default branch already holds on a stacked pull request", () => {
+  const passes = identityStacked(ME);
+  assert.equal(passes.status, 0, passes.out);
+  assert.match(passes.out, /Every commit is authored/, passes.out);
+  const own = identityStacked("kim@example.com");
+  assert.equal(own.status, 1, own.out);
+  assert.match(own.out, /authored by <k…@example\.com> \(Mine\)/, own.out);
+  assert.doesNotMatch(own.out, /\(Theirs\)/, own.out);
+});
+
+test("identity reads the default branch as a ref even when the tree holds a file at its path", () => {
+  const { status, out } = identityStacked(ME, { refFile: true });
+  assert.equal(status, 0, out);
+});
+
+test("identity says so when a pull request run has no default branch to stop at", () => {
+  const { status, out } = identityStacked(ME, { onOrigin: false });
+  assert.equal(status, 1, out);
+  assert.match(
+    out,
+    /::notice::refs\/remotes\/origin\/main wasn't found, so the range wasn't cut/,
+    out,
+  );
+  assert.match(out, /\(Theirs\)/, out);
+});
+
+test("identity says so when the default branch leaves a pull request no commits to check", () => {
+  const { status, out } = identityRepo(({ setup, as }) => {
+    setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "Base"]);
+    const base = setup(["rev-parse", "HEAD"]);
+    setup([...as(ME), "commit", "--quiet", "--allow-empty", "-m", "On main"]);
+    setup(["update-ref", "refs/remotes/origin/main", "main"]);
+    return { BASE: base };
+  }, SAME_REPO_PR);
+  assert.equal(status, 0, out);
+  assert.match(out, /No commits to check\./, out);
+});
+
+test("identity never cuts a push run's range at the default branch", () => {
+  const { status, out } = identityRepo(({ setup, as }) => {
+    setup([...as("kim@example.com"), "commit", "--quiet", "--allow-empty", "-m", "Pushed"]);
+    setup(["update-ref", "refs/remotes/origin/main", "main"]);
+    return {};
+  }, MAIN_PUSH);
+  assert.equal(status, 1, out);
+  assert.match(out, /authored by <k…@example\.com> \(Pushed\)/, out);
 });
 
 test("node-ok passes the contract", () => {
