@@ -116,14 +116,10 @@ async function toTop(page: Page): Promise<void> {
   });
 }
 
-// Whether a modal is open: a dialog opened with showModal(), or a rendered
-// element with aria-modal="true".
-async function modalOpen(page: Page): Promise<boolean> {
-  return page.evaluate(
-    () =>
-      document.querySelector("dialog:modal") !== null ||
-      [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility()),
-  );
+// Whether a native modal is open, a dialog opened with showModal(). The page
+// behind it is inert, unlike behind a bare aria-modal.
+async function nativeModalOpen(page: Page): Promise<boolean> {
+  return page.evaluate(() => document.querySelector("dialog:modal") !== null);
 }
 
 // What one read after Tab means for the walk. Elements are told apart by
@@ -338,9 +334,9 @@ async function walkFrom(
       // out of the page, and the page behind it is inert. Escape closes it,
       // and the walk starts over on the page behind.
       const inModal = walk.stops.slice(startedAt).some((stop) => stop.inDialog);
-      if (inModal && (await modalOpen(page))) {
+      if (inModal && (await nativeModalOpen(page))) {
         await press("Escape");
-        if (!(await modalOpen(page))) {
+        if (!(await nativeModalOpen(page))) {
           await restart();
           continue;
         }

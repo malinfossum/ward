@@ -326,6 +326,26 @@ test("a native modal at load is closed with Escape once Tab leaves the page, and
   expect(await rulesOn(page, "/keyboard/trap/native")).toEqual([]);
 });
 
+// A banner with aria-modal that traps nothing leaves the page reachable, so
+// the first walk covered it and Escape at the end must not start a second.
+test("a non-trapping aria-modal banner with an Escape handler does not make the walk start over", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/banner");
+  await page.evaluate(() => {
+    const w = window as unknown as { tabs: number };
+    w.tabs = 0;
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") w.tabs += 1;
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 #accept", "2 #reject", "3 #first", "4 #second"]);
+  expect(walk.events).toEqual([]);
+  const tabs = await page.evaluate(() => (window as unknown as { tabs: number }).tabs);
+  expect(tabs).toBeLessThan(stops.length * 2);
+});
+
 test("a component that keeps Tab and lets Escape out is escaped, and the walk goes on from there", async ({
   page,
 }) => {
