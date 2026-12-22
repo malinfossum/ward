@@ -735,12 +735,23 @@ test("a skip link that opens a :target menu passes and marks the page changed", 
 test("a skip link that leaves the page is a finding, and the URL check names where it went", async ({
   page,
 }) => {
-  const findings = await findingsOn(page, "/keyboard/skip-link/base");
+  const findings = await findingsOn(page, "/keyboard/skip-link/navigate");
   expect(findings.map((found) => [found.rule, found.target])).toEqual([
     ["keyboard/skip-link", "#skip"],
   ]);
   expect(findings[0]?.message).toMatch(/^This skip link leaves the page/);
-  await expect(assertOnRoute(page, "/keyboard/skip-link/base", "keyboard")).rejects.toThrow(
-    "ward-a11y: /keyboard/skip-link/base ended on / while the keyboard check ran.",
+  await expect(assertOnRoute(page, "/keyboard/skip-link/navigate", "keyboard")).rejects.toThrow(
+    "ward-a11y: /keyboard/skip-link/navigate ended on / while the keyboard check ran.",
   );
+});
+
+test("a skip link that a base element sends to another path is a finding, and the route stays on its URL", async ({
+  page,
+}) => {
+  const findings = await findingsOn(page, "/keyboard/skip-link/base");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect(findings[0]?.message).toMatch(/A <base href> element/);
+  await assertOnRoute(page, "/keyboard/skip-link/base", "keyboard");
 });

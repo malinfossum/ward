@@ -587,15 +587,28 @@ export async function skipLinkFindings(
     const href = el.getAttribute("href") ?? "";
     // "#" is no target, and "#/about" or "#!/about" is a hash route.
     if (!/^#[^/!]/.test(href)) return null;
-    let id = href.slice(1);
+    // HTML tries the fragment as written first, then percent-decoded. A name
+    // matches only an <a name>.
+    const raw = href.slice(1);
+    const candidates = [raw];
     try {
-      id = decodeURIComponent(id);
+      const decoded = decodeURIComponent(raw);
+      if (decoded !== raw) candidates.push(decoded);
     } catch {
       // A stray % stays as it is.
     }
-    const exists =
-      document.getElementById(id) !== null || document.getElementsByName(id).length > 0;
-    return { id, exists };
+    const hasName = (name: string): boolean =>
+      [...document.getElementsByName(name)].some((found) => found instanceof HTMLAnchorElement);
+    const matched = candidates.find(
+      (name) => document.getElementById(name) !== null || hasName(name),
+    );
+    // el.href resolves against a <base href>, so #main can point at another page.
+    const to = new URL(el.href);
+    const leaves =
+      to.origin !== location.origin ||
+      to.pathname !== location.pathname ||
+      to.search !== location.search;
+    return { id: matched ?? candidates.at(-1) ?? raw, exists: matched !== undefined, leaves };
   }, first.id);
   if (link === null) return [];
   const id = oneLine(link.id);
@@ -606,6 +619,16 @@ export async function skipLinkFindings(
         where,
         first.target,
         `This skip link points to #${id}, and no element on the page has that id, so it goes nowhere. Give the main content id="${id}", or point the link at the id it has.`,
+      ),
+    ];
+  }
+  if (link.leaves) {
+    return [
+      finding(
+        "keyboard/skip-link",
+        where,
+        first.target,
+        `This skip link leaves the page: Enter on it loads another document instead of moving to #${id} on this one, so it skips nothing. A <base href> element turns "#${id}" into a link to another path; write the link as this page's path with the hash.`,
       ),
     ];
   }
@@ -628,7 +651,9 @@ export async function skipLinkFindings(
       await page.keyboard.press("Tab");
       await macrotask(page);
       const at = await page.evaluate((name) => {
-        const goal = document.getElementById(name) ?? document.getElementsByName(name)[0];
+        const goal =
+          document.getElementById(name) ??
+          [...document.getElementsByName(name)].find((found) => found instanceof HTMLAnchorElement);
         const now = document.activeElement;
         // Focus on the page itself, on the target or around it, is not before it.
         if (!goal || !now || now === document.body || now.contains(goal)) {
@@ -653,6 +678,16 @@ export async function skipLinkFindings(
       await settle(page);
     },
   );
+  if (landed.left) {
+    return [
+      finding(
+        "keyboard/skip-link",
+        where,
+        first.target,
+        `This skip link leaves the page: Enter on it loaded another document instead of moving to #${id} on this one, so it skips nothing. Check that no handler on the link navigates away.`,
+      ),
+    ];
+  }
   const stopsAfter = (await readPage(page, pageState)).stops;
   if (stopsAfter !== stopsBefore) {
     ctx.changedPage = true;
@@ -661,16 +696,6 @@ export async function skipLinkFindings(
         `ward-a11y: on ${where}, Enter on the skip link ${first.target} changed the page's tab stops from ${stopsBefore} to ${stopsAfter}, so the route is loaded again before the next check.`,
       ),
     );
-  }
-  if (landed.left) {
-    return [
-      finding(
-        "keyboard/skip-link",
-        where,
-        first.target,
-        `This skip link leaves the page: Enter on it loaded another document instead of moving to #${id} on this one, so it skips nothing. A <base href> element turns "#${id}" into a link to another path; write the link as this page's path with the hash.`,
-      ),
-    ];
   }
   if (!landed.before) return [];
   return [
