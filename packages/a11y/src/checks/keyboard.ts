@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { type Focused, restoreAfter, type StopRead } from "../inpage.ts";
+import { type Box, type Focused, restoreAfter, type StopRead } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
 import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
@@ -42,6 +42,8 @@ export interface Walk {
   events: WalkEvent[];
   presses: number;
   width: number;
+  // The document's computed direction is right to left.
+  rtl: boolean;
 }
 
 // Runs while the stop holds focus, after the walk read it.
@@ -370,12 +372,17 @@ export async function walkPage(
   where: string,
   hooks: StopHook[] = [],
 ): Promise<{ walk: Walk; findings: Finding[] }> {
-  const { x, y } = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  const { x, y, rtl } = await page.evaluate(() => ({
+    x: scrollX,
+    y: scrollY,
+    rtl: getComputedStyle(document.documentElement).direction === "rtl",
+  }));
   const walk: Walk = {
     stops: [],
     events: [],
     presses: 0,
     width: page.viewportSize()?.width ?? VIEWPORT.width,
+    rtl,
   };
   const findings: Finding[] = [];
   await restoreAfter(
@@ -394,6 +401,18 @@ export async function walkPage(
   return { walk, findings };
 }
 
+// Whether box lies clearly before previous in reading order: wholly above
+// it and not starting to its right, or beside it on a row it overlaps and
+// wholly to its left. Mirrored right to left. The first column of a footer
+// followed by the top of the next column is up and to the right: no warning.
+export function outOfOrder(previous: Box, box: Box, rtl: boolean): boolean {
+  const above = box.y + box.height <= previous.y;
+  const sameRow = box.y < previous.y + previous.height && box.y + box.height > previous.y;
+  const startsBeyond = rtl ? box.x + box.width <= previous.x : box.x >= previous.x + previous.width;
+  const wholeBefore = rtl ? box.x >= previous.x + previous.width : box.x + box.width <= previous.x;
+  return (above && !startsBeyond) || (sameRow && wholeBefore);
+}
+
 // The findings the walk itself shows, without the hooks'. One finding per
 // rule and element, even when the walk met the element twice.
 export function walkFindings(walk: Walk, where: string): Finding[] {
@@ -403,6 +422,9 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
     if (!out.has(key)) out.set(key, finding(rule, where, target, message));
   };
   const byIndex = new Map(walk.stops.map((stop) => [stop.index, stop]));
+  // The stops focus reached by something other than the next Tab: a key
+  // that got out of a trap, a jump, or the start over.
+  const moved = new Set<number>();
 
   for (const event of walk.events) {
     if (event.kind === "dropped") {
@@ -438,12 +460,68 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
           ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${event.tried.join(", ")} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
           : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${event.tried.join(", ")} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
       );
+    } else if (event.kind === "escaped") {
+      moved.add(Math.max(...event.at) + 1);
+    } else if (event.kind === "jumped") {
+      moved.add(event.from + 1);
+    } else {
+      moved.add(event.after + 1);
+    }
+  }
+
+  for (const stop of walk.stops) {
+    if (stop.kind === "body") continue;
+    const what = `This ${stop.role}`;
+    if (stop.tabindex !== null && stop.tabindex > 0) {
+      add(
+        "keyboard/positive-tabindex",
+        stop.target,
+        `${what} has tabindex="${stop.tabindex}", so Tab reaches it out of the page's order. Use tabindex="0" and move the element in the source instead.`,
+      );
+    }
+    if (stop.box === null) {
+      add(
+        "keyboard/invisible-stop",
+        stop.target,
+        `${what} takes focus but renders no box, so nobody can see where focus is. Give it a size, or take it out of the Tab order while it is not shown.`,
+      );
+    }
+    if (stop.hiddenAttribute) {
+      add(
+        "keyboard/hidden-attribute",
+        stop.target,
+        `${what} sits under a hidden attribute that a display rule in the CSS overrides, so it shows and takes focus while the markup says it is hidden. Drop the attribute or the display rule.`,
+      );
+    }
+    const previous = byIndex.get(stop.index - 1);
+    if (
+      stop.index > 0 &&
+      !moved.has(stop.index) &&
+      previous !== undefined &&
+      !stop.fixed &&
+      !previous.fixed &&
+      stop.box !== null &&
+      stop.previousBox !== null &&
+      outOfOrder(stop.previousBox, stop.box, walk.rtl)
+    ) {
+      add(
+        "keyboard/order",
+        stop.target,
+        `${what} comes after ${previous.target} in the Tab order but sits ${walk.rtl ? "above it or to its right" : "above it or to its left"} on screen, so focus jumps back. Check that the order in the source follows the layout.`,
+      );
     }
   }
   return [...out.values()];
 }
 
-const WALK_RULES = ["keyboard/focus-dropped", "keyboard/trap"];
+const WALK_RULES = [
+  "keyboard/focus-dropped",
+  "keyboard/trap",
+  "keyboard/positive-tabindex",
+  "keyboard/invisible-stop",
+  "keyboard/hidden-attribute",
+  "keyboard/order",
+];
 
 // The rule ids the keyboard group runs in this theme.
 export function keyboardRules(_ctx: CheckContext): readonly string[] {

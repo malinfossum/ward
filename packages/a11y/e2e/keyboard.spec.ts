@@ -33,7 +33,14 @@ async function walkOn(page: Page): Promise<{ stops: string[]; walk: Walk }> {
   return { stops: walk.stops.map((stop) => `${stop.index} ${stop.target}`), walk };
 }
 
-const RULES_HERE = ["keyboard/focus-dropped", "keyboard/trap"];
+const RULES_HERE = [
+  "keyboard/focus-dropped",
+  "keyboard/trap",
+  "keyboard/positive-tabindex",
+  "keyboard/invisible-stop",
+  "keyboard/hidden-attribute",
+  "keyboard/order",
+];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -573,4 +580,78 @@ test("a walk that pressed only Tab leaves the page unchanged", async ({ page }) 
   const context = ctx();
   await checkKeyboard(page, context);
   expect(context.changedPage).toBeUndefined();
+});
+
+test("a stop the walk meets twice, before and after a restart, is one finding per rule", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/positive-tabindex/fail");
+  // A modal sheet after the button that cycles Tab and hides itself on
+  // Escape, so focus falls back to the page and the walk starts over from
+  // the top. aria-modal makes it a modal: from a set that no modal held, a
+  // drop to the page is keyboard/focus-dropped instead (stress test A6).
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="sheet" role="dialog" aria-modal="true" aria-label="Valg"><button id="one" type="button">En</button> <button id="two" type="button">To</button></div>',
+      );
+    const sheet = document.querySelector<HTMLElement>("#sheet");
+    const buttons = [...document.querySelectorAll<HTMLElement>("#sheet button")];
+    sheet?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || !sheet) return;
+      if (event.key === "Escape") sheet.hidden = true;
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      buttons.find((button) => button !== document.activeElement)?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(walk.events.map((event) => event.kind)).toEqual(["restarted"]);
+  expect(stops.filter((stop) => stop.endsWith("#search"))).toHaveLength(2);
+  const findings = (await checkKeyboard(page, ctx())).filter(
+    (found) => found.rule === "keyboard/positive-tabindex",
+  );
+  expect(findings.map((found) => found.target)).toEqual(["#search"]);
+});
+
+test("an image map area, a summary and a link around a floated image all render a box", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/invisible-stop/pass");
+  const { walk } = await walkOn(page);
+  const boxed = walk.stops.map((stop) => [stop.target, stop.box !== null]);
+  expect(boxed).toEqual([
+    ["body > a", true],
+    ["#north", true],
+    ["#south", true],
+    ["#more", true],
+    ["#logo", true],
+  ]);
+  // The circle's box is its bounding square on the image.
+  const south = walk.stops.find((stop) => stop.target === "#south");
+  expect([south?.box?.width, south?.box?.height]).toEqual([80, 80]);
+});
+
+test("a fixed or sticky stop is not compared for order", async ({ page }) => {
+  await open(page, "/keyboard/order/pass");
+  // A chat button pinned to the top left, last in the source.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div style="position: fixed; top: 0; left: 0"><a id="chat" href="/chat">Chat</a></div>',
+    );
+  });
+  const { walk } = await walkOn(page);
+  expect(walk.stops.at(-1)?.target).toBe("#chat");
+  expect(walk.stops.at(-1)?.fixed).toBe(true);
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+});
+
+test("the order rule reads a right-to-left page from the right", async ({ page }) => {
+  await open(page, "/keyboard/order/rtl");
+  const { walk } = await walkOn(page);
+  expect(walk.rtl).toBe(true);
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
 });

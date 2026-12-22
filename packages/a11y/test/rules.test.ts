@@ -94,3 +94,16 @@ test("keyboard/trap is WCAG 2.1.2 and can be listed", () => {
   assert.equal(RULES["keyboard/trap"].criterion, "2.1.2");
   assert.equal(canBaseline("keyboard/trap"), true);
 });
+
+test("the per-stop keyboard rules are house rules, and keyboard/order is a warning that cannot be listed", () => {
+  for (const rule of [
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+  ] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+    assert.equal(canBaseline(rule), true, rule);
+  }
+  assert.equal(RULES["keyboard/order"].label, "warning");
+  assert.equal(canBaseline("keyboard/order"), false);
+});

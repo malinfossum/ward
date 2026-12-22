@@ -70,6 +70,13 @@ export const RULES = {
     title: "Focus never falls back to the page in the middle of the walk",
   },
   "keyboard/trap": { label: "wcag", criterion: "2.1.2", title: "Keyboard focus never gets stuck" },
+  "keyboard/positive-tabindex": { label: "house", title: "No tab stop has a tabindex above 0" },
+  "keyboard/invisible-stop": { label: "house", title: "Every tab stop renders a box" },
+  "keyboard/hidden-attribute": {
+    label: "house",
+    title: "No tab stop sits under a hidden attribute that a display rule overrides",
+  },
+  "keyboard/order": { label: "warning", title: "Tab order follows the order on screen" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

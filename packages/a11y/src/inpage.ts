@@ -813,11 +813,94 @@ function pageHelpers(): PageHelpers {
     el instanceof HTMLTextAreaElement ||
     (el instanceof HTMLElement && el.isContentEditable);
 
-  // The box an element shows, or null when it has no area.
+  // The image that uses an area's map. An area has no box of its own: its
+  // computed display is none and it has no client rects.
+  function imageOf(area: HTMLAreaElement): Element | null {
+    const name = area.closest("map")?.name ?? "";
+    if (name === "") return null;
+    return document.querySelector(`img[usemap="#${CSS.escape(name)}" i]`);
+  }
+
+  // An area's shape on its image, from its coords in CSS pixels from the
+  // image's top left corner, cut to the image. The default shape is the
+  // whole image.
+  function areaRect(area: HTMLAreaElement): DOMRect | null {
+    const image = imageOf(area);
+    if (!image) return null;
+    const box = image.getBoundingClientRect();
+    const n = area.coords
+      .split(/[\s,]+/)
+      .filter((part) => part !== "")
+      .map(Number);
+    const shape = area.shape.toLowerCase();
+    let edges = [0, 0, box.width, box.height];
+    if (shape.startsWith("circ") && n.length >= 3) {
+      const [x = 0, y = 0, r = 0] = n;
+      edges = [x - r, y - r, x + r, y + r];
+    } else if (shape.startsWith("poly") && n.length >= 6) {
+      const xs = n.filter((_, index) => index % 2 === 0);
+      const ys = n.filter((_, index) => index % 2 === 1);
+      edges = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    } else if (shape !== "default" && n.length >= 4) {
+      const [a = 0, b = 0, c = 0, d = 0] = n;
+      edges = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    }
+    const [left = 0, top = 0, right = 0, bottom = 0] = edges;
+    const x = Math.max(left, 0);
+    const y = Math.max(top, 0);
+    return new DOMRect(
+      box.left + x,
+      box.top + y,
+      Math.min(right, box.width) - x,
+      Math.min(bottom, box.height) - y,
+    );
+  }
+
+  // The box a stop shows, or null when it renders none. An area shows its
+  // shape on the image. An element with no size whose overflow shows (a
+  // link around a floated image, or display: contents, which has no box of
+  // its own) shows what it holds. An element with no size that clips its
+  // overflow shows nothing.
   function boxOf(el: Element): Box | null {
-    const rect = el.getBoundingClientRect();
+    let rect = el instanceof HTMLAreaElement ? areaRect(el) : el.getBoundingClientRect();
+    if (rect === null) return null;
+    const style = getComputedStyle(el);
+    const shows = style.overflowX === "visible" && style.overflowY === "visible";
+    if (rect.width * rect.height === 0 && shows && !(el instanceof HTMLAreaElement)) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      rect = range.getBoundingClientRect();
+    }
     if (rect.width * rect.height === 0) return null;
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  // The element whose ancestors place it: an area is placed by its image.
+  const placed = (el: Element): Element =>
+    el instanceof HTMLAreaElement ? (imageOf(el) ?? el) : el;
+
+  // Fixed or sticky, on the element or an ancestor.
+  function pinned(el: Element): boolean {
+    for (let up: Element | null = placed(el); up; up = up.parentElement) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  }
+
+  // A focused element renders, so the hidden attribute on it or an ancestor
+  // means an author display rule overrides it. hidden="until-found" renders
+  // its box on purpose and is left out.
+  const underHidden = (el: Element): boolean =>
+    el.closest('[hidden]:not([hidden="until-found" i])') !== null;
+
+  // The tabindex attribute as the browser parses it: leading spaces, a sign
+  // and digits, anything after them ignored. Null when it is absent or does
+  // not start with a number.
+  function tabindexOf(el: Element): number | null {
+    const raw = el.getAttribute("tabindex");
+    if (raw === null || !/^\s*[-+]?\d/.test(raw)) return null;
+    return el instanceof HTMLElement || el instanceof SVGElement ? el.tabIndex : null;
   }
 
   // Where focus is now. Focus inside a shadow root, open or closed, shows as
@@ -853,10 +936,10 @@ function pageHelpers(): PageHelpers {
       role: roleOf(el),
       box: boxOf(el),
       previousBox,
-      tabindex: null,
+      tabindex: tabindexOf(el),
       textField: takesText(el),
-      hiddenAttribute: false,
-      fixed: false,
+      hiddenAttribute: underHidden(el),
+      fixed: pinned(el),
       inDialog: el.closest('dialog:modal, [aria-modal="true"]') !== null,
     };
   }

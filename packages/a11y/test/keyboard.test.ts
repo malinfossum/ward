@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   keyboardRules,
+  outOfOrder,
   type Stop,
   stepOf,
   type Walk,
@@ -32,11 +33,12 @@ const stop = (index: number, over: Partial<Stop> = {}): Stop => ({
   ...over,
 });
 
-const walkOf = (stops: Stop[], events: WalkEvent[] = []): Walk => ({
+const walkOf = (stops: Stop[], events: WalkEvent[] = [], rtl = false): Walk => ({
   stops,
   events,
   presses: stops.length + 1,
   width: 1280,
+  rtl,
 });
 
 // Each stop's previousBox is the box of the stop before it, as the walk reads it.
@@ -124,7 +126,14 @@ test("a walk with no events and plain stops has no findings", () => {
 });
 
 test("the keyboard group's rules are the same in every theme", () => {
-  const walk = ["keyboard/focus-dropped", "keyboard/trap"];
+  const walk = [
+    "keyboard/focus-dropped",
+    "keyboard/trap",
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+    "keyboard/order",
+  ];
   assert.deepEqual(keyboardRules(ctx(true)), walk);
   assert.deepEqual(keyboardRules(ctx(false)), walk);
 });
@@ -169,4 +178,108 @@ test("a way out by a key, a jump or a restart is no finding", () => {
     { kind: "jumped", from: 3, to: "#s4" },
   ]);
   assert.deepEqual(walkFindings(walk, "/"), []);
+});
+
+test("a tabindex above 0 is a finding, and 0, -1 or none is not", () => {
+  const walk = walkOf([
+    stop(1, { tabindex: 3 }),
+    stop(2, { tabindex: 0 }),
+    stop(3, { tabindex: -1 }),
+    stop(4),
+  ]);
+  const findings = walkFindings(walk, "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/positive-tabindex", "house", "#s1"]],
+  );
+  assert.match(findings[0]?.message ?? "", /tabindex="3"/);
+});
+
+test("a stop with no box is an invisible stop", () => {
+  const findings = walkFindings(walkOf([stop(1), stop(2, { box: null })]), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/invisible-stop", "house", "#s2"]],
+  );
+});
+
+test("a stop under an overridden hidden attribute is a finding", () => {
+  const findings = walkFindings(walkOf([stop(1, { hiddenAttribute: true })]), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/hidden-attribute", "house", "#s1"]],
+  );
+});
+
+test("a stop the walk met twice is one finding per rule", () => {
+  const twice = { target: "#again", tabindex: 2, hiddenAttribute: true };
+  const walk = walkOf(
+    [stop(1, twice), stop(2), stop(3, twice), stop(4)],
+    [{ kind: "restarted", after: 2 }],
+  );
+  assert.deepEqual(
+    walkFindings(walk, "/").map((found) => `${found.rule} ${found.target}`),
+    ["keyboard/positive-tabindex #again", "keyboard/hidden-attribute #again"],
+  );
+});
+
+test("order: wholly above and not to the right, or on the row and wholly left, is before", () => {
+  const previous = box(200, 200);
+  // Above and to the left, and above while overlapping it sideways.
+  assert.equal(outOfOrder(previous, box(0, 100), false), true);
+  assert.equal(outOfOrder(previous, box(250, 100), false), true);
+  // Above and starting to its right: the top of a footer's next column.
+  assert.equal(outOfOrder(previous, box(300, 100), false), false);
+  // On the same row: wholly left warns, to the right does not.
+  assert.equal(outOfOrder(previous, box(50, 205), false), true);
+  assert.equal(outOfOrder(previous, box(350, 205), false), false);
+  // Below, anywhere: the next line.
+  assert.equal(outOfOrder(previous, box(0, 240), false), false);
+  // Touching edges count: a box that ends where the previous starts is above.
+  assert.equal(outOfOrder(previous, box(0, 180), false), true);
+});
+
+test("order is mirrored right to left", () => {
+  const previous = box(200, 200);
+  assert.equal(outOfOrder(previous, box(350, 100), true), true);
+  assert.equal(outOfOrder(previous, box(0, 100), true), false);
+  assert.equal(outOfOrder(previous, box(350, 205), true), true);
+  assert.equal(outOfOrder(previous, box(50, 205), true), false);
+});
+
+test("an order finding is a warning on the later stop that names the one before it", () => {
+  const stops = chained([stop(1, { box: box(200, 0) }), stop(2, { box: box(0, 0) })]);
+  const findings = walkFindings(walkOf(stops), "/");
+  assert.deepEqual(
+    findings.map((found) => [found.rule, found.label, found.target]),
+    [["keyboard/order", "warning", "#s2"]],
+  );
+  assert.match(
+    findings[0]?.message ?? "",
+    /comes after #s1 in the Tab order but sits above it or to its left/,
+  );
+});
+
+test("order skips stop 0, fixed stops, stops with no box, and the stop after a restart, a key or a jump", () => {
+  const left = box(0, 0);
+  const right = box(200, 0);
+  const pair = (first: Partial<Stop>, second: Partial<Stop>, events: WalkEvent[] = []) =>
+    walkFindings(
+      walkOf(
+        chained([stop(1, { box: right, ...first }), stop(2, { box: left, ...second })]),
+        events,
+      ),
+      "/",
+    ).filter((found) => found.rule === "keyboard/order");
+  assert.equal(pair({}, {}).length, 1);
+  assert.deepEqual(pair({ fixed: true }, {}), []);
+  assert.deepEqual(pair({}, { fixed: true }), []);
+  assert.deepEqual(pair({}, { box: null }), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "restarted", after: 1 }]), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "escaped", key: "Escape", at: [1] }]), []);
+  assert.deepEqual(pair({}, {}, [{ kind: "jumped", from: 1, to: "#s2" }]), []);
+  const zero = chained([stop(0, { box: right }), stop(1, { box: left })]).map((one) =>
+    one.index === 0 ? { ...one, previousBox: left } : one,
+  );
+  assert.equal(walkFindings(walkOf(zero), "/").filter((found) => found.target === "#s0").length, 0);
 });
