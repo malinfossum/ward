@@ -72,6 +72,11 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "the theme not following": ["fixtures/variants.mjs", 'name: "theme-ignored"'],
   "suite/not-found": ["fixtures/variants.mjs", 'name: "not-found"'],
   "suite/not-ready": ["e2e/ready.spec.ts", "suite\\/not-ready"],
+  "suite/walk-limit": ["e2e/keyboard.spec.ts", "suite\\/walk-limit"],
+  "a client redirect that lands during a check group": [
+    "fixtures/variants.mjs",
+    'name: "redirect-during-walk"',
+  ],
   "the fixture under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config"'],
   "the suite under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config-suite"'],
   "axe: a tagged rule fails as WCAG with its criterion": [

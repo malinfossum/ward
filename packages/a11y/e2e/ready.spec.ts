@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { CheckContext } from "../src/checks/types.ts";
-import { assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
-import { type Finding, oneLine } from "../src/rules.ts";
+import { assertOnRoute, assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
+import { type Finding, oneLine, RunError } from "../src/rules.ts";
 
 const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
 
@@ -156,4 +156,31 @@ test("a route with a line break in it never starts a workflow command line", asy
   const failure = await assertStillReady(page, stops, route).catch((error: Error) => error);
   expect((failure as Error).message.split("\n").some((line) => line.startsWith("::"))).toBe(false);
   expect((failure as Error).message).toContain("/a ::error title=spoof::ok");
+});
+
+test("a run error from inside a check group passes through with its rule", async ({ page }) => {
+  const thrown = new RunError("suite/walk-limit", "/a: the keyboard walk pressed keys 500 times.");
+  const check = {
+    name: "keyboard",
+    everyTheme: true,
+    run: async (): Promise<Finding[]> => {
+      throw thrown;
+    },
+  };
+  const failure = await runCheck(check, page, ctx, "/a").catch((error: unknown) => error);
+  expect(failure).toBe(thrown);
+});
+
+test("a group that leaves the route's URL fails the route, naming the group and where it landed", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await assertOnRoute(page, "/", "axe");
+  await page.evaluate(() => history.replaceState(null, "", "/elsewhere"));
+  await expect(assertOnRoute(page, "/", "axe")).rejects.toThrow(
+    "ward-a11y: / ended on /elsewhere while the axe check ran. A listed route must stay on its own URL.",
+  );
+  // A hash is no new route.
+  await page.evaluate(() => history.replaceState(null, "", "/#main"));
+  await assertOnRoute(page, "/", "axe");
 });

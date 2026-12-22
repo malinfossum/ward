@@ -4,12 +4,13 @@ import { AXE_RULES } from "./axeRules.ts";
 import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
 import { checkForms } from "./checks/forms.ts";
+import { checkKeyboard, keyboardRules } from "./checks/keyboard.ts";
 import { checkLayout } from "./checks/layout.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
-import { installPageHelpers, pageState, readPage } from "./inpage.ts";
+import { contextDestroyed, installPageHelpers, pageState, readPage } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
@@ -23,7 +24,9 @@ export interface Check {
   // The rule ids the group covers when they are not its entries in RULES:
   // axe's ids come from axe. A baseline entry for a rule that never ran on its
   // route is skipped, not stale, so a group must name every rule it covers.
-  rules?: readonly string[];
+  // A function gives the ids for the theme: the keyboard group's skip-link
+  // probe runs in the primary theme only.
+  rules?: readonly string[] | ((ctx: CheckContext) => readonly string[]);
   // True for a group that may leave the page changed on purpose: forms
   // pastes into fields, and a handler may add a toast. The route test counts
   // its tab stops for the last time before the first such group, so a defect
@@ -55,8 +58,9 @@ function oneLineCause(error: unknown): unknown {
 
 // Runs one check group. An error from inside it (Playwright's, the page's, or
 // my own) names the group and the route, on one line, with the original
-// error kept as its cause, on one line too. `shown` is the route already
-// through oneLine.
+// error kept as its cause, on one line too. A run error (suite/walk-limit)
+// passes through as it is, so it keeps its rule and stays a run error.
+// `shown` is the route already through oneLine.
 export async function runCheck(
   check: Check,
   page: Page,
@@ -66,6 +70,7 @@ export async function runCheck(
   try {
     return await check.run(page, ctx);
   } catch (error) {
+    if (error instanceof RunError) throw error;
     const text = error instanceof Error ? error.message : String(error);
     // My own errors start with the package name already.
     const reason = text.replace(/^ward-a11y: /, "");
@@ -75,11 +80,41 @@ export async function runCheck(
   }
 }
 
+// After a check group: a client redirect that landed while the group ran
+// fails the route in my own words, naming the group. When the group threw
+// because its page went away, the new page's URL may not be in yet, so the
+// check waits up to 2 s for the URL to change, and that error is not kept
+// as the cause: Playwright would print its "Execution context was
+// destroyed" under my words, and the URL already says what happened. Any
+// other error is kept as the cause, and any error or none is compared with
+// the URL as it is.
+export async function assertOnRoute(
+  page: Page,
+  where: string,
+  group: string,
+  error?: unknown,
+): Promise<void> {
+  const destroyed = error !== undefined && contextDestroyed(error);
+  if (destroyed) {
+    await page
+      .waitForURL((url) => routeOfUrl(url.href) !== where, { timeout: 2000 })
+      .catch(() => undefined);
+  }
+  const landed = routeOfUrl(page.url());
+  if (landed === where) return;
+  throw new Error(
+    oneLine(
+      `ward-a11y: ${where} ended on ${landed} while the ${group} check ran. A listed route must stay on its own URL.`,
+    ),
+    error === undefined || destroyed ? undefined : { cause: error },
+  );
+}
+
 // The order is fixed: motion, structure, axe, keyboard, layout, forms. Motion
 // goes first, because a screenshot with animations disabled changes what
-// getAnimations() returns. Plan 3 puts the keyboard walk between axe and
-// layout. Layout resizes the page and puts back the size it found before the
-// route test counts its tab stops for the last time, right before forms.
+// getAnimations() returns. The keyboard walk runs in every theme. Layout
+// resizes the page and puts back the size it found before the route test
+// counts its tab stops for the last time, right before forms.
 const CHECKS: Check[] = [
   { name: "motion", everyTheme: false, run: checkMotion },
   { name: "structure", everyTheme: false, run: checkStructure },
@@ -89,6 +124,7 @@ const CHECKS: Check[] = [
     rules: AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
+  { name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard },
   { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
   { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
@@ -114,6 +150,10 @@ const rulesOf = (group: string): string[] =>
   Object.keys(RULES).filter(
     (rule) => rule.startsWith(`${group}/`) && !WHOLE_RUN_RULES.includes(rule),
   );
+
+// The rule ids a group ran in this theme.
+const rulesFor = (check: Check, ctx: CheckContext): readonly string[] =>
+  typeof check.rules === "function" ? check.rules(ctx) : (check.rules ?? rulesOf(check.name));
 
 // Written before the first load, so the page starts in the theme and the
 // language the project is for.
@@ -316,9 +356,16 @@ async function checkRoute(
         counted = true;
       }
       const before = check.resizes ? (await readPage(page, pageState)).stops : undefined;
-      findings.push(...(await runCheck(check, page, ctx, shown)));
+      // A client redirect that lands while a group reads the page breaks the
+      // read. The route then fails on its URL, in my words, naming the group.
+      const found = await runCheck(check, page, ctx, shown).catch(async (error: unknown) => {
+        await assertOnRoute(page, where, check.name, error);
+        throw error;
+      });
+      await assertOnRoute(page, where, check.name);
+      findings.push(...found);
       if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
-      ran.push(...(check.rules ?? rulesOf(check.name)));
+      ran.push(...rulesFor(check, ctx));
     }
   }
   const title = await readPage(page, () => document.title);

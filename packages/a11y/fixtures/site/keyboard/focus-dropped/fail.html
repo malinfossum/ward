@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Focus dropped, fail</title></head>
+  <body>
+    <main>
+      <h1>Meny</h1>
+      <p>
+        <a href="/">Forside</a>
+        <button id="menu" type="button">Meny</button>
+        <a href="/kontakt">Kontakt</a>
+      </p>
+    </main>
+    <script>
+      // A menu button that closes its menu on Tab and blurs itself, so
+      // focus falls back to the page.
+      document.querySelector("#menu").addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        event.currentTarget.blur();
+      });
+    </script>
+  </body>
+</html>

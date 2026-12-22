@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Redirect on key</title></head>
+  <body>
+    <main>
+      <h1>Videre</h1>
+      <div id="links"></div>
+    </main>
+    <script>
+      // A client router that sends the page on at the first key press.
+      const links = document.querySelector("#links");
+      for (let n = 1; n <= 30; n++) links.insertAdjacentHTML("beforeend", `<a href="/">Lenke ${n}</a> `);
+      addEventListener("keydown", () => location.replace("/"), { once: true });
+    </script>
+  </body>
+</html>

@@ -123,6 +123,15 @@ const RESIZE_STICKS = page({
     </script>`,
 });
 
+// A client router that sends the page on at the first key press. Nothing
+// before the keyboard group presses a key, so the redirect lands while the
+// walk reads the page: the route must fail in my words, naming the group,
+// never with Playwright's context error.
+const REDIRECT_ON_KEY = page({
+  body: `<main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>addEventListener("keydown", () => location.replace("/"), { once: true });</script>`,
+});
+
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 const baseline = (over = {}) =>
@@ -667,5 +676,14 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
     ],
     absent: [/Add a ready selector/],
+  },
+  {
+    name: "redirect-during-walk",
+    files: { "site/about/index.html": REDIRECT_ON_KEY },
+    exit: 1,
+    output: [
+      /ward-a11y: \/about ended on \/ while the keyboard check ran\. A listed route must stay on its own URL\./,
+    ],
+    absent: [/Execution context was destroyed/],
   },
 ];

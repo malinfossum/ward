@@ -37,7 +37,8 @@ test("a run error names its rule in the message", () => {
   const error = new RunError("suite/not-ready", "the page changed");
   assert.equal(error.rule, "suite/not-ready");
   assert.equal(error.message, "suite/not-ready: the page changed");
-  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready"]);
+  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready", "suite/walk-limit"]);
+  assert.equal(canBaseline("suite/walk-limit"), false);
 });
 
 test("oneLine never returns text that starts with a workflow command", () => {
@@ -81,4 +82,9 @@ test("both form rules are house rules that can be listed", () => {
     assert.equal(RULES[rule].label, "house", rule);
     assert.equal(canBaseline(rule), true, rule);
   }
+});
+
+test("keyboard/focus-dropped is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/focus-dropped"].label, "house");
+  assert.equal(canBaseline("keyboard/focus-dropped"), true);
 });

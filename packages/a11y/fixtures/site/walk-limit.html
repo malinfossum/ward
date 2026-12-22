@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Walk limit</title></head>
+  <body>
+    <main>
+      <h1>Mange knapper</h1>
+      <div id="many"></div>
+    </main>
+    <script>
+      // More stops than one walk takes.
+      const many = document.querySelector("#many");
+      for (let n = 1; n <= 520; n++) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `Knapp ${n}`;
+        many.append(button);
+      }
+    </script>
+  </body>
+</html>

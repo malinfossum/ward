@@ -32,7 +32,63 @@ export interface Edges {
   bottom: number;
 }
 
+// A box in viewport coordinates.
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// Where focus is, as the keyboard walk reads it after a key press.
+export interface StopRead {
+  // element: an element of the page has focus. body: nothing has, and
+  // hasFocus tells focus that fell back to the page (true) from focus that
+  // left it for the browser (false). frame: focus is inside an iframe, which
+  // the walk does not enter, so the page's active element is the iframe.
+  kind: "element" | "body" | "frame";
+  hasFocus: boolean;
+  // The serial number the page helpers gave the element the first time a
+  // read met it, or 0 for the page itself. The walk tells elements apart by
+  // it: two elements can share a selector over time.
+  id: number;
+  // selector() of the element, or "body". It names the stop in a report.
+  target: string;
+  // What the element is, in plain words for a message: "link", "button".
+  role: string;
+  // The box the element shows, or null when it renders none.
+  box: Box | null;
+  // The box of the stop before it, read in the same call, so a scroll
+  // between two reads moves both boxes the same way. Null when there is no
+  // stop before it or that element is gone.
+  previousBox: Box | null;
+  // The tabindex attribute as the browser parses it, or null when it is
+  // absent or not a number.
+  tabindex: number | null;
+  // An input that takes typed text, a textarea or a contenteditable element.
+  textField: boolean;
+  // The element or an ancestor has the hidden attribute, and the element
+  // renders anyway because an author display rule overrides it.
+  hiddenAttribute: boolean;
+  // The element or an ancestor is position: fixed or sticky.
+  fixed: boolean;
+  // The element is inside an open modal: a dialog opened with showModal(),
+  // or an element with aria-modal="true".
+  inDialog: boolean;
+}
+
+// The element the last focus event reached, as the walk names it.
+export interface Focused {
+  id: number;
+  target: string;
+  role: string;
+}
+
 export interface PageHelpers {
+  readStop(previous?: number): StopRead;
+  keyPrevented(): boolean;
+  lastFocus(): Focused | null;
+  byId(id: number): Element | null;
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
@@ -624,7 +680,191 @@ function pageHelpers(): PageHelpers {
     return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
   }
 
+  // A serial number for each element a read meets, kept as long as the
+  // document. selector() can name two elements the same over time: in a
+  // virtualized list the row that takes focus moves into the place of a row
+  // that was removed and gets its nth-of-type path (probed 14.12.2026). 0 is
+  // the page itself.
+  const serials = new WeakMap<Element, number>();
+  const elements = new Map<number, WeakRef<Element>>();
+  let lastSerial = 0;
+  function idOf(el: Element): number {
+    let id = serials.get(el);
+    if (id === undefined) {
+      lastSerial++;
+      id = lastSerial;
+      serials.set(el, id);
+      elements.set(id, new WeakRef(el));
+    }
+    return id;
+  }
+  // The element with this serial number, while it is still in the document.
+  function byId(id: number): Element | null {
+    const el = elements.get(id)?.deref();
+    return el?.isConnected ? el : null;
+  }
+
+  // The last element a focus event reached, kept by a listener on window in
+  // the capture phase and named when it arrives: an element that blurs,
+  // removes or hides itself as focus reaches it leaves <body> focused, and
+  // this names it. focus, not focusin: probed, a capture focusin listener
+  // misses an element that blurs or removes itself in its own focus handler.
+  // The read clears it, so it only ever names what the last key reached.
+  let lastFocused: Focused | null = null;
+  addEventListener(
+    "focus",
+    (event) => {
+      const el = event.target;
+      if (el instanceof Element)
+        lastFocused = { id: idOf(el), target: selector(el), role: roleOf(el) };
+    },
+    true,
+  );
+  function lastFocus(): Focused | null {
+    const seen = lastFocused;
+    lastFocused = null;
+    return seen;
+  }
+
+  // The last keydown the page saw, kept by a listener on window in the
+  // capture phase, which runs before any handler on an element. Whether a
+  // handler canceled the key is read off the event after dispatch, so a
+  // handler that also stops propagation is still seen. A page listener on
+  // window that was added first and stops the event leaves nothing here,
+  // and the key counts as not canceled.
+  let lastKey: KeyboardEvent | null = null;
+  addEventListener(
+    "keydown",
+    (event) => {
+      lastKey = event;
+    },
+    true,
+  );
+  function keyPrevented(): boolean {
+    const prevented = lastKey?.defaultPrevented ?? false;
+    lastKey = null;
+    return prevented;
+  }
+
+  // The words a message uses for a stop: its ARIA role when it has one I
+  // know, or what its tag is.
+  const ROLE_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    combobox: "combo box",
+    gridcell: "grid cell",
+    link: "link",
+    menuitem: "menu item",
+    menuitemcheckbox: "menu item",
+    menuitemradio: "menu item",
+    option: "option",
+    radio: "radio button",
+    searchbox: "search field",
+    slider: "slider",
+    spinbutton: "number field",
+    switch: "switch",
+    tab: "tab",
+    textbox: "text field",
+    treeitem: "tree item",
+  };
+  const INPUT_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    color: "color picker",
+    date: "date field",
+    "datetime-local": "date field",
+    file: "file picker",
+    image: "button",
+    month: "date field",
+    radio: "radio button",
+    range: "slider",
+    reset: "button",
+    submit: "button",
+    time: "time field",
+    week: "date field",
+  };
+  const TAG_WORDS: Record<string, string> = {
+    a: "link",
+    area: "link",
+    audio: "audio player",
+    button: "button",
+    frame: "frame",
+    iframe: "frame",
+    select: "select menu",
+    summary: "summary",
+    textarea: "text field",
+    video: "video",
+  };
+  function roleOf(el: Element): string {
+    const role = (el.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+    const word = ROLE_WORDS[role];
+    if (word) return word;
+    if (el instanceof HTMLInputElement) return INPUT_WORDS[el.type] ?? "text field";
+    const tag = TAG_WORDS[el.localName];
+    if (tag) return tag;
+    return el instanceof HTMLElement && el.isContentEditable ? "text field" : "element";
+  }
+
+  // The input types that take typed text and show a caret.
+  const TEXT_TYPES = ["text", "search", "email", "tel", "url", "password", "number"];
+  const takesText = (el: Element): boolean =>
+    (el instanceof HTMLInputElement && TEXT_TYPES.includes(el.type)) ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable);
+
+  // The box an element shows, or null when it has no area.
+  function boxOf(el: Element): Box | null {
+    const rect = el.getBoundingClientRect();
+    if (rect.width * rect.height === 0) return null;
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  // Where focus is now. Focus inside a shadow root, open or closed, shows as
+  // its host, which the walk counts as one stop, as it does a frame.
+  // previous is the serial id of the stop before; a stop that is gone has no
+  // box.
+  function readStop(previous?: number): StopRead {
+    const el = document.activeElement;
+    const hasFocus = document.hasFocus();
+    const before = previous ? byId(previous) : null;
+    const previousBox = before ? boxOf(before) : null;
+    if (!el || el === document.body || el === document.documentElement) {
+      return {
+        kind: "body",
+        hasFocus,
+        id: 0,
+        target: "body",
+        role: "page",
+        box: null,
+        previousBox,
+        tabindex: null,
+        textField: false,
+        hiddenAttribute: false,
+        fixed: false,
+        inDialog: false,
+      };
+    }
+    return {
+      kind: el.localName === "iframe" || el.localName === "frame" ? "frame" : "element",
+      hasFocus,
+      id: idOf(el),
+      target: selector(el),
+      role: roleOf(el),
+      box: boxOf(el),
+      previousBox,
+      tabindex: null,
+      textField: takesText(el),
+      hiddenAttribute: false,
+      fixed: false,
+      inDialog: el.closest('dialog:modal, [aria-modal="true"]') !== null,
+    };
+  }
+
   return {
+    readStop,
+    keyPrevented,
+    lastFocus,
+    byId,
     selector,
     rendered,
     visuallyHidden,
@@ -672,7 +912,7 @@ export function pageState(): { hasMain: boolean; stops: number } {
   return { hasMain, stops };
 }
 
-const contextDestroyed = (error: unknown): boolean =>
+export const contextDestroyed = (error: unknown): boolean =>
   error instanceof Error && error.message.includes("Execution context was destroyed");
 
 // Runs fn in the page. A client redirect that lands while fn runs destroys

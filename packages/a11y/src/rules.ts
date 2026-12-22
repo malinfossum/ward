@@ -65,13 +65,17 @@ export const RULES = {
     title: "No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom",
   },
   "layout/text-overlap": { label: "warning", title: "No two pieces of text overlap" },
+  "keyboard/focus-dropped": {
+    label: "house",
+    title: "Focus never falls back to the page in the middle of the walk",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
 
 // The run could not check the page properly. These are errors, not findings,
 // and cannot be listed in the baseline.
-export const RUN_ERRORS = ["suite/not-found", "suite/not-ready"] as const;
+export const RUN_ERRORS = ["suite/not-found", "suite/not-ready", "suite/walk-limit"] as const;
 export type RunErrorId = (typeof RUN_ERRORS)[number];
 
 export class RunError extends Error {

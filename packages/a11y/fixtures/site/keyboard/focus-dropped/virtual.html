@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Focus dropped, a virtualized list</title></head>
+  <body>
+    <main>
+      <h1>Rader</h1>
+      <div id="rows"></div>
+    </main>
+    <script>
+      // A virtualized list: when a row takes focus, the row above it that
+      // scrolled out is removed, so the focused row moves into its place.
+      const rows = document.querySelector("#rows");
+      for (let n = 1; n <= 30; n++) {
+        rows.insertAdjacentHTML("beforeend", `<div class="row"><a href="/">Rad ${n}</a></div>`);
+      }
+      rows.addEventListener("focusin", (event) => {
+        const first = rows.firstElementChild;
+        if (first && !first.contains(event.target)) first.remove();
+      });
+    </script>
+  </body>
+</html>
