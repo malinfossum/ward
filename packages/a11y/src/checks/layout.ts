@@ -202,18 +202,20 @@ export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Pro
   );
 }
 
-// How content is lost, by axis and kind. Scrolling loses nothing.
+// How content is lost, by axis and kind: the reflow reasons for a box that
+// hides its overflow, and the two kinds that cut off on purpose. The clipping
+// detector counts text, focusable elements and images, so the words say
+// content. lost() drops scrolling before anything reads this.
 const LOSS: Record<string, string> = {
-  "x hidden": "cuts off its text sideways",
-  "y hidden": "cuts off its text at the bottom",
-  "x ellipsis": "ends its text in an ellipsis",
-  "y clamp": "cuts its text off at its line clamp",
+  ...CLIP_REASON,
+  "x ellipsis": "ends its content in an ellipsis",
+  "y clamp": "cuts off its content at its line clamp",
 };
 
 const lost = (clip: Clip): boolean => clip.kind !== "scroll";
 
 // One finding per element a later read clips that the remembered one did
-// not, under one rule. sentence gets how the element loses its text.
+// not, under one rule. sentence gets how the element loses its content.
 function clipFindings(
   where: string,
   after: Clip[],
@@ -252,7 +254,8 @@ export interface Overlap {
 // outside its own braces. The standalone targets under 44 x 44 px at the
 // current viewport.
 function measureTargets(): Target[] {
-  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo } = globalThis.__wardA11y;
+  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo, outOfSight } =
+    globalThis.__wardA11y;
   const TARGETS =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
   // A link in running text: shown inline, in a block that holds words of its
@@ -302,7 +305,15 @@ function measureTargets(): Target[] {
   };
   const out: Target[] = [];
   for (const el of document.querySelectorAll(TARGETS)) {
+    // outOfSight is also true for an element under an ancestor at opacity 0,
+    // across shadow roots: a control inside a panel that faded out is no
+    // target, though it is still rendered. A custom switch hides its input
+    // in a wrapper at opacity 0 inside a label that shows, and the pointer
+    // hits that label, so a control is left out only when every label of it
+    // is out of sight too. Its own opacity 0 is read by boxOf.
+    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])];
     if (!rendered(el) || el.matches(":disabled")) continue;
+    if (outOfSight(el) && labels.every(outOfSight)) continue;
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
     const found = boxOf(el);
     if (!found || found.box.width === 0 || found.box.height === 0 || !shows(found)) continue;

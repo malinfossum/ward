@@ -401,7 +401,7 @@ Automatic on any page with a form.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute |
+| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute, or one that is empty or `on` |
 | `forms/paste-blocked` | house rule | a password field cancels a paste |
 
 Both sit close to a criterion without matching it, so the help text names it. WCAG 1.3.5 covers

@@ -5,6 +5,13 @@ import type { CheckContext } from "./types.ts";
 // The input types whose value is usually about the person filling them in.
 const PERSONAL = ["email", "tel", "password"];
 
+// What is wrong with a field's autocomplete value, trimmed and in lowercase.
+function noToken(value: string | null): string {
+  if (value === null) return "has no autocomplete attribute";
+  if (value === "") return "has an empty autocomplete attribute";
+  return 'has autocomplete="on", which names no token';
+}
+
 export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const facts = await page.evaluate(async (personal) => {
     const { selector, rendered } = globalThis.__wardA11y;
@@ -13,10 +20,17 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
 
     // Every field in the document, rendered or not: the attribute is there or
     // it is not, whatever step of the form is showing. The check reads the
-    // type, so a type="text" field with inputmode="email" is not read.
+    // type, so a type="text" field with inputmode="email" is not read. An
+    // empty value and "on" (any case) name no token, so they count as
+    // missing; "off" is how I say a field is not about the person.
     const missing = fields
-      .filter((field) => personal.includes(field.type) && !field.hasAttribute("autocomplete"))
-      .map((field) => ({ target: selector(field), type: field.type }));
+      .filter((field) => personal.includes(field.type))
+      .map((field) => ({
+        target: selector(field),
+        type: field.type,
+        value: field.getAttribute("autocomplete")?.trim().toLowerCase() ?? null,
+      }))
+      .filter(({ value }) => value === null || value === "" || value === "on");
 
     // A synthetic paste inserts no text. Every input's value is read before
     // each dispatch and every input that changed is put back, in case a
@@ -83,12 +97,12 @@ export async function checkForms(page: Page, ctx: CheckContext): Promise<Finding
   }, PERSONAL);
 
   return [
-    ...facts.missing.map(({ target, type }) =>
+    ...facts.missing.map(({ target, type, value }) =>
       finding(
         "forms/autocomplete",
         ctx.where,
         target,
-        `This ${type} field has no autocomplete attribute. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
+        `This ${type} field ${noToken(value)}. Give it the token for what it asks, such as "email", "tel", "current-password" or "new-password", or autocomplete="off" when the field is not about the person filling it in. Close to WCAG 1.3.5, which covers only fields about the person filling it in.`,
       ),
     ),
     ...facts.blocked.map((target) =>

@@ -735,10 +735,13 @@ test("a 32 px button and a hidden checkbox in a 20 px label are target findings"
     ["layout/target-44", "#n3"],
     ["layout/target-44", "#p1"],
     ["layout/target-44", "#p2"],
+    ["layout/target-44", "#switch"],
     ["layout/target-44", "#tiny"],
   ]);
   expect(findings[0]?.message).toContain("32 × 32 px at 320 px and 32 × 32 px at 1280 px");
+  // The switch's input sits in a wrapper at opacity 0: its label is measured.
   expect(findings[6]?.message).toMatch(/× 20 px at 320 px and [\d.]+ × 20 px at 1280 px/);
+  expect(findings[7]?.message).toMatch(/× 20 px at 320 px and [\d.]+ × 20 px at 1280 px/);
 });
 
 test("a button that grows to 44 px above 768 px fails at 320 px only", async ({ page }) => {
@@ -814,4 +817,16 @@ test("overlapping text names the other element and both widths", async ({ page }
   expect(findings.map((found) => [found.rule, found.target, found.message])).toEqual([
     ["layout/text-overlap", "#over", "Its text overlaps the text of #under at 320 px and 1280 px."],
   ]);
+});
+
+test("a 20 px button inside a wrapper at opacity 0 is no target until the wrapper shows", async ({
+  page,
+}) => {
+  await page.goto("/layout/target-44/pass");
+  expect(await undersizedTargets(page)).toEqual([]);
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#faded")?.style.setProperty("opacity", "1");
+  });
+  const found = await undersizedTargets(page);
+  expect(found.map((target) => target.target)).toEqual(["#ghost"]);
 });
