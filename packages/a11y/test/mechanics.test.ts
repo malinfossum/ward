@@ -169,3 +169,25 @@ test("Playwright starts the web server before the global setup, and prints what 
     cleanup(dir);
   }
 });
+
+test("Playwright prints an error's cause as its name and message, then only the frame lines of its stack", () => {
+  const dir = probe({
+    "playwright.config.mjs": 'export default { testDir: ".", reporter: "line" };\n',
+    "a.spec.mjs": [
+      'import { test } from "@playwright/test";',
+      'test("throws", () => {',
+      '  const cause = new Error("the cause on one line");',
+      '  cause.stack = ["Error: a header", "that is not a frame", "    at frame (x.mjs:1:1)"].join("\\n");',
+      '  throw new Error("the outer error", { cause });',
+      "});",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const { status, output } = playwright(dir);
+    assert.equal(status, 1, output);
+    assert.match(output, /\[cause\]: Error: the cause on one line\r?\n\s+at frame \(x\.mjs:1:1\)/);
+  } finally {
+    cleanup(dir);
+  }
+});

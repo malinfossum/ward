@@ -8,6 +8,8 @@ export interface RecordAt {
   configDir: string;
   project: string;
   where: string;
+  // testInfo.repeatEachIndex: each repeat of a route test has its own record.
+  repeat: number;
 }
 
 let guarded: string | undefined;

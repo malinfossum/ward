@@ -95,10 +95,10 @@ test("tab stops that change only after the layout group keep the ready advice", 
   );
 });
 
-test("a check that throws names the check and the route on one line, with the cause kept", async ({
+test("a check that throws names the check and the route on one line, with the cause kept on one line", async ({
   page,
 }) => {
-  const cause = new Error("ward-a11y: boom\non two lines");
+  const cause = new TypeError("ward-a11y: boom\non two lines\n::error::spoofed");
   const check = {
     name: "layout",
     everyTheme: false,
@@ -110,9 +110,33 @@ test("a check that throws names the check and the route on one line, with the ca
     (error: Error) => error,
   );
   expect((failure as Error).message).toBe(
-    "ward-a11y: the layout check failed on /a ::error title=x::y: boom on two lines",
+    "ward-a11y: the layout check failed on /a ::error title=x::y: boom on two lines ::error::spoofed",
   );
-  expect((failure as Error).cause).toBe(cause);
+  // Playwright prints a cause's name and message, then its frame lines.
+  const kept = (failure as Error).cause as Error;
+  expect(kept.name).toBe("TypeError");
+  expect(kept.message).toBe("ward-a11y: boom on two lines ::error::spoofed");
+  const [header, ...frames] = (kept.stack ?? "").split("\n");
+  expect(header).toBe("TypeError: ward-a11y: boom on two lines ::error::spoofed");
+  // Every frame of the original, and nothing else.
+  expect(frames).toEqual((cause.stack ?? "").split("\n").slice(3));
+  expect(frames.length).toBeGreaterThan(0);
+  for (const frame of frames) expect(frame).toMatch(/^\s+at /);
+});
+
+test("a check that throws something other than an Error keeps it as the cause", async ({
+  page,
+}) => {
+  const check = {
+    name: "layout",
+    everyTheme: false,
+    run: async (): Promise<Finding[]> => {
+      throw "a\nstring";
+    },
+  };
+  const failure = await runCheck(check, page, ctx, "/a").catch((error: Error) => error);
+  expect((failure as Error).message).toBe("ward-a11y: the layout check failed on /a: a string");
+  expect((failure as Error).cause).toBe("a\nstring");
 });
 
 test("without a selector the wait honors its timeout argument", async ({ page }) => {

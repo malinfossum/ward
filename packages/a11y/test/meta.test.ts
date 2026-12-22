@@ -133,6 +133,10 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "fixtures/variants.mjs",
     'name: "suite-retries"',
   ],
+  "a repeat that writes over another repeat's record": [
+    "fixtures/variants.mjs",
+    'name: "repeat-swallowed"',
+  ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
     "a page name with a line break",

@@ -14,11 +14,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VARIANTS } from "../fixtures/variants.mjs";
+import { PREVIEW_PORT, waitForPort } from "./port.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,29 +84,9 @@ function reset(pristine, base) {
   });
 }
 
-// The port the package's preview server listens on. A variant whose server
-// outlived its run keeps it bound, and every variant after it then tests that
-// old server or fails to start its own.
-const PREVIEW_PORT = 4173;
-
-// Whether anything answers on the preview port, over IPv4 or IPv6.
-function portTaken() {
-  const probe = (host) =>
-    new Promise((resolve) => {
-      const socket = connect({ host, port: PREVIEW_PORT });
-      socket.setTimeout(1000);
-      socket.once("connect", () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once("timeout", () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.once("error", () => resolve(false));
-    });
-  return Promise.all([probe("127.0.0.1"), probe("::1")]).then((hits) => hits.includes(true));
-}
+// How long a variant waits for the port before it fails: a server that
+// Playwright just stopped can take a moment to let go of it.
+const PORT_WAIT_MS = 15_000;
 
 function runVariant(variant, work, pristine, base) {
   reset(pristine, base);
@@ -180,13 +160,15 @@ async function main() {
     install(npmCli, work, pristine, base);
     let previous = null;
     for (const variant of variants) {
-      if (await portTaken()) {
+      if (!(await waitForPort(PORT_WAIT_MS))) {
         failed++;
         const holder = previous
           ? `The last variant that ran, ${previous}, left its server bound.`
           : "No variant has run yet, so another program holds it.";
         console.log(`FAIL ${variant.name}`);
-        console.log(`     port ${PREVIEW_PORT} was taken before it started. ${holder}`);
+        console.log(
+          `     port ${PREVIEW_PORT} was still taken ${PORT_WAIT_MS / 1000} s after the variant was due to start. ${holder}`,
+        );
       } else {
         runVariant(variant, work, pristine, base);
         // Only a variant that ran can have left the port bound.

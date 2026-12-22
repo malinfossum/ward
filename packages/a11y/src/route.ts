@@ -36,9 +36,27 @@ export interface Check {
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
 }
 
+// The error a check threw, as the cause of the error that names the group.
+// Playwright prints a cause as its name and message, then the lines of its
+// stack that are frames. The message may hold the page's text, so the copy
+// has it on one line, and its stack is that line and the original frames.
+// Playwright does not print a cause that is not an Error, so that stays.
+function oneLineCause(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const copy = new Error(oneLine(error.message));
+  copy.name = error.name;
+  const header = `${error.name}: ${error.message}`;
+  const stack = error.stack ?? "";
+  const rest = stack.startsWith(header) ? stack.slice(header.length) : stack;
+  const frames = rest.split("\n").filter((line) => /^\s+at /.test(line));
+  copy.stack = [`${copy.name}: ${copy.message}`, ...frames].join("\n");
+  return copy;
+}
+
 // Runs one check group. An error from inside it (Playwright's, the page's, or
 // my own) names the group and the route, on one line, with the original
-// error kept as its cause. `shown` is the route already through oneLine.
+// error kept as its cause, on one line too. `shown` is the route already
+// through oneLine.
 export async function runCheck(
   check: Check,
   page: Page,
@@ -52,7 +70,7 @@ export async function runCheck(
     // My own errors start with the package name already.
     const reason = text.replace(/^ward-a11y: /, "");
     throw new Error(oneLine(`ward-a11y: the ${check.name} check failed on ${shown}: ${reason}`), {
-      cause: error,
+      cause: oneLineCause(error),
     });
   }
 }
@@ -190,6 +208,7 @@ export async function runRoute(
     configDir: dirname(testInfo.config.configFile ?? ""),
     project: testInfo.project.name,
     where: normalizeRoute(route),
+    repeat: testInfo.repeatEachIndex,
   };
   // The guard in the package's test writes the final status into this record.
   registerRecord(testInfo.testId, at);
@@ -198,7 +217,7 @@ export async function runRoute(
   } catch (error) {
     // The teardown holds this against the final status: a route test that
     // threw and still passed had its error caught on the way.
-    updateRecord(at.configDir, at.project, at.where, { threw: true });
+    updateRecord(at.configDir, at.project, at.where, at.repeat, { threw: true });
     throw error;
   }
 }
@@ -214,7 +233,7 @@ async function checkRoute(
   const options = getRunOptions();
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
-  const { configDir, project, where } = at;
+  const { configDir, project, where, repeat } = at;
   const blank: RouteReport = {
     project,
     where,
@@ -237,6 +256,7 @@ async function checkRoute(
     finished: false,
     guarded,
     threw: false,
+    repeat,
   });
 
   await addStorage(page, storageFor(options, meta.theme, lang));
@@ -329,6 +349,7 @@ async function checkRoute(
     finished: true,
     guarded,
     threw: false,
+    repeat,
   });
   await testInfo.attach(ATTACHMENT, {
     body: JSON.stringify(report),

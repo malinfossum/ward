@@ -110,10 +110,39 @@ export function guardErrors(records: RunRecord[]): string[] {
   return errors;
 }
 
-// The checks that need the whole run. The guard errors come first and always
-// count; the rest only mean something when every route ran in every project.
+const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
+
+// One record per route in each project. --repeat-each runs a route test more
+// than once, and each repeat keeps its own record. The checks after the run
+// read the route once: the first repeat's title, every rule that ran and
+// every entry that matched in any repeat, and a repeat that did not finish
+// or threw counts for the route.
+export function mergeRepeats(records: RunRecord[]): RunRecord[] {
+  const byRoute = new Map<string, RunRecord>();
+  for (const run of records.toSorted((a, b) => a.repeat - b.repeat)) {
+    const key = `${run.project}\n${run.where}`;
+    const seen = byRoute.get(key);
+    byRoute.set(
+      key,
+      seen === undefined
+        ? run
+        : {
+            ...seen,
+            ran: union(seen.ran, run.ran),
+            matched: union(seen.matched, run.matched),
+            finished: seen.finished && run.finished,
+            threw: seen.threw || run.threw,
+          },
+    );
+  }
+  return [...byRoute.values()];
+}
+
+// The checks that need the whole run. The guard errors come first, read every
+// repeat and always count; the rest read one merged record per route and only
+// mean something when every route ran in every project.
 export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
-  const rest = afterRun(input);
+  const rest = afterRun({ ...input, records: mergeRepeats(input.records) });
   return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
 }
 

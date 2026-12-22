@@ -581,6 +581,60 @@ defineSuite((title, body) =>
     ],
   },
   {
+    // Every route test twice, as --repeat-each 2 runs it. Each repeat keeps
+    // its own record, and the whole-run checks read a route once.
+    name: "repeat-each",
+    args: ["--repeat-each", "2"],
+    env: { CI: "1" },
+    exit: 0,
+    output: [/\b20 passed\b/],
+    absent: [/structure\/title-duplicate/, /whole-run checks/, /route tests? passed while/],
+  },
+  {
+    // Two repeats of one route, one after the other in one worker: the
+    // first throws and the suite file swallows it, the second passes. With
+    // one record for both, the second wrote over the first and the run
+    // passed.
+    name: "repeat-swallowed",
+    args: [
+      "--repeat-each",
+      "2",
+      "--workers",
+      "1",
+      "--project",
+      "dark-nb",
+      "--grep",
+      "a11y:nb /about",
+    ],
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (testInfo.repeatEachIndex === 0) {
+      await page.addInitScript(() => {
+        document.addEventListener("DOMContentLoaded", () => {
+          document.querySelector("main")?.insertAdjacentHTML("beforeend", "<h3>Hopper over h2</h3>");
+        });
+      });
+    }
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 passed\b/,
+      /1 route test passed while the route threw or was still running/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
     // Playwright starts the web server before the global setup, and the
     // fixture's server crashes on a missing folder the way vite preview does.
     name: "build-missing",

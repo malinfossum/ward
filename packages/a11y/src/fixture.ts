@@ -31,7 +31,7 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
       const misuse = guardError(testInfo.testId);
       const at = leaveGuard(testInfo.testId);
       if (at) {
-        updateRecord(at.configDir, at.project, at.where, {
+        updateRecord(at.configDir, at.project, at.where, at.repeat, {
           status: testInfo.status,
           expectedStatus: testInfo.expectedStatus,
           retry: testInfo.retry,
