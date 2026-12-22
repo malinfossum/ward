@@ -848,12 +848,10 @@ function pageHelpers(): PageHelpers {
     const [left = 0, top = 0, right = 0, bottom = 0] = edges;
     const x = Math.max(left, 0);
     const y = Math.max(top, 0);
-    return new DOMRect(
-      box.left + x,
-      box.top + y,
-      Math.min(right, box.width) - x,
-      Math.min(bottom, box.height) - y,
-    );
+    const width = Math.min(right, box.width) - x;
+    const height = Math.min(bottom, box.height) - y;
+    if (width <= 0 || height <= 0) return null;
+    return new DOMRect(box.left + x, box.top + y, width, height);
   }
 
   // The box a stop shows, or null when it renders none. An area shows its
@@ -871,7 +869,7 @@ function pageHelpers(): PageHelpers {
       range.selectNodeContents(el);
       rect = range.getBoundingClientRect();
     }
-    if (rect.width * rect.height === 0) return null;
+    if (rect.width <= 0 || rect.height <= 0) return null;
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
   }
 

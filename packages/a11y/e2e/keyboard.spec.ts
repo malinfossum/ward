@@ -634,6 +634,24 @@ test("an image map area, a summary and a link around a floated image all render 
   expect([south?.box?.width, south?.box?.height]).toEqual([80, 80]);
 });
 
+test("an area that starts past its image's width renders no box", async ({ page }) => {
+  await open(page, "/keyboard/order/pass");
+  // Natural-pixel coords on an image shown at 200 x 100: the area lies outside it.
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'200\' height=\'100\'/%3E" width="200" height="100" usemap="#far" alt="Kart"><map name="far"><area id="far-east" href="/ost" shape="rect" coords="300,0,400,100" alt="Ost"></map>',
+      );
+  });
+  const { walk } = await walkOn(page);
+  const east = walk.stops.find((stop) => stop.target === "#far-east");
+  expect(east?.box).toBeNull();
+  const found = (await checkKeyboard(page, ctx())).filter((one) => one.target === "#far-east");
+  expect(found.map((one) => one.rule)).toEqual(["keyboard/invisible-stop"]);
+});
+
 test("a fixed or sticky stop is not compared for order", async ({ page }) => {
   await open(page, "/keyboard/order/pass");
   // A chat button pinned to the top left, last in the source.
