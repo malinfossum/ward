@@ -1,8 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
-import { checkKeyboard, WALK_LIMIT, type Walk, walkPage } from "../src/checks/keyboard.ts";
+import {
+  checkKeyboard,
+  WALK_LIMIT,
+  type Walk,
+  walkFindings,
+  walkPage,
+} from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
-import { installPageHelpers } from "../src/inpage.ts";
-import { assertOnRoute } from "../src/route.ts";
+import { installPageHelpers, pageState, readPage } from "../src/inpage.ts";
+import { assertOnRoute, assertStillReady, waitUntilReady } from "../src/route.ts";
 import { type Finding, RunError } from "../src/rules.ts";
 
 const ctx = (): CheckContext => ({ where: "/fixture", lang: "nb", theme: "dark", primary: true });
@@ -27,7 +33,7 @@ async function walkOn(page: Page): Promise<{ stops: string[]; walk: Walk }> {
   return { stops: walk.stops.map((stop) => `${stop.index} ${stop.target}`), walk };
 }
 
-const RULES_HERE = ["keyboard/focus-dropped"];
+const RULES_HERE = ["keyboard/focus-dropped", "keyboard/trap"];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -268,4 +274,283 @@ test("a client redirect that lands during the walk fails the route on its URL, n
   await expect(assertOnRoute(page, "/redirect-on-key", "keyboard", failure)).rejects.toThrow(
     "ward-a11y: /redirect-on-key ended on / while the keyboard check ran. A listed route must stay on its own URL.",
   );
+});
+
+test("a trap no key gets out of ends the walk, with the keys it tried", async ({ page }) => {
+  await open(page, "/keyboard/trap/fail");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 body > main > p:nth-of-type(1) > a", "2 #editor"]);
+  expect(walk.events).toEqual([
+    {
+      kind: "trap",
+      at: [2],
+      tried: [
+        "Shift+Tab",
+        "Escape",
+        "Escape+Tab",
+        "ArrowDown",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowLeft",
+      ],
+    },
+  ]);
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.criterion, found.target])).toEqual(
+    [["keyboard/trap", "wcag", "2.1.2", "#editor"]],
+  );
+  expect(findings[0]?.message).toMatch(
+    /^Focus gets stuck on this text field: it cancels the Tab key/,
+  );
+});
+
+test("a dialog at load that cycles Tab and closes on Escape starts the walk over, and a component only Shift+Tab leaves is jumped past", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/pass");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #before", "3 #editor", "4 #after"]);
+  expect(walk.events).toEqual([
+    { kind: "restarted", after: 1 },
+    { kind: "jumped", from: 3, to: "#after" },
+  ]);
+});
+
+test("a native modal at load is closed with Escape once Tab leaves the page, and the page behind it is walked", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/native");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #first", "3 #second"]);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+  expect(await rulesOn(page, "/keyboard/trap/native")).toEqual([]);
+});
+
+test("a component that keeps Tab and lets Escape out is escaped, and the walk goes on from there", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="menu" role="menu" tabindex="0" aria-label="Valg">Valg</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#menu")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "Tab") event.preventDefault();
+      if (event.key === "Escape") document.querySelector<HTMLElement>("#out")?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #menu", "5 #out"]);
+  expect(walk.events).toEqual([{ kind: "escaped", key: "Escape", at: [4] }]);
+});
+
+test("a component that keeps Tab, Shift+Tab and Escape and lets an arrow key out is escaped with that key", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="grid" role="application" tabindex="0" aria-label="Rutenett">Rutenett</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#grid")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "ArrowDown") {
+        document.querySelector<HTMLElement>("#out")?.focus();
+        return;
+      }
+      event.preventDefault();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #grid", "5 #out"]);
+  expect(walk.events).toEqual([{ kind: "escaped", key: "ArrowDown", at: [4] }]);
+});
+
+// Both trap pages are stuck on one element; this is the cycle a script modal
+// with no Escape makes, the trap most pages have.
+test("a cycle no key gets out of is a WCAG trap on its first stop", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="choices" role="group" aria-label="Valg"><button id="c1" type="button">En</button> <button id="c2" type="button">To</button></div><p><a id="out" href="/">Ut</a></p>',
+      );
+    const box = document.querySelector("#choices");
+    const buttons = [...(box?.querySelectorAll<HTMLElement>("button") ?? [])];
+    box?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      event.preventDefault();
+      if (event.key !== "Tab") return;
+      const at = buttons.indexOf(document.activeElement as HTMLElement);
+      const step = event.shiftKey ? -1 : 1;
+      buttons[(at + step + buttons.length) % buttons.length]?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #c1", "5 #c2"]);
+  expect(walk.events).toEqual([
+    {
+      kind: "trap",
+      at: [4, 5],
+      tried: [
+        "Shift+Tab",
+        "Escape",
+        "Escape+Tab",
+        "ArrowDown",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowLeft",
+      ],
+    },
+  ]);
+  const traps = walkFindings(walk, "/fixture").filter((found) => found.rule === "keyboard/trap");
+  expect(traps.map((found) => [found.rule, found.criterion, found.target])).toEqual([
+    ["keyboard/trap", "2.1.2", "#c1"],
+  ]);
+  expect(traps[0]?.message).toMatch(/^Focus cycles through 2 stops from this button on/);
+});
+
+test("a trap the walk got out of is jumped past when the walk meets it again", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  // Escape sends focus back to the link before the menu, so the next Tab
+  // enters the menu again.
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><a id="opener" href="/">Valg</a></p><div id="menu" role="menu" tabindex="0" aria-label="Valg">Valg</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    document.querySelector("#menu")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "Tab") event.preventDefault();
+      if (event.key === "Escape") document.querySelector<HTMLElement>("#opener")?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(walk.events.map((event) => event.kind)).toEqual(["escaped", "jumped"]);
+  expect(stops.slice(-4)).toEqual(["5 #menu", "6 #opener", "7 #menu", "8 #out"]);
+});
+
+test("the group marks the page changed when the walk closed a dialog, and a new load brings the dialog back", async ({
+  page,
+}) => {
+  await page.goto("/keyboard/trap/pass");
+  const stops = await waitUntilReady(page);
+  await installPageHelpers(page);
+  const context = ctx();
+  await checkKeyboard(page, context);
+  expect(context.changedPage).toBe(true);
+  // The page the walk left has the dialog's two buttons fewer: compared with
+  // it, the route would fail as suite/not-ready, and layout would never see
+  // the dialog.
+  expect((await readPage(page, pageState)).stops).toBe(stops - 2);
+  await expect(assertStillReady(page, stops, "/fixture")).rejects.toThrow(/suite\/not-ready/);
+  // What the route test's reload does: the route as it loads, dialog and all.
+  await page.goto("/keyboard/trap/pass");
+  expect(await waitUntilReady(page)).toBe(stops);
+  await assertStillReady(page, stops, "/fixture");
+});
+
+// Stress test A1: the dialog holds stop 0, so the walk starts over from the
+// top when Escape gets out, and main's links are walked though Escape sent
+// focus to the footer.
+test("a dialog at load whose Escape hands focus to the footer starts the walk over from the top", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/footer");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #first", "3 #second", "4 #settings"]);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+});
+
+// Stress test A6: no modal held this menu, so Escape that drops focus to the
+// page is focus-dropped, and starting over would walk the page twice.
+test("Escape that drops focus from a menu that was no modal is focus-dropped, and the walk goes on", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="menu" role="menu" aria-label="Valg"><button id="m1" role="menuitem" type="button">En</button> <button id="m2" role="menuitem" type="button">To</button></div><p><a id="out" href="/">Ut</a></p>',
+      );
+    // A menu open on the page that cycles Tab and removes itself on Escape
+    // without giving focus back to anything.
+    const menu = document.querySelector("#menu");
+    const items = [...(menu?.querySelectorAll<HTMLElement>("button") ?? [])];
+    menu?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent) || !menu) return;
+      if (event.key === "Escape") {
+        menu.remove();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      items.find((item) => item !== document.activeElement)?.focus();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-3)).toEqual(["4 #m1", "5 #m2", "6 #out"]);
+  expect(walk.events).toEqual([
+    { kind: "escaped", key: "Escape", at: [4, 5] },
+    { kind: "dropped", after: 4, key: "Escape" },
+  ]);
+  expect(walk.presses).toBeLessThan(2 * walk.stops.length);
+  const dropped = walkFindings(walk, "/fixture").filter(
+    (found) => found.rule === "keyboard/focus-dropped",
+  );
+  expect(dropped.map((found) => found.target)).toEqual(["#m1"]);
+  expect(dropped[0]?.message).toMatch(/^Escape closed what this menu item is part of/);
+});
+
+// Stress test A8: CodeMirror 6's way out (codemirror.net/docs/ref,
+// temporarilySetTabFocusMode): an Escape the editor does not handle lets the
+// next Tab leave.
+test("an editor that lets Tab leave right after Escape is escaped with Escape+Tab, and is no trap", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div id="code" role="textbox" aria-label="Kode" aria-multiline="true" tabindex="0">let x = 1;</div><p><a id="out" href="/">Ut</a></p>',
+      );
+    // Tab and Shift+Tab indent, except the Tab right after Escape.
+    let leaving = false;
+    document.querySelector("#code")?.addEventListener("keydown", (event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key === "Escape") {
+        leaving = true;
+        return;
+      }
+      const lets = event.key === "Tab" && leaving;
+      leaving = false;
+      if (event.key === "Tab" && !lets) event.preventDefault();
+    });
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops.slice(-2)).toEqual(["4 #code", "5 #out"]);
+  expect(walk.events).toEqual([{ kind: "escaped", key: "Escape+Tab", at: [4] }]);
+  expect(walkFindings(walk, "/fixture")).toEqual([]);
+});
+
+test("a walk that pressed only Tab leaves the page unchanged", async ({ page }) => {
+  await open(page, "/keyboard/focus-dropped/fail");
+  const context = ctx();
+  await checkKeyboard(page, context);
+  expect(context.changedPage).toBeUndefined();
 });

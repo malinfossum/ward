@@ -88,3 +88,9 @@ test("keyboard/focus-dropped is a house rule that can be listed", () => {
   assert.equal(RULES["keyboard/focus-dropped"].label, "house");
   assert.equal(canBaseline("keyboard/focus-dropped"), true);
 });
+
+test("keyboard/trap is WCAG 2.1.2 and can be listed", () => {
+  assert.equal(RULES["keyboard/trap"].label, "wcag");
+  assert.equal(RULES["keyboard/trap"].criterion, "2.1.2");
+  assert.equal(canBaseline("keyboard/trap"), true);
+});

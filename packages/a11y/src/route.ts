@@ -303,43 +303,70 @@ async function checkRoute(
   // Before the first load too: motion/reduced counts what started while the
   // page loaded, not only what still runs when the checks read it.
   await recordAnimations(page);
-  const response = await page.goto(route);
   // The not-found page is a page of the build, listed like any other. It
   // renders the not-found view by design, and some preview servers answer 404
   // for it, so it alone may do both.
   const notFoundPage = isNotFoundPage(route);
-  const status = response?.status();
-  if (status !== 200 && !(notFoundPage && status === 404)) {
-    throw new Error(
-      `ward-a11y: ${shown} answered ${status ?? "nothing"}. A listed route must answer 200.`,
+  // Loads the route, waits until it is ready, checks that it stayed on its
+  // URL in its theme, installs the page helpers and returns its tab stops.
+  // The storage and the animation recorder above are init scripts, so they
+  // run again on every load. The route test loads the route here, and again
+  // after a group that changed the page on purpose.
+  const load = async (): Promise<number> => {
+    const response = await page.goto(route);
+    const status = response?.status();
+    if (status !== 200 && !(notFoundPage && status === 404)) {
+      throw new Error(
+        `ward-a11y: ${shown} answered ${status ?? "nothing"}. A listed route must answer 200.`,
+      );
+    }
+    // A client router redirects or renders its not-found view after the load
+    // event, so the page settles before anything is read off it.
+    const count = await waitUntilReady(
+      page,
+      readyFor(options, route),
+      route,
+      notFoundPage ? undefined : options.notFound,
     );
-  }
-  // A client router redirects or renders its not-found view after the load
-  // event, so the page settles before anything is read off it.
-  const stops = await waitUntilReady(
-    page,
-    readyFor(options, route),
-    route,
-    notFoundPage ? undefined : options.notFound,
-  );
-  const landed = routeOfUrl(page.url());
-  if (landed !== where) {
-    throw new Error(
-      `ward-a11y: ${shown} ended on ${oneLine(landed)}. A listed route must stay on its own URL.`,
-    );
-  }
-  const theme = await readPage(page, () => document.documentElement.dataset.theme ?? null);
-  if (theme !== meta.theme) {
-    throw new Error(
-      `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
-    );
-  }
-  if (!notFoundPage && options.notFound && (await showsNotFound(page, options.notFound))) {
-    throw notFoundError(route, options.notFound);
-  }
-
-  await installPageHelpers(page);
-  const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary };
+    const landed = routeOfUrl(page.url());
+    if (landed !== where) {
+      throw new Error(
+        `ward-a11y: ${shown} ended on ${oneLine(landed)}. A listed route must stay on its own URL.`,
+      );
+    }
+    const theme = await readPage(page, () => document.documentElement.dataset.theme ?? null);
+    if (theme !== meta.theme) {
+      throw new Error(
+        `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
+      );
+    }
+    if (!notFoundPage && options.notFound && (await showsNotFound(page, options.notFound))) {
+      throw notFoundError(route, options.notFound);
+    }
+    await installPageHelpers(page);
+    return count;
+  };
+  // The storage as the route test starts, before the first load: the
+  // project's own storageState (a signed-in session, say) and nothing the
+  // page wrote. Read before any page of the origin is open, it costs nothing
+  // unless the project seeds storage.
+  const stored = await page.context().storageState({ indexedDB: true });
+  let stops = await load();
+  // A group that changed the page on purpose (the walk closed a cookie
+  // dialog with Escape) has the route loaded again, so the walks and groups
+  // after it see the page as it loads: layout measures the dialog's buttons,
+  // and the last count compares with this load, not with the page the walk
+  // left. The storage goes back first, since many dialogs save "closed" when
+  // they close and would stay closed on the next load. setStorageState puts
+  // back cookies, localStorage and IndexedDB; sessionStorage belongs to the
+  // tab, so the page clears it itself.
+  const reload = async (): Promise<void> => {
+    await readPage(page, () => sessionStorage.clear());
+    await page.context().setStorageState(stored);
+    stops = await load();
+    ctx.changedPage = false;
+  };
+  const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary, reload };
   const findings = await checkMain(page, ctx);
   const ran = ["structure/main"];
   const hasReady = readyFor(options, route) !== undefined;
@@ -365,6 +392,7 @@ async function checkRoute(
       await assertOnRoute(page, where, check.name);
       findings.push(...found);
       if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      if (ctx.changedPage) await reload();
       ran.push(...rulesFor(check, ctx));
     }
   }

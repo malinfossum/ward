@@ -132,6 +132,96 @@ const REDIRECT_ON_KEY = page({
     <script>addEventListener("keydown", () => location.replace("/"), { once: true });</script>`,
 });
 
+// A cookie dialog that opens with the page, holds focus, cycles Tab and
+// closes on Escape. The keyboard walk closes it and starts over, and the
+// route test loads the page again before layout: the route must pass, never
+// fail as suite/not-ready.
+const MODAL_AT_LOAD = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// The same dialog with a 20 px close button (stress test A3). The walk
+// closes the dialog, so only the reload lets layout measure the button: the
+// route must fail with layout/target-44 on it.
+const MODAL_SMALL_TARGET = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+      <button id="small" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// The same dialog with its 20 px close button, remembering in localStorage
+// that Escape closed it, as many cookie banners do. Only the storage put back
+// before the reload opens it again for layout: the route must fail with
+// layout/target-44 on the button.
+const MODAL_REMEMBERED = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+      <button id="close" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      if (localStorage.getItem("consent-closed")) consent.remove();
+      else choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          localStorage.setItem("consent-closed", "1");
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 const baseline = (over = {}) =>
@@ -685,5 +775,26 @@ defineSuite((title, body) =>
       /ward-a11y: \/about ended on \/ while the keyboard check ran\. A listed route must stay on its own URL\./,
     ],
     absent: [/Execution context was destroyed/],
+  },
+  {
+    name: "modal-at-load",
+    files: { "site/about/index.html": MODAL_AT_LOAD },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "modal-small-target",
+    files: { "site/about/index.html": MODAL_SMALL_TARGET },
+    exit: 1,
+    output: [/house rule {2}layout\/target-44 {2}#small/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "modal-remembered",
+    files: { "site/about/index.html": MODAL_REMEMBERED },
+    exit: 1,
+    output: [/house rule {2}layout\/target-44 {2}#close/],
+    absent: [/suite\/not-ready/, /keyboard\//],
   },
 ];

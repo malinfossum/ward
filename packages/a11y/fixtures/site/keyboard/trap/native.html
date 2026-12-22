@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, a native modal at load</title></head>
+  <body>
+    <dialog id="consent" aria-labelledby="consent-title">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </dialog>
+    <main>
+      <h1>Forside</h1>
+      <p><a id="first" href="/">Forside</a> <a id="second" href="/om">Om oss</a></p>
+    </main>
+    <script>
+      document.querySelector("#consent").showModal();
+    </script>
+  </body>
+</html>

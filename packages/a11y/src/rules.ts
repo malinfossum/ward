@@ -69,6 +69,7 @@ export const RULES = {
     label: "house",
     title: "Focus never falls back to the page in the middle of the walk",
   },
+  "keyboard/trap": { label: "wcag", criterion: "2.1.2", title: "Keyboard focus never gets stuck" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

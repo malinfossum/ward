@@ -7,4 +7,14 @@ export interface CheckContext {
   theme: string;
   // True in the first theme of the list, where every check group runs.
   primary: boolean;
+  // Set by a group that changed the page on purpose (the keyboard walk
+  // pressed Escape and closed a dialog), so the route test loads the route
+  // again before the next group.
+  changedPage?: boolean;
+  // Set by the route test: loads the route again the way the route test
+  // first loaded it, takes the tab stops from that load and clears
+  // changedPage. A group with more than one walk calls it before its next
+  // walk when the last one set changedPage, so every walk starts on the
+  // page as it loads.
+  reload?: () => Promise<void>;
 }

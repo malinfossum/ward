@@ -87,6 +87,7 @@ export interface Focused {
 export interface PageHelpers {
   readStop(previous?: number): StopRead;
   keyPrevented(): boolean;
+  nextInDomOrder(after: number): number | null;
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
   selector(el: Element): string;
@@ -860,9 +861,32 @@ function pageHelpers(): PageHelpers {
     };
   }
 
+  // The elements Tab can reach, by tag and attribute. The walk's own reads
+  // decide what really takes focus; this list is only for the jump past a
+  // component that Shift+Tab alone leaves.
+  const FOCUSABLE =
+    'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+  // The serial id of the first element after the element with the serial
+  // id `after`, in document order and not inside it, that Tab could reach:
+  // rendered, enabled and not taken out of the order with a negative
+  // tabindex.
+  function nextInDomOrder(after: number): number | null {
+    const from = byId(after);
+    if (!from) return null;
+    for (const el of document.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      if (from.contains(el)) continue;
+      if (!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (el.tabIndex < 0 || el.matches(":disabled") || !rendered(el)) continue;
+      return idOf(el);
+    }
+    return null;
+  }
+
   return {
     readStop,
     keyPrevented,
+    nextInDomOrder,
     lastFocus,
     byId,
     selector,

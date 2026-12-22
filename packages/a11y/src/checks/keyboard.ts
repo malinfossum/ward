@@ -18,8 +18,24 @@ export interface Stop extends StopRead {
 export type WalkEvent =
   // Focus fell back to the page after the stop with this index. culprit is
   // the element Tab reached when that element let go of focus at once (it
-  // blurred, removed or hid itself), and the finding goes on it.
-  { kind: "dropped"; after: number; culprit?: { target: string; role: string } };
+  // blurred, removed or hid itself), and the finding goes on it. key is the
+  // escape key that dropped it on the way out of a set that no modal held:
+  // the set's first stop is then the stop with this index.
+  | {
+      kind: "dropped";
+      after: number;
+      key?: string;
+      culprit?: { target: string; role: string };
+    }
+  // No key moved focus out of these stops, and the walk ended there.
+  | { kind: "trap"; at: number[]; tried: string[] }
+  // This key moved focus out of these stops, and the walk went on.
+  | { kind: "escaped"; key: string; at: number[] }
+  // Only Shift+Tab left the stop with this index, so the walk moved focus
+  // to the first element after it in document order and went on.
+  | { kind: "jumped"; from: number; to: string }
+  // A key closed a modal, and the walk started over from the top.
+  | { kind: "restarted"; after: number };
 
 export interface Walk {
   stops: Stop[];
@@ -30,6 +46,20 @@ export interface Walk {
 
 // Runs while the stop holds focus, after the walk read it.
 export type StopHook = (page: Page, stop: Stop) => Promise<Finding[]>;
+
+// The keys the walk tries, in this order, when Tab is stuck or cycles.
+// WCAG 2.1.2 lets a component keep focus when a standard key gets out.
+// Escape+Tab is one sequence, Escape and then Tab: CodeMirror 6 keeps Tab
+// and Shift+Tab for indenting and lets the Tab right after an Escape leave.
+const ESCAPE_KEYS = [
+  "Shift+Tab",
+  "Escape",
+  "Escape+Tab",
+  "ArrowDown",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowLeft",
+];
 
 // A stop that held focus over this many presses (a frame the Tab key cannot
 // leave) is named when the walk runs out of presses.
@@ -84,6 +114,16 @@ async function toTop(page: Page): Promise<void> {
     mark.remove();
     globalThis.__wardA11y.lastFocus();
   });
+}
+
+// Whether a modal is open: a dialog opened with showModal(), or a rendered
+// element with aria-modal="true".
+async function modalOpen(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () =>
+      document.querySelector("dialog:modal") !== null ||
+      [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility()),
+  );
 }
 
 // What one read after Tab means for the walk. Elements are told apart by
@@ -153,9 +193,15 @@ async function walkFrom(
   findings: Finding[],
 ): Promise<void> {
   let next = 0;
-  // The stops so far, by serial id, with their place in walk.stops: a
-  // revisit among them is a cycle.
-  const seen = new Map<number, number>();
+  // The stops since the walk last started over or got out of a trap, by
+  // serial id, with their place in walk.stops: a revisit among them is a
+  // cycle.
+  let seen = new Map<number, number>();
+  // Where in walk.stops the walk last started over.
+  let startedAt = 0;
+  // The trap sets the walk got out of, by serial id. Meeting one again, it
+  // jumps past without pressing the keys again.
+  const escaped: number[][] = [];
   // How many presses in a row focus stayed on the last stop.
   let held = 0;
 
@@ -170,6 +216,103 @@ async function walkFrom(
     if (walk.presses >= WALK_LIMIT) throw walkLimit(walk, where, held);
     walk.presses++;
     return pressAndRead(page, key, walk.stops.at(-1)?.id);
+  };
+  // One escape key, or Escape and then Tab for Escape+Tab, each press
+  // counted. Where focus is after the last one.
+  const tryKey = async (key: string): Promise<StopRead> => {
+    if (key !== "Escape+Tab") return (await press(key)).stop;
+    await press("Escape");
+    return (await press("Tab")).stop;
+  };
+  const restart = async (): Promise<void> => {
+    walk.events.push({ kind: "restarted", after: walk.stops.at(-1)?.index ?? 0 });
+    await toTop(page);
+    seen = new Map();
+    startedAt = walk.stops.length;
+  };
+
+  // Moves focus to the first element after the set in document order that
+  // is not in it, and goes on from there. False when there is none.
+  const jump = async (set: Stop[]): Promise<boolean> => {
+    const ids = set.map((stop) => stop.id);
+    const from = set.at(-1);
+    if (from === undefined) return false;
+    const after = (id: number): Promise<number | null> =>
+      page.evaluate((one) => globalThis.__wardA11y.nextInDomOrder(one), id);
+    let to = await after(from.id);
+    while (to !== null && ids.includes(to)) to = await after(to);
+    if (to === null) return false;
+    const read = await page.evaluate(
+      ({ id, before }) =>
+        new Promise<StopRead>((resolve, reject) => {
+          (globalThis.__wardA11y.byId(id) as HTMLElement | null)?.focus();
+          setTimeout(() => {
+            try {
+              resolve(globalThis.__wardA11y.readStop(before));
+            } catch (error) {
+              reject(error);
+            }
+          }, 0);
+        }),
+      { id: to, before: from.id },
+    );
+    walk.events.push({ kind: "jumped", from: from.index, to: read.target });
+    await add(read);
+    return true;
+  };
+
+  // Stuck or cycling is not yet a trap: WCAG 2.1.2 lets a component keep
+  // focus when a standard key gets out. True when the walk goes on.
+  const getOut = async (set: Stop[]): Promise<boolean> => {
+    const ids = set.map((stop) => stop.id);
+    const at = set.map((stop) => stop.index);
+    if (escaped.some((known) => known.some((id) => ids.includes(id)))) {
+      return jump(set);
+    }
+    for (const key of ESCAPE_KEYS) {
+      const read = await tryKey(key);
+      if (read.kind !== "body" && ids.includes(read.id)) continue;
+      escaped.push(ids);
+      // A modal open at load holds stop 0. Whatever key got out of it (an
+      // Escape that hands focus to a link in the footer, Shift+Tab), the
+      // page behind it is walked from the top, so no stop before the place
+      // focus landed is missed.
+      if (set.some((stop) => stop.index === 0)) {
+        await restart();
+        return true;
+      }
+      // Back out is a way out (my call): the walk jumps past the component,
+      // since a Tab from the stop before it would only enter it again.
+      if (key === "Shift+Tab") {
+        if (await jump(set)) return true;
+        walk.events.push({ kind: "escaped", key, at });
+        return false;
+      }
+      if (read.kind === "body") {
+        if (!read.hasFocus) {
+          walk.events.push({ kind: "escaped", key, at });
+          return false;
+        }
+        // The key closed a modal, and focus fell back to the page: the page
+        // behind it is walked from the top.
+        if (set.some((stop) => stop.inDialog)) {
+          await restart();
+          return true;
+        }
+        // Anything else that drops focus to the page on its way out breaks
+        // "focus returns on close, never to <body>". Tab goes on from where
+        // it was; starting over would walk the page twice.
+        walk.events.push({ kind: "escaped", key, at }, { kind: "dropped", after: at[0] ?? 0, key });
+        seen = new Map();
+        return true;
+      }
+      walk.events.push({ kind: "escaped", key, at });
+      seen = new Map();
+      await add(read);
+      return true;
+    }
+    walk.events.push({ kind: "trap", at, tried: [...ESCAPE_KEYS] });
+    return false;
   };
 
   // Where focus is when the walk starts. The first walk of a route test
@@ -189,7 +332,21 @@ async function walkFrom(
     const { stop: read, prevented, focused } = await press("Tab");
     const last = walk.stops.at(-1);
     const step = stepOf(read, last, seen, prevented);
-    if (step.kind === "left") return;
+    if (step.kind === "left") {
+      // Focus left the page, so the walk is complete. Unless a native modal
+      // that opened with the page held it: Tab runs through the modal and
+      // out of the page, and the page behind it is inert. Escape closes it,
+      // and the walk starts over on the page behind.
+      const inModal = walk.stops.slice(startedAt).some((stop) => stop.inDialog);
+      if (inModal && (await modalOpen(page))) {
+        await press("Escape");
+        if (!(await modalOpen(page))) {
+          await restart();
+          continue;
+        }
+      }
+      return;
+    }
     if (step.kind === "dropped") {
       walk.events.push(dropAfter(last, focused));
       continue;
@@ -202,8 +359,9 @@ async function walkFrom(
       await add(read);
       continue;
     }
-    // Stuck on the last stop, or a cycle back to a stop before it. The
-    // walk ends here.
+    // Stuck on the last stop, or a cycle back to the stop at step.at.
+    const set = step.kind === "again" ? walk.stops.slice(step.at) : walk.stops.slice(-1);
+    if (await getOut(set)) continue;
     return;
   }
 }
@@ -251,35 +409,70 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
   const byIndex = new Map(walk.stops.map((stop) => [stop.index, stop]));
 
   for (const event of walk.events) {
-    const stop = byIndex.get(event.after);
-    if (event.culprit !== undefined) {
+    if (event.kind === "dropped") {
+      const stop = byIndex.get(event.after);
+      if (event.culprit !== undefined) {
+        add(
+          "keyboard/focus-dropped",
+          event.culprit.target,
+          `This ${event.culprit.role} let go of focus as soon as Tab reached it, so focus fell back to the page itself and a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`,
+        );
+      } else if (event.key !== undefined && stop !== undefined) {
+        add(
+          "keyboard/focus-dropped",
+          stop.target,
+          `${event.key} closed what this ${stop.role} is part of and sent focus back to the page itself instead of to the control that opened it, so a screen reader loses its place. When a component closes, move focus back to its opener.`,
+        );
+      } else {
+        add(
+          "keyboard/focus-dropped",
+          stop?.target ?? "body",
+          stop
+            ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
+            : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
+        );
+      }
+    } else if (event.kind === "trap") {
+      const first = byIndex.get(event.at[0] ?? -1);
+      const cycle = event.at.length > 1;
       add(
-        "keyboard/focus-dropped",
-        event.culprit.target,
-        `This ${event.culprit.role} let go of focus as soon as Tab reached it, so focus fell back to the page itself and a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`,
+        "keyboard/trap",
+        first?.target ?? "body",
+        cycle
+          ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${event.tried.join(", ")} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
+          : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${event.tried.join(", ")} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
       );
-      continue;
     }
-    add(
-      "keyboard/focus-dropped",
-      stop?.target ?? "body",
-      stop
-        ? `After this ${stop.role}, the next Tab sent focus back to the page itself instead of to the next stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.`
-        : "The first Tab sent focus back to the page itself instead of to the first stop, so a screen reader loses its place. When a handler hides, removes or blurs the focused element, move focus to the next control first.",
-    );
   }
   return [...out.values()];
 }
 
-const WALK_RULES = ["keyboard/focus-dropped"];
+const WALK_RULES = ["keyboard/focus-dropped", "keyboard/trap"];
 
 // The rule ids the keyboard group runs in this theme.
 export function keyboardRules(_ctx: CheckContext): readonly string[] {
   return WALK_RULES;
 }
 
+// Writes each jump to the test's log, on one line: the walk moved focus
+// itself there, which no keyboard user can do.
+function logJumps(walk: Walk, where: string): void {
+  for (const event of walk.events) {
+    if (event.kind !== "jumped") continue;
+    const from = walk.stops.find((stop) => stop.index === event.from);
+    console.log(
+      oneLine(
+        `ward-a11y: on ${where}, only Shift+Tab left ${from?.target ?? "a stop"}, so the keyboard walk moved focus to ${event.to} and went on.`,
+      ),
+    );
+  }
+}
+
 // The keyboard group: the walk at 1280 px. It runs in every theme.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const { walk, findings } = await walkPage(page, ctx.where);
+  // Any key but Tab may have closed a dialog or moved a widget.
+  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  logJumps(walk, ctx.where);
   return [...findings, ...walkFindings(walk, ctx.where)];
 }

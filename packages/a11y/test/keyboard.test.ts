@@ -124,6 +124,49 @@ test("a walk with no events and plain stops has no findings", () => {
 });
 
 test("the keyboard group's rules are the same in every theme", () => {
-  assert.deepEqual(keyboardRules(ctx(true)), ["keyboard/focus-dropped"]);
-  assert.deepEqual(keyboardRules(ctx(false)), ["keyboard/focus-dropped"]);
+  const walk = ["keyboard/focus-dropped", "keyboard/trap"];
+  assert.deepEqual(keyboardRules(ctx(true)), walk);
+  assert.deepEqual(keyboardRules(ctx(false)), walk);
+});
+
+test("a stuck stop is a WCAG trap on that stop, and a cycle names its first stop", () => {
+  const tried = [
+    "Shift+Tab",
+    "Escape",
+    "Escape+Tab",
+    "ArrowDown",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowLeft",
+  ];
+  const stuck = walkFindings(
+    walkOf([stop(1), stop(2, { role: "text field" })], [{ kind: "trap", at: [2], tried }]),
+    "/",
+  );
+  assert.deepEqual(
+    stuck.map((found) => [found.rule, found.label, found.criterion, found.target]),
+    [["keyboard/trap", "wcag", "2.1.2", "#s2"]],
+  );
+  assert.match(
+    stuck[0]?.message ?? "",
+    /^Focus gets stuck on this text field: it cancels the Tab key/,
+  );
+  const cycle = walkFindings(
+    walkOf([stop(1), stop(2), stop(3)], [{ kind: "trap", at: [2, 3], tried }]),
+    "/",
+  );
+  assert.deepEqual(
+    cycle.map((found) => found.target),
+    ["#s2"],
+  );
+  assert.match(cycle[0]?.message ?? "", /^Focus cycles through 2 stops from this link on/);
+});
+
+test("a way out by a key, a jump or a restart is no finding", () => {
+  const walk = walkOf(chained([stop(0), stop(1), stop(2), stop(3), stop(4)]), [
+    { kind: "restarted", after: 1 },
+    { kind: "escaped", key: "Escape", at: [2] },
+    { kind: "jumped", from: 3, to: "#s4" },
+  ]);
+  assert.deepEqual(walkFindings(walk, "/"), []);
 });
