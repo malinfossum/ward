@@ -222,6 +222,17 @@ const MODAL_REMEMBERED = page({
     </script>`,
 });
 
+// A skip link to a menu that #nav:target opens. Enter opens it, and putting
+// the URL back with replaceState does not close it, so the page has two more
+// tab stops after the probe: the route must pass, never fail as
+// suite/not-ready.
+const SKIP_TARGET_MENU = page({
+  head: `${THEME}<style>.skip { position: absolute; left: -10000px; } .skip:focus { position: static; } #nav { display: none; } #nav:target { display: block; } a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; }</style>`,
+  body: `<a class="skip" href="#nav">Meny</a>
+    <nav id="nav" aria-label="Meny"><a href="/">Forside</a> <a href="/about">Om</a></nav>
+    <main><h1>Om</h1><p><a href="/">Forside</a></p></main>`,
+});
+
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
 const baseline = (over = {}) =>
@@ -795,6 +806,13 @@ defineSuite((title, body) =>
     files: { "site/about/index.html": MODAL_REMEMBERED },
     exit: 1,
     output: [/house rule {2}layout\/target-44 {2}#close/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "skip-link-target-menu",
+    files: { "site/about/index.html": SKIP_TARGET_MENU },
+    exit: 0,
+    output: [/\b10 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
   },
 ];

@@ -40,6 +40,7 @@ const RULES_HERE = [
   "keyboard/invisible-stop",
   "keyboard/hidden-attribute",
   "keyboard/order",
+  "keyboard/skip-link",
 ];
 
 for (const rule of RULES_HERE) {
@@ -672,4 +673,74 @@ test("the order rule reads a right-to-left page from the right", async ({ page }
   const { walk } = await walkOn(page);
   expect(walk.rtl).toBe(true);
   expect(await checkKeyboard(page, ctx())).toEqual([]);
+});
+
+test("a skip link whose Enter is canceled sends the next Tab to a stop before its target", async ({
+  page,
+}) => {
+  const findings = await findingsOn(page, "/keyboard/skip-link/cancel");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect(findings[0]?.message).toContain(
+    "the next Tab lands on body > nav > a:nth-of-type(1), which comes before #main",
+  );
+});
+
+test("the skip-link probe puts back the URL, the scroll and focus, and a hash router draws no route", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/skip-link/router");
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+  expect(new URL(page.url()).hash).toBe("");
+  expect(
+    await page.evaluate(() => [
+      Reflect.get(globalThis, "routed"),
+      scrollY,
+      document.activeElement === document.body,
+    ]),
+  ).toEqual([0, 0, true]);
+  await assertOnRoute(page, "/keyboard/skip-link/router", "keyboard");
+});
+
+test("the skip-link probe puts the scroll back after Enter scrolled to the target", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/skip-link/pass");
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
+  expect(await page.evaluate(() => [location.hash, scrollY])).toEqual(["", 0]);
+});
+
+test("the skip-link probe runs in the primary theme only", async ({ page }) => {
+  await open(page, "/keyboard/skip-link/fail");
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+});
+
+// Stress test A4: replaceState puts the URL back but not :target, so the
+// menu stays open. Compared with the count at the start, the route would fail
+// as suite/not-ready; the group asks for a reload instead.
+test("a skip link that opens a :target menu passes and marks the page changed", async ({
+  page,
+}) => {
+  await page.goto("/keyboard/skip-link/target-menu");
+  const stops = await waitUntilReady(page);
+  await installPageHelpers(page);
+  const context = ctx();
+  expect(await checkKeyboard(page, context)).toEqual([]);
+  expect(context.changedPage).toBe(true);
+  expect(new URL(page.url()).hash).toBe("");
+  expect((await readPage(page, pageState)).stops).toBe(stops + 2);
+});
+
+test("a skip link that leaves the page is a finding, and the URL check names where it went", async ({
+  page,
+}) => {
+  const findings = await findingsOn(page, "/keyboard/skip-link/base");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect(findings[0]?.message).toMatch(/^This skip link leaves the page/);
+  await expect(assertOnRoute(page, "/keyboard/skip-link/base", "keyboard")).rejects.toThrow(
+    "ward-a11y: /keyboard/skip-link/base ended on / while the keyboard check ran.",
+  );
 });

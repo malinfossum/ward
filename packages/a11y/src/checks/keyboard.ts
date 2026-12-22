@@ -1,5 +1,13 @@
 import type { Page } from "@playwright/test";
-import { type Box, type Focused, restoreAfter, type StopRead } from "../inpage.ts";
+import {
+  type Box,
+  contextDestroyed,
+  type Focused,
+  pageState,
+  readPage,
+  restoreAfter,
+  type StopRead,
+} from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
 import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
@@ -101,6 +109,12 @@ async function pressAndRead(page: Page, key: string, previous: number | undefine
       }),
     previous,
   );
+}
+
+// Lets one macrotask run in the page, so a handler that moves focus in a
+// setTimeout(0) has run.
+async function macrotask(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
 // Moves the point the next Tab starts from to the top of the document. A
@@ -514,6 +528,161 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
   return [...out.values()];
 }
 
+// The first stop Tab reached from the top of the page: the first after the
+// walk last started over, or the first after the focus at load.
+function firstTabStop(walk: Walk): Stop | undefined {
+  const restarts = walk.events.filter((event) => event.kind === "restarted");
+  const from = restarts.length > 0 ? (restarts.at(-1)?.after ?? 0) + 1 : 1;
+  return walk.stops.find((stop) => stop.index >= from);
+}
+
+// The mark the skip-link probe sets on window before Enter. A link that
+// loads another document (a <base href> turns #main into /#main) leaves it
+// behind.
+const SKIP_MARK = "__wardA11ySkipProbe";
+
+// Whether the page is still the document the probe started on, after one
+// macrotask: the mark is there and the path is the same. A context that a
+// navigation destroyed is not.
+async function stillOn(page: Page, path: string): Promise<boolean> {
+  try {
+    return await page.evaluate(
+      ({ mark, start }) =>
+        new Promise<boolean>((resolve) => {
+          setTimeout(
+            () => resolve(Reflect.get(globalThis, mark) === true && location.pathname === start),
+            0,
+          );
+        }),
+      { mark: SKIP_MARK, start: path },
+    );
+  } catch (error) {
+    if (contextDestroyed(error)) return false;
+    throw error;
+  }
+}
+
+// The skip-link probe, once per route: when the first stop is a link to
+// #id, Enter on it and one Tab must land on the target, inside it or after
+// it. A link to an id no element has is a finding of its own, and so is a
+// link whose Enter loads another document. The hash and the scroll position
+// are put back with history.replaceState and scrollTo, which fire no
+// hashchange or popstate, and no element is left focused. replaceState does
+// not reset :target, so a #nav link that opens a :target menu leaves the
+// page changed: when the tab stops differ after the restore, the probe sets
+// ctx.changedPage and the route test loads the route again.
+// A hash router that reads every hash as a route still sees the #id once,
+// on Enter: a known limit.
+export async function skipLinkFindings(
+  page: Page,
+  walk: Walk,
+  ctx: CheckContext,
+): Promise<Finding[]> {
+  const { where } = ctx;
+  const first = firstTabStop(walk);
+  if (first === undefined || first.kind !== "element") return [];
+  const link = await page.evaluate((stopId) => {
+    const el = globalThis.__wardA11y.byId(stopId);
+    if (!(el instanceof HTMLAnchorElement)) return null;
+    const href = el.getAttribute("href") ?? "";
+    // "#" is no target, and "#/about" or "#!/about" is a hash route.
+    if (!/^#[^/!]/.test(href)) return null;
+    let id = href.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // A stray % stays as it is.
+    }
+    const exists =
+      document.getElementById(id) !== null || document.getElementsByName(id).length > 0;
+    return { id, exists };
+  }, first.id);
+  if (link === null) return [];
+  const id = oneLine(link.id);
+  if (!link.exists) {
+    return [
+      finding(
+        "keyboard/skip-link",
+        where,
+        first.target,
+        `This skip link points to #${id}, and no element on the page has that id, so it goes nowhere. Give the main content id="${id}", or point the link at the id it has.`,
+      ),
+    ];
+  }
+  const stopsBefore = (await readPage(page, pageState)).stops;
+  const before = await page.evaluate((mark) => {
+    Reflect.set(globalThis, mark, true);
+    return { url: location.href, path: location.pathname, x: scrollX, y: scrollY, mark };
+  }, SKIP_MARK);
+  const landed = await restoreAfter(
+    async () => {
+      await page.evaluate(
+        (stopId) => (globalThis.__wardA11y.byId(stopId) as HTMLElement | null)?.focus(),
+        first.id,
+      );
+      await page.keyboard.press("Enter");
+      // A link that loaded another document: no Tab, nothing to read.
+      if (!(await stillOn(page, before.path))) {
+        return { left: true, before: false, target: "body" };
+      }
+      await page.keyboard.press("Tab");
+      await macrotask(page);
+      const at = await page.evaluate((name) => {
+        const goal = document.getElementById(name) ?? document.getElementsByName(name)[0];
+        const now = document.activeElement;
+        // Focus on the page itself, on the target or around it, is not before it.
+        if (!goal || !now || now === document.body || now.contains(goal)) {
+          return { before: false, target: "body" };
+        }
+        const preceding =
+          (goal.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+        return { before: preceding, target: globalThis.__wardA11y.selector(now) };
+      }, link.id);
+      return { left: false, ...at };
+    },
+    async () => {
+      // On another document, writing the old URL back would hide where the
+      // route went; the URL check after the group names it.
+      if (!(await stillOn(page, before.path))) return;
+      await page.evaluate(({ url, x, y, mark }) => {
+        history.replaceState(history.state, "", url);
+        Reflect.deleteProperty(globalThis, mark);
+        (document.activeElement as HTMLElement | null)?.blur();
+        scrollTo(x, y);
+      }, before);
+      await settle(page);
+    },
+  );
+  const stopsAfter = (await readPage(page, pageState)).stops;
+  if (stopsAfter !== stopsBefore) {
+    ctx.changedPage = true;
+    console.log(
+      oneLine(
+        `ward-a11y: on ${where}, Enter on the skip link ${first.target} changed the page's tab stops from ${stopsBefore} to ${stopsAfter}, so the route is loaded again before the next check.`,
+      ),
+    );
+  }
+  if (landed.left) {
+    return [
+      finding(
+        "keyboard/skip-link",
+        where,
+        first.target,
+        `This skip link leaves the page: Enter on it loaded another document instead of moving to #${id} on this one, so it skips nothing. A <base href> element turns "#${id}" into a link to another path; write the link as this page's path with the hash.`,
+      ),
+    ];
+  }
+  if (!landed.before) return [];
+  return [
+    finding(
+      "keyboard/skip-link",
+      where,
+      first.target,
+      `After Enter on this skip link, the next Tab lands on ${landed.target}, which comes before #${id}, so the link skips nothing. Check that no handler cancels the link and that its target is on the page when the link is used.`,
+    ),
+  ];
+}
+
 const WALK_RULES = [
   "keyboard/focus-dropped",
   "keyboard/trap",
@@ -523,9 +692,10 @@ const WALK_RULES = [
   "keyboard/order",
 ];
 
-// The rule ids the keyboard group runs in this theme.
-export function keyboardRules(_ctx: CheckContext): readonly string[] {
-  return WALK_RULES;
+// The rule ids the keyboard group runs in this theme. The skip-link probe
+// runs in the primary theme only.
+export function keyboardRules(ctx: CheckContext): readonly string[] {
+  return ctx.primary ? [...WALK_RULES, "keyboard/skip-link"] : WALK_RULES;
 }
 
 // Writes each jump to the test's log, on one line: the walk moved focus
@@ -542,11 +712,14 @@ function logJumps(walk: Walk, where: string): void {
   }
 }
 
-// The keyboard group: the walk at 1280 px. It runs in every theme.
+// The keyboard group: the walk at 1280 px, and in the primary theme the
+// skip-link probe after it, on the page as the walk left it (its first stop
+// is the first after a restart). It runs in every theme.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const { walk, findings } = await walkPage(page, ctx.where);
   // Any key but Tab may have closed a dialog or moved a widget.
   if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
   logJumps(walk, ctx.where);
-  return [...findings, ...walkFindings(walk, ctx.where)];
+  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx) : [];
+  return [...findings, ...walkFindings(walk, ctx.where), ...skip];
 }

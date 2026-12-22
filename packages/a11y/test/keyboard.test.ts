@@ -125,7 +125,7 @@ test("a walk with no events and plain stops has no findings", () => {
   assert.deepEqual(walkFindings(walkOf(chained([stop(1), stop(2), stop(3)])), "/"), []);
 });
 
-test("the keyboard group's rules are the same in every theme", () => {
+test("the keyboard group runs the walk rules in every theme and the skip link in the primary one", () => {
   const walk = [
     "keyboard/focus-dropped",
     "keyboard/trap",
@@ -134,8 +134,8 @@ test("the keyboard group's rules are the same in every theme", () => {
     "keyboard/hidden-attribute",
     "keyboard/order",
   ];
-  assert.deepEqual(keyboardRules(ctx(true)), walk);
   assert.deepEqual(keyboardRules(ctx(false)), walk);
+  assert.deepEqual(keyboardRules(ctx(true)), [...walk, "keyboard/skip-link"]);
 });
 
 test("a stuck stop is a WCAG trap on that stop, and a cycle names its first stop", () => {

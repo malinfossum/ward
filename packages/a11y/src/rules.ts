@@ -77,6 +77,7 @@ export const RULES = {
     title: "No tab stop sits under a hidden attribute that a display rule overrides",
   },
   "keyboard/order": { label: "warning", title: "Tab order follows the order on screen" },
+  "keyboard/skip-link": { label: "house", title: "The skip link lands on its target" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

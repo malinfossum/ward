@@ -107,3 +107,8 @@ test("the per-stop keyboard rules are house rules, and keyboard/order is a warni
   assert.equal(RULES["keyboard/order"].label, "warning");
   assert.equal(canBaseline("keyboard/order"), false);
 });
+
+test("keyboard/skip-link is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/skip-link"].label, "house");
+  assert.equal(canBaseline("keyboard/skip-link"), true);
+});
