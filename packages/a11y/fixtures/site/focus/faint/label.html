@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, a ring on the label</title>
+    <style>
+      body { background: #fff; color: #000; }
+      /* The checkbox is one hidden pixel, and its ring is on the label. At 8 px
+         from the checkbox only a corner of the ring shows. */
+      label { position: relative; display: inline-block; padding: 4px; border-radius: 22px; }
+      label:focus-within { outline: 2px solid #000; }
+      input { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Varsler</h1>
+      <p style="padding: 40px"><label><input id="news" type="checkbox">Send meg nyheter</label></p>
+    </main>
+  </body>
+</html>

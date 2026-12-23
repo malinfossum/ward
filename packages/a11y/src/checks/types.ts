@@ -7,8 +7,8 @@ export interface CheckContext {
   theme: string;
   // True in the first theme of the list, where every check group runs.
   primary: boolean;
-  // Set by a group that changed the page on purpose (the keyboard walk
-  // pressed Escape and closed a dialog), so the route test loads the route
+  // Set by a group that changed the page (the keyboard walk pressed Escape
+  // and closed a dialog, or its Tab made a list load more links), so the route test loads the route
   // again before the next group.
   changedPage?: boolean;
   // Set by the route test: loads the route again the way the route test

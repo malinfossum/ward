@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, a dialog that focuses itself</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      [role="dialog"] { outline: none; padding: 16px; background: #333; }
+    </style>
+  </head>
+  <body>
+    <div id="dialog" role="dialog" aria-modal="true" aria-label="Velkommen" tabindex="-1">
+      <p>Velkommen.</p>
+      <button id="close" type="button">Lukk</button>
+    </div>
+    <main>
+      <h1>Innhold</h1>
+      <p><a id="about" href="/om">Om oss</a></p>
+    </main>
+    <script>
+      // Focus goes to the container, which Tab never reaches.
+      document.querySelector("#dialog").focus();
+    </script>
+  </body>
+</html>

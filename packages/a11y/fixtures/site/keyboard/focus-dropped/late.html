@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus dropped, content that lands during the walk</title>
+    <style>
+      a { display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Treff</h1>
+      <div id="hits"></div>
+    </main>
+    <script>
+      // Data that lands with no key pressed, while the walk is on its way.
+      const add = (from, to) => {
+        for (let n = from; n <= to; n++) {
+          document
+            .querySelector("#hits")
+            .insertAdjacentHTML("beforeend", `<p><a href="/${n}">Treff ${n}</a></p>`);
+        }
+      };
+      add(1, 20);
+      setTimeout(() => add(21, 25), 600);
+    </script>
+  </body>
+</html>

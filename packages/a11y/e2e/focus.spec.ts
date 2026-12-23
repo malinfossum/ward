@@ -1,10 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
+  CHANGED_MIN,
   changedPixels,
   compareHook,
   forcedColorsHeld,
   forcedColorsHook,
   insideBand,
+  MARGIN,
   withForcedColors,
 } from "../src/checks/focus.ts";
 import { checkKeyboard, obscuredHook, walkPage } from "../src/checks/keyboard.ts";
@@ -86,6 +88,36 @@ test("a ring 40 px away is focus/faint, and one 20 px away passes on the wide ma
   expect(await compared(page)).toEqual(["focus/faint #save"]);
   await open(page, "/focus/faint/pass");
   expect(await compared(page)).toEqual([]);
+});
+
+// The stop is read with its transition at the start, and a capture shows it at
+// the end.
+test("a link that slides in when it takes focus is compared where it ends up", async ({ page }) => {
+  expect(await rulesOn(page, "/focus/faint/slides")).toEqual([]);
+});
+
+test("a ring on the label of a hidden checkbox is seen past the 8 px margin", async ({ page }) => {
+  await open(page, "/focus/faint/label");
+  // A sliver of the ring, and too little of it: not 0, which the wide margin
+  // was once kept for.
+  await page.locator("#news").focus();
+  const box = await page.locator("#news").boundingBox();
+  const near = await changedPixels(page, box as NonNullable<typeof box>, MARGIN);
+  expect(near).toBeGreaterThan(0);
+  expect(near).toBeLessThan(CHANGED_MIN);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  expect(await compared(page)).toEqual([]);
+});
+
+test("a dialog that focuses its own container at load is not compared there, and its button is", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/container");
+  expect(await rulesOn(page, "/focus/not-visible/container")).toEqual([]);
+  await open(page, "/focus/not-visible/container");
+  await page.addStyleTag({ content: "#close:focus { outline: none }" });
+  // The walk starts over after the dialog, so it meets the button twice.
+  expect([...new Set(await compared(page))]).toEqual(["focus/not-visible #close"]);
 });
 
 test("a textarea and a contenteditable with no focus style are caret-only, never not-visible", async ({

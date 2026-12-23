@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus dropped, a list that loads more</title>
+    <style>
+      a { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Treff</h1>
+      <p><a href="/1">Treff 1</a></p>
+      <p><a id="last" href="/2">Treff 2</a></p>
+      <div id="more"></div>
+    </main>
+    <script>
+      // The list loads two more hits once Tab has come to the last one: a
+      // page that conforms, with more tab stops after the walk than before.
+      document.querySelector("#last").addEventListener(
+        "focus",
+        () => {
+          document.querySelector("#more").innerHTML =
+            "<p><a href=\"/3\">Treff 3</a></p><p><a href=\"/4\">Treff 4</a></p>";
+        },
+        { once: true },
+      );
+    </script>
+  </body>
+</html>

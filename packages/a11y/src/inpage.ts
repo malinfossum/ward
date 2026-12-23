@@ -65,6 +65,9 @@ export interface StopRead {
   // The tabindex attribute as the browser parses it, or null when it is
   // absent or not a number.
   tabindex: number | null;
+  // Whether Tab can reach the element, by its own tabIndex: a link or a
+  // button with no attribute can, a dialog's container with -1 cannot.
+  tabbable: boolean;
   // An input that takes typed text, a textarea or a contenteditable element.
   textField: boolean;
   // The element or an ancestor has the hidden attribute, and the element
@@ -946,11 +949,28 @@ function pageHelpers(): PageHelpers {
     return el instanceof HTMLElement || el instanceof SVGElement ? el.tabIndex : null;
   }
 
+  // Ends the running transitions and animations of the focused element and of
+  // all it sits in, so its box is read where it ends up: a skip link that
+  // slides in is still off screen when the key's read runs. A capture ends
+  // them too, and would show the link outside the clip around the old box.
+  // One that never ends, is paused or follows the scroll is left alone.
+  function finishMotion(): void {
+    for (let up = deepFocus(); up; up = flatParent(up)) {
+      for (const motion of up.getAnimations()) {
+        const end = Number(motion.effect?.getComputedTiming().endTime);
+        if (motion.playState !== "running" || motion.playbackRate === 0) continue;
+        if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
+        motion.finish();
+      }
+    }
+  }
+
   // Where focus is now. Focus inside a shadow root, open or closed, shows as
   // its host, which the walk counts as one stop, as it does a frame.
   // previous is the serial id of the stop before; a stop that is gone has no
   // box.
   function readStop(previous?: number): StopRead {
+    finishMotion();
     const el = document.activeElement;
     const hasFocus = document.hasFocus();
     const before = previous ? byId(previous) : null;
@@ -965,6 +985,7 @@ function pageHelpers(): PageHelpers {
         box: null,
         previousBox,
         tabindex: null,
+        tabbable: false,
         textField: false,
         hiddenAttribute: false,
         fixed: false,
@@ -980,6 +1001,7 @@ function pageHelpers(): PageHelpers {
       box: boxOf(el),
       previousBox,
       tabindex: tabindexOf(el),
+      tabbable: (el instanceof HTMLElement || el instanceof SVGElement) && el.tabIndex >= 0,
       textField: takesText(el),
       hiddenAttribute: underHidden(el),
       fixed: pinned(el),
@@ -995,8 +1017,8 @@ function pageHelpers(): PageHelpers {
 
   // The serial id of the first element after the element with the serial
   // id `after`, in document order and not inside it, that Tab could reach:
-  // rendered, enabled and not taken out of the order with a negative
-  // tabindex.
+  // rendered, enabled, not inert and not taken out of the order with a
+  // negative tabindex.
   function nextInDomOrder(after: number): number | null {
     const from = byId(after);
     if (!from) return null;
@@ -1004,6 +1026,7 @@ function pageHelpers(): PageHelpers {
       if (from.contains(el)) continue;
       if (!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
       if (el.tabIndex < 0 || el.matches(":disabled") || !rendered(el)) continue;
+      if (el.closest("[inert]")) continue;
       return idOf(el);
     }
     return null;
@@ -1097,6 +1120,8 @@ function pageHelpers(): PageHelpers {
   // finds (stress test B1). Content that ignores the pointer (pointer-events:
   // none) and content inside a closed shadow root are not seen: known limits.
   function coverOf(): Cover {
+    // The compare gave the element its focus back, so a slide starts again.
+    finishMotion();
     const none: Cover = { covered: 0, opaque: false, by: null, areas: [] };
     const el = deepFocus();
     if (!el || el === document.body) return none;

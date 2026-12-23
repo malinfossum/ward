@@ -30,6 +30,7 @@ const stop = (index: number, over: Partial<Stop> = {}): Stop => ({
   box: box(0, index * 40),
   previousBox: null,
   tabindex: null,
+  tabbable: true,
   textField: false,
   hiddenAttribute: false,
   fixed: false,
@@ -347,7 +348,7 @@ test("the time budget lets a walk go on until the test's timeout less the margin
       assert.equal(error.rule, "suite/walk-limit");
       assert.match(
         error.message,
-        /^suite\/walk-limit: \/a: the keyboard check had walked 40 stops in this pass after 105\.0 s/,
+        /^suite\/walk-limit: \/a: the keyboard check had walked 40 stops in this pass after 105\.0 s.* so it stopped here, on the link #s40\./,
       );
       return true;
     },

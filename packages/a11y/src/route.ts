@@ -383,10 +383,13 @@ async function checkRoute(
   // left. The storage goes back first, since many dialogs save "closed" when
   // they close and would stay closed on the next load. setStorageState puts
   // back cookies, localStorage and IndexedDB; sessionStorage belongs to the
-  // tab, so the page clears it itself.
+  // tab, so the page clears it itself. The blank page comes between because
+  // going to the URL the page is on, hash included, loads nothing and answers
+  // nothing.
   const reload = async (): Promise<void> => {
     await readPage(page, () => sessionStorage.clear());
     await page.context().setStorageState(stored);
+    await page.goto("about:blank");
     stops = await load();
     ctx.changedPage = false;
   };

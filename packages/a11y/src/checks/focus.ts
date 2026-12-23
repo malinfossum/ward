@@ -3,15 +3,16 @@ import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { type Box, type Cover, restoreAfter } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural } from "../rules.ts";
-import type { StopHook } from "./keyboard.ts";
+import type { Stop, StopHook } from "./keyboard.ts";
 import { type Size, settle, VIEWPORT } from "./layout.ts";
 
 // A stop is flagged under this many changed pixels around it. On
 // ubuntu-latest the faintest real indicator changed 98 (a link underline),
 // and the caret, which forced colors show, 15 to 19.
 export const CHANGED_MIN = 30;
-// The margin around the element that a capture takes, and the wider one it
-// takes when nothing changed in the first: a ring with a large offset.
+// The margin around the element that the first read's captures take, and the
+// wider one the second read takes: a ring with a large offset, or one on the
+// label of a hidden checkbox, of which the first margin may show a sliver.
 export const MARGIN = 8;
 export const WIDE_MARGIN = 32;
 
@@ -311,9 +312,8 @@ export async function changedPixels(
 // A stop's focus style in two reads, for both compares. The first is guarded,
 // at MARGIN, and a count of CHANGED_MIN or more passes the stop with none of
 // the page's handlers run. Under it, the second read lets them run, so a ring
-// a script adds on focus and removes on blur is seen, and its count decides,
-// at WIDE_MARGIN when the first count was 0. Null when the page moved focus
-// in the second read.
+// a script adds on focus and removes on blur is seen, and its count, at
+// WIDE_MARGIN, decides. Null when the page moved focus in the second read.
 async function readStyle(
   page: Page,
   box: Box,
@@ -321,9 +321,8 @@ async function readStyle(
 ): Promise<{ count: number; margin: number } | null> {
   const near = await changedPixels(page, box, MARGIN, holes);
   if (near >= CHANGED_MIN) return { count: near, margin: MARGIN };
-  const margin = near === 0 ? WIDE_MARGIN : MARGIN;
-  const count = await countAround(page, false, box, margin, holes);
-  return count === null ? null : { count, margin };
+  const count = await countAround(page, false, box, WIDE_MARGIN, holes);
+  return count === null ? null : { count, margin: WIDE_MARGIN };
 }
 
 // Whether any pixel of the viewport differs between a capture with focus and
@@ -370,6 +369,11 @@ export function hiddenBy(cover: Cover): boolean {
   return cover.covered === SAMPLES && cover.opaque;
 }
 
+// Whether a script gave this stop focus at load and Tab never reaches it: a
+// dialog that focuses its own container. Nobody operates it, so WCAG 2.4.7
+// asks no focus style of it, and neither compare reads it.
+const onlyAtLoad = (stop: Stop): boolean => stop.index === 0 && !stop.tabbable;
+
 // The pixel compare at each stop: focused against blurred, in a clip around
 // the element, as readStyle() reads it. Under CHANGED_MIN, a text field is
 // focus/caret-only, and anything else is focus/faint when some pixel of the
@@ -381,7 +385,7 @@ export function hiddenBy(cover: Cover): boolean {
 // cannot make. onLost runs when the page moved focus during a read.
 export function compareHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
-    if (stop.kind !== "element" || stop.box === null) return [];
+    if (stop.kind !== "element" || stop.box === null || onlyAtLoad(stop)) return [];
     const cover = await coverNow(page);
     if (cover.covered === SAMPLES) return [];
     const holes = cover.areas.map((outer) => ({ outer }));
@@ -493,7 +497,7 @@ async function edgesOf(page: Page): Promise<{
 // focus/forced-colors.
 export function forcedColorsHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
-    if (stop.kind !== "element" || stop.box === null) return [];
+    if (stop.kind !== "element" || stop.box === null || onlyAtLoad(stop)) return [];
     const cover = await coverNow(page);
     // Covered at all nine points: nothing is left to compare.
     if (cover.covered === SAMPLES) return [];

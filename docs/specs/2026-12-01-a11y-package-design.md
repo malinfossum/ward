@@ -226,8 +226,8 @@ presses and fails as `suite/walk-limit`. Both hold on `ubuntu-latest` (4 vCPUs),
 Varde routes: the longest walk had 118 stops, the slowest keyboard group took 31.4 s with every walk,
 compare and theme, so a route test stays near 41 s. On Ward's own fixture, a route test whose walk
 reaches the cap (501 links with a focus style, one theme) took 59.7 s. The keyboard group also stops
-with `suite/walk-limit` when less than 15 s of the test's timeout is left, naming the stops and the
-seconds, so a page too long for one route test fails with a cause and not a timeout. A page of 450
+with `suite/walk-limit` when less than 15 s of the test's timeout is left, naming the stops, the last
+of them and the seconds, so a page too long for one route test fails with a cause and not a timeout. A page of 450
 links with no focus style, every stop a finding, met that guard after 325 stops at 105.0 s, and its
 route test took 108.0 s with the trace on. So a route with more than about 300 stops and no focus
 style gets `suite/walk-limit` before it gets its `focus/not-visible` findings. The fix is the same
@@ -283,8 +283,9 @@ goes on from there and nothing is reported. Only when all of them fail is it `ke
 
 **A component only Shift+Tab leaves** is not a trap either, as WCAG 2.1.2 reads. Going on from
 where Shift+Tab lands would walk the page backward, so the walk focuses the first focusable element
-after the component in DOM order and goes on from there, and the stops after it are still checked.
-The jump is written to the test's log.
+after the component in DOM order that takes focus and goes on from there, and the stops after it are
+still checked. An `inert` element, or one that leaves focus where it was, is passed over. The jump is
+written to the test's log.
 
 **A modal that opens with the page.** Its focused element is stop 0. Any key that gets the walk out
 of a set holding stop 0 starts the walk over from the top of the page, and so does Escape that
@@ -298,7 +299,12 @@ nothing, last in the source, would otherwise end the walk with the page never me
 arrow key may change the page on
 purpose (a dialog closes, a widget moves), so when the walk pressed anything but Tab or started
 over, the route test loads the route again before the next walk and the next group, and they see the page as it loads:
-the forced-colors walk compares the dialog's buttons, and layout measures them. The keyboard group
+the forced-colors walk compares the dialog's buttons, and layout measures them. Tab alone can change
+the page too: a button hides itself on focus, or a list loads more links as Tab comes near. So the
+tab stops are counted before and after every walk, and a count that differs also loads the route
+again. Content that was still loading looks the same, so the first time it happens the page has to
+come back with the count the group started with and keep it for 3 s with no key pressed. If it does
+not, the route fails as `suite/not-ready`. The keyboard group
 counts the tab stops around its own resize to 320 px, on a page no walk changed in between, so a
 menu that stays in its narrow form is still named.
 
@@ -345,7 +351,9 @@ Why three of these are house rules and not WCAG:
   is a 1.4.11 question, which a pixel count cannot settle.
 
 **The skip-link probe** runs once, after the walk at 1280 px in the primary theme, and only when the
-first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter,
+first stop is a link whose `href` is `#id` and an element with that id exists. A link to an id no
+element has fails without a key press, except `#top` in any case, which HTML reads as the top of the
+page. The probe presses Enter,
 then Tab, then puts the hash back with `history.replaceState` and the scroll position back, so a
 hash router never sees a navigation. A skip link that a `<base href>` points at another path fails
 `keyboard/skip-link` before Enter is pressed. One whose handler loads another document on Enter
@@ -391,8 +399,14 @@ real defect):
 - A stop is flagged when the deciding count is under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
   indicator 120 on Windows. On `ubuntu-latest` the faintest real indicator changed 98 pixels (a
   link underline), and a text field with the caret hidden changed 0. Forced colors overrides
-  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px. The
-  second read takes 32 px when the first count was 0, for rings with a large offset.
+  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px in the
+  first read and 32 px in the second, for rings with a large offset and for a ring on the label of a
+  hidden checkbox, of which 8 px may show a sliver.
+- Before a stop's box is read, the running transitions and animations of the element and of all it
+  sits in are ended. A skip link that slides in is still off screen when Tab's read runs, and the
+  capture ends its transition, so the link would lie outside the clip.
+- Stop 0 is not compared when Tab cannot reach it: a dialog that focuses its own container, with
+  `tabindex="-1"`. Nobody operates the container, so WCAG 2.4.7 asks no focus style of it.
 - Nothing is compared against a stored image. Both captures come from the same run on the same
   machine, so font rendering on the CI runner cannot break it.
 - A ring under roughly 1.3:1 contrast reads as no change at the compare threshold and fails as
@@ -840,6 +854,8 @@ only, and the docs say so.
   walked one by one (the focus compare and the obscured read act on the element focused inside an
   open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,
   since the forced-colors walk reports its compare alone and leaves the walk rules to the first walk;
+  fixed or sticky content that covers a stop in forced colors alone, since the obscured read does not
+  run in that walk;
   controls that work only
   with a pointer; whether focus order is logical; focus moved by a handler that waits longer than a
   `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; a field with no

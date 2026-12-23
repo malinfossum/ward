@@ -1,4 +1,4 @@
-import { expect, type TestInfo, test } from "@playwright/test";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import type { CheckContext } from "../src/checks/types.ts";
 import { setRunOptions } from "../src/options.ts";
 import {
@@ -176,19 +176,15 @@ test("a route that left its URL fails with no cause under the message", async ({
   expect((failure as Error).cause).toBeUndefined();
 });
 
-// The route test hands its timeout to the keyboard group, which stops with a
-// cause while there is still time for the report.
-test("a route test stops its keyboard walk with suite/walk-limit before it times out", async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(25_000);
+// What a whole route test of this route throws, or undefined when it passes.
+async function routeRun(page: Page, testInfo: TestInfo, route: string): Promise<unknown> {
   setRunOptions({
     build: "site",
     themes: ["dark"],
-    languages: { nb: { routes: ["/unstyled-links"] } },
+    languages: { nb: { routes: [route] } },
   });
   // The fields runRoute reads, with the run records in this test's folder.
-  const route = {
+  const info = {
     testId: testInfo.testId,
     config: { configFile: testInfo.outputPath("playwright.a11y.config.ts") },
     project: { name: "dark-nb", metadata: { theme: "dark", lang: "nb", primary: true } },
@@ -196,9 +192,43 @@ test("a route test stops its keyboard walk with suite/walk-limit before it times
     timeout: testInfo.timeout,
     attach: async () => {},
   } as unknown as TestInfo;
-  const failure = await runRoute(page, route, "nb", "/unstyled-links").catch(
+  return runRoute(page, info, "nb", route).then(
+    () => undefined,
     (error: unknown) => error,
   );
+}
+
+test("a route whose tab stops change as Tab walks it fails on its finding, or passes when it has none", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const hides = await routeRun(page, testInfo, "/keyboard/focus-dropped/hides");
+  expect(String(hides)).toContain("keyboard/focus-dropped");
+  expect(String(hides)).not.toContain("suite/not-ready");
+  expect(await routeRun(page, testInfo, "/keyboard/focus-dropped/grows")).toBeUndefined();
+});
+
+// Going to the URL the page is on, hash included, loads nothing.
+test("a route listed with a hash is loaded again after a walk that closed its dialog", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  let loads = 0;
+  page.on("domcontentloaded", () => {
+    if (page.url().includes("/keyboard/trap/pass")) loads++;
+  });
+  const failure = await routeRun(page, testInfo, "/keyboard/trap/pass#editor");
+  expect(String(failure)).not.toContain("answered nothing");
+  expect(loads).toBeGreaterThan(1);
+});
+
+// The route test hands its timeout to the keyboard group, which stops with a
+// cause while there is still time for the report.
+test("a route test stops its keyboard walk with suite/walk-limit before it times out", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(25_000);
+  const failure = await routeRun(page, testInfo, "/unstyled-links");
   expect((failure as RunError).rule).toBe("suite/walk-limit");
   expect((failure as RunError).message).toMatch(
     /the keyboard check had walked \d+ stops in this pass after \d+\.\d s, which leaves less than 15 s of the 25 s test timeout/,

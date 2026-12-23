@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus dropped, a button that hides itself</title>
+    <style>
+      a, button { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Varsel</h1>
+      <p><a href="/">Forside</a></p>
+      <p><button id="gone" type="button">Skjul</button></p>
+      <p><a href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // One tab stop fewer once Tab has reached the button.
+      const gone = document.querySelector("#gone");
+      gone.addEventListener("focus", () => {
+        gone.hidden = true;
+        gone.style.display = "none";
+      });
+    </script>
+  </body>
+</html>

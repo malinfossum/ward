@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Trap, inert content after an editor</title>
+    <style>
+      a { display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Kode</h1>
+      <p><a id="before" href="/">Forside</a></p>
+      <p><textarea id="editor" aria-label="Kode">let x = 1;</textarea></p>
+      <div inert><p><a id="off" href="/av">Av</a></p></div>
+      <p><button id="refuses" type="button">Flytter fokus tilbake</button></p>
+      <p><a id="after" href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // An editor only Shift+Tab leaves. The link after it is inert, and the
+      // button after that gives focus back to where it came from.
+      document.querySelector("#editor").addEventListener("keydown", (event) => {
+        if (event.key === "Tab" ? !event.shiftKey : event.key.startsWith("Arrow")) {
+          event.preventDefault();
+        }
+      });
+      document
+        .querySelector("#refuses")
+        .addEventListener("focus", (event) => event.relatedTarget?.focus());
+    </script>
+  </body>
+</html>

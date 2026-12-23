@@ -151,6 +151,48 @@ test("a virtualized list whose rows take each other's selector is one stop per r
   expect(await findingsOn(page, "/keyboard/focus-dropped/virtual")).toEqual([]);
 });
 
+// The route as the route test loads it again, with a count of the loads.
+function reloading(page: Page, path: string): { context: CheckContext; loads: () => number } {
+  let loads = 0;
+  const context = ctx();
+  context.reload = async () => {
+    loads++;
+    await open(page, path);
+    context.changedPage = false;
+  };
+  return { context, loads: () => loads };
+}
+
+for (const [name, path, rules] of [
+  ["hides a button", "hides", ["keyboard/focus-dropped"]],
+  ["loads more links", "grows", []],
+] as const) {
+  test(`a page that ${name} as Tab reaches it keeps its findings, and every walk starts on a new load`, async ({
+    page,
+  }) => {
+    const at = `/keyboard/focus-dropped/${path}`;
+    await open(page, at);
+    const { context, loads } = reloading(page, at);
+    const stops = (await readPage(page, pageState)).stops;
+    const findings = await checkKeyboard(page, context);
+    expect([...new Set(findings.map((found) => found.rule))]).toEqual(rules);
+    // Once after each of the three walks.
+    expect(loads()).toBe(3);
+    expect((await readPage(page, pageState)).stops).toBe(stops);
+    expect(context.resized).toEqual({ before: stops, after: stops });
+  });
+}
+
+test("content that lands during a walk with no key pressed is suite/not-ready, not a page the walk changed", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/late");
+  const { context } = reloading(page, "/keyboard/focus-dropped/late");
+  await expect(checkKeyboard(page, context)).rejects.toThrow(
+    /suite\/not-ready: \/fixture had 20 tab stops when the keyboard check started and 25 once/,
+  );
+});
+
 // Stress test A7: the button blurs itself in its focus handler, so the read
 // after Tab sees <body>. The finding names the button, not the link before.
 test("an element that blurs itself as Tab reaches it gets the focus-dropped finding", async ({
@@ -328,6 +370,13 @@ test("a dialog at load that cycles Tab and closes on Escape starts the walk over
     { kind: "restarted", after: 1 },
     { kind: "jumped", from: 3, to: "#after" },
   ]);
+});
+
+test("a jump past a component goes on to the first element that takes focus", async ({ page }) => {
+  await open(page, "/keyboard/trap/inert");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 #before", "2 #editor", "3 #after"]);
+  expect(walk.events).toEqual([{ kind: "jumped", from: 2, to: "#after" }]);
 });
 
 test("a native modal at load is closed with Escape once Tab leaves the page, and the page behind it is walked", async ({
@@ -798,9 +847,10 @@ test("the skip-link probe puts back the URL, the scroll and focus, and a hash ro
   await assertOnRoute(page, "/keyboard/skip-link/router", "keyboard");
 });
 
-// "#" is no target, and "#/" and "#!/" are hash routes: none of them is a
-// skip link, so no route of a hash router is flagged for its first link.
-for (const href of ["#", "#/", "#!/om"]) {
+// "#" is no target, "#/" and "#!/" are hash routes, and "#top" is the top of
+// the page in HTML when no element has that id: none of them is a skip link, so
+// no route of a hash router is flagged for its first link.
+for (const href of ["#", "#/", "#!/om", "#top"]) {
   test(`a first stop that links to ${href} is no skip link`, async ({ page }) => {
     await open(page, "/keyboard/skip-link/router");
     await page.evaluate((to) => {
@@ -811,6 +861,12 @@ for (const href of ["#", "#/", "#!/om"]) {
     expect(await page.evaluate(() => Reflect.get(globalThis, "routed"))).toBe(0);
   });
 }
+
+test("a first stop that links to #Top is no broken skip link: HTML reads it as the top of the page", async ({
+  page,
+}) => {
+  expect(await findingsOn(page, "/keyboard/skip-link/top")).toEqual([]);
+});
 
 // The new page has no helpers, so no walk follows. Without a reload, layout
 // would run without them and throw, and the finding would be lost.

@@ -274,33 +274,41 @@ async function walkFrom(
   };
 
   // Moves focus to the first element after the set in document order that
-  // is not in it, and goes on from there. False when there is none.
+  // is not in it and takes focus, and goes on from there. An element that
+  // leaves focus where it was (it sits behind an open modal, or its handler
+  // gives focus back) is passed over: read as a stop, it would be the old
+  // element again, on every jump. False when there is none.
   const jump = async (set: Stop[]): Promise<boolean> => {
     const ids = set.map((stop) => stop.id);
     const from = set.at(-1);
     if (from === undefined) return false;
     const after = (id: number): Promise<number | null> =>
       page.evaluate((one) => globalThis.__wardA11y.nextInDomOrder(one), id);
-    let to = await after(from.id);
-    while (to !== null && ids.includes(to)) to = await after(to);
-    if (to === null) return false;
-    const read = await page.evaluate(
-      ({ id, before }) =>
-        new Promise<StopRead>((resolve, reject) => {
-          (globalThis.__wardA11y.byId(id) as HTMLElement | null)?.focus();
-          setTimeout(() => {
-            try {
-              resolve(globalThis.__wardA11y.readStop(before));
-            } catch (error) {
-              reject(error);
-            }
-          }, 0);
-        }),
-      { id: to, before: from.id },
-    );
-    walk.events.push({ kind: "jumped", from: from.index, to: read.target });
-    await add(read);
-    return true;
+    for (let to = await after(from.id); to !== null; to = await after(to)) {
+      if (ids.includes(to)) continue;
+      const read = await page.evaluate(
+        ({ id, before }) =>
+          new Promise<StopRead | null>((resolve, reject) => {
+            const el = globalThis.__wardA11y.byId(id) as HTMLElement | null;
+            const was = document.activeElement;
+            el?.focus();
+            setTimeout(() => {
+              const now = document.activeElement;
+              try {
+                resolve(now === was && now !== el ? null : globalThis.__wardA11y.readStop(before));
+              } catch (error) {
+                reject(error);
+              }
+            }, 0);
+          }),
+        { id: to, before: from.id },
+      );
+      if (read === null) continue;
+      walk.events.push({ kind: "jumped", from: from.index, to: read.target });
+      await add(read);
+      return true;
+    }
+    return false;
   };
 
   // Stuck or cycling is not yet a trap: WCAG 2.1.2 lets a component keep
@@ -685,6 +693,8 @@ export async function skipLinkFindings(
     const matched = candidates.find(
       (name) => document.getElementById(name) !== null || hasName(name),
     );
+    // With no such id, HTML reads "top" in any case as the top of the page.
+    if (matched === undefined && candidates.at(-1)?.toLowerCase() === "top") return null;
     // el.href resolves against a <base href>, so #main can point at another page.
     const to = new URL(el.href);
     const leaves =
@@ -876,7 +886,7 @@ export const TIME_MARGIN = 15_000;
 // time (stress test B2). Before the other hooks of each stop it compares the
 // time since the route test started with its timeout less TIME_MARGIN, and
 // past it throws suite/walk-limit naming the route, the stops this walk
-// reached and the seconds spent. A run error cannot be listed in the
+// reached, the last of them and the seconds spent. A run error cannot be listed in the
 // baseline, as a timeout cannot, but it says why.
 export function budgetHook(
   where: string,
@@ -889,7 +899,7 @@ export function budgetHook(
     throw new RunError(
       "suite/walk-limit",
       oneLine(
-        `${where}: the keyboard check had walked ${plural(stop.index, "stop")} in this pass after ${(spent / 1000).toFixed(1)} s, which leaves less than ${TIME_MARGIN / 1000} s of the ${budget.timeout / 1000} s test timeout for the checks after it, so it stopped here. A stop that shows no focus takes one or two more pairs of captures than one that does: give links and buttons a :focus-visible outline, or split a page this long.`,
+        `${where}: the keyboard check had walked ${plural(stop.index, "stop")} in this pass after ${(spent / 1000).toFixed(1)} s, which leaves less than ${TIME_MARGIN / 1000} s of the ${budget.timeout / 1000} s test timeout for the checks after it, so it stopped here, on the ${stop.role} ${stop.target}. A stop that shows no focus takes one or two more pairs of captures than one that does: give links and buttons a :focus-visible outline, or split a page this long.`,
       ),
     );
   };
@@ -900,20 +910,35 @@ async function stopsNow(page: Page): Promise<number> {
   return (await readPage(page, pageState)).stops;
 }
 
+// A walk, with the tab stops of the page right before and right after it.
+interface CountedWalk {
+  walk: Walk;
+  findings: Finding[];
+  before: number;
+  after: number;
+}
+
+async function countedWalk(page: Page, where: string, hooks: StopHook[]): Promise<CountedWalk> {
+  const before = await stopsNow(page);
+  const { walk, findings } = await walkPage(page, where, hooks);
+  return { walk, findings, before, after: await stopsNow(page) };
+}
+
 // The tab stops right before and right after the resize to 320 px, from
 // before, counted before the walk there, and the count now. When that walk
-// changed the page on purpose (an escape key closed a dialog), the two mix
-// its change with the resize's, so the route is loaded again and resized to
-// 320 px and back once more with no walk (stress test B7). A test that calls
-// the group directly sets no reload, and the resize runs on the page as it is.
+// changed the page (an escape key closed a dialog, a list loaded more links),
+// the two mix its change with the resize's, so fresh loads the route again
+// and it is resized to 320 px and back once more with no walk (stress test
+// B7). A test that calls the group directly sets no reload, and the resize
+// runs on the page as it is.
 async function resizeCounts(
   page: Page,
-  ctx: CheckContext,
-  narrow: Walk,
+  narrow: CountedWalk,
   before: number,
+  fresh: () => Promise<void>,
 ): Promise<{ before: number; after: number }> {
   if (!changedBy(narrow)) return { before, after: await stopsNow(page) };
-  await ctx.reload?.();
+  await fresh();
   const again = await stopsNow(page);
   await atViewport(page, NARROW, async () => undefined);
   return { before: again, after: await stopsNow(page) };
@@ -922,23 +947,48 @@ async function resizeCounts(
 // Whether a walk pressed a key other than Tab, jumped or started over: an
 // escape key, a jump or a restart may have closed a dialog or moved a widget.
 // A walk can start over with no key pressed, and that counts too.
-function changedBy(walk: Walk): boolean {
+function steered(walk: Walk): boolean {
   return walk.events.some((event) => event.kind !== "dropped");
 }
 
-// Marks the page changed when a walk changed it on purpose, so the route
-// test loads the route again before the next walk or group.
-function markChanged(walk: Walk, ctx: CheckContext): void {
-  if (changedBy(walk)) ctx.changedPage = true;
+// Whether a walk changed the page. Tab alone can: a button hides itself when
+// it takes focus, or a list loads more links as Tab comes near.
+function changedBy({ walk, before, after }: CountedWalk): boolean {
+  return steered(walk) || before !== after;
 }
 
-// Loads the route again before a walk when the last walk or the skip-link
-// probe changed the page on purpose, so every walk starts on the page as it
-// loads: a cookie dialog the first walk closed is back for the next one
-// (stress test A3). A test that calls the group directly sets no reload, and
-// its walks go on from the page as it is.
-async function freshPage(ctx: CheckContext): Promise<void> {
-  if (ctx.changedPage) await ctx.reload?.();
+// Marks the page changed when a walk changed it, so the route test loads
+// the route again before the next walk or group.
+function markChanged(walked: CountedWalk, where: string, ctx: CheckContext): void {
+  if (!changedBy(walked)) return;
+  ctx.changedPage = true;
+  if (steered(walked.walk)) return;
+  console.log(
+    oneLine(
+      `ward-a11y: on ${where}, the page went from ${walked.before} tab stops to ${walked.after} while Tab walked it, so the route is loaded again before the next check.`,
+    ),
+  );
+}
+
+// How long the page is left alone to show whether its tab stops change with
+// no key pressed.
+const STAND_STILL = 3000;
+
+// Tab stops that changed while the walk pressed only Tab have two causes: the
+// walk (a finding, or nothing wrong) or content that was still loading, and
+// then the walk read half a page. Called on the route loaded again. The count
+// the group started with must be there again, and stay for STAND_STILL ms with
+// no key pressed. Otherwise the route was not ready.
+async function assertLoaded(page: Page, where: string, loaded: number): Promise<void> {
+  await page.waitForTimeout(STAND_STILL);
+  const now = await stopsNow(page);
+  if (now === loaded) return;
+  throw new RunError(
+    "suite/not-ready",
+    oneLine(
+      `${where} had ${loaded} tab stops when the keyboard check started and ${now} once it was loaded again and left alone for ${STAND_STILL / 1000} s, so the check ran on a page that was still loading. Give this route a ready selector in playwright.a11y.config.ts that appears when the page has finished changing.`,
+    ),
+  );
 }
 
 // Whether the page still has the helpers the walks read. A skip link whose
@@ -961,7 +1011,7 @@ async function stillHelped(page: Page): Promise<boolean> {
 // are left out; and a walk at 320 px with every walk rule and the obscured
 // read, but no pixel compare, whose resize the group counts around itself
 // for the route test. Each walk after the first starts on the route loaded
-// again when the page changed on purpose, and with a budget every walk
+// again when a walk or the probe changed the page, and with a budget every walk
 // stops with a cause before the test runs out of time. The page is back at
 // the size it had when this returns. It settles once per change of the
 // page, not once per pass: withForcedColors() settles after it turns forced
@@ -974,15 +1024,32 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
   const changed = (): void => {
     ctx.changedPage = true;
   };
-  const { walk, findings } = await walkPage(page, ctx.where, [
+  const loaded = await stopsNow(page);
+  // Loads the route again when the last walk or the skip-link probe changed
+  // the page, so every walk starts on the page as it loads: a cookie dialog
+  // the first walk closed is back for the next one (stress test A3). The
+  // first time Tab alone changed the tab stops, the page also has to show
+  // that they stand still without it. A test that calls the group directly
+  // sets no reload, and its walks go on from the page as it is.
+  let proven = false;
+  const fresh = async (last: CountedWalk): Promise<void> => {
+    if (!ctx.changedPage || !ctx.reload) return;
+    await ctx.reload();
+    if (proven || steered(last.walk) || !changedBy(last)) return;
+    await assertLoaded(page, ctx.where, loaded);
+    proven = true;
+  };
+  const first = await countedWalk(page, ctx.where, [
     ...guard,
     compareHook(ctx.where, changed),
     obscuredHook(ctx.where),
   ]);
-  markChanged(walk, ctx);
+  const { walk, findings } = first;
+  markChanged(first, ctx.where, ctx);
   logJumps(walk, ctx.where);
   const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
   if (!ctx.primary) {
+    await fresh(first);
     // The one settle after the walk put back focus and the scroll.
     await settle(page);
     return wide;
@@ -996,18 +1063,18 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     ctx.resized = { before: stops, after: stops };
     return [...wide, ...skip];
   }
-  await freshPage(ctx);
+  await fresh(first);
   const forced = await withForcedColors(page, () =>
-    walkPage(page, ctx.where, [...guard, forcedColorsHook(ctx.where, changed)]),
+    countedWalk(page, ctx.where, [...guard, forcedColorsHook(ctx.where, changed)]),
   );
-  markChanged(forced.walk, ctx);
-  await freshPage(ctx);
+  markChanged(forced, ctx.where, ctx);
+  await fresh(forced);
   const before = await stopsNow(page);
   const narrow = await atViewport(page, NARROW, () =>
-    walkPage(page, ctx.where, [...guard, obscuredHook(ctx.where)]),
+    countedWalk(page, ctx.where, [...guard, obscuredHook(ctx.where)]),
   );
-  markChanged(narrow.walk, ctx);
-  ctx.resized = await resizeCounts(page, ctx, narrow.walk, before);
+  markChanged(narrow, ctx.where, ctx);
+  ctx.resized = await resizeCounts(page, narrow, before, () => fresh(narrow));
   return mergeWidths(
     mergePasses(
       [...wide, ...skip],
