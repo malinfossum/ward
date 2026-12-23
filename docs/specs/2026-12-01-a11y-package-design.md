@@ -233,8 +233,8 @@ route test took 108.0 s with the trace on. So a route with more than about 300 s
 style gets `suite/walk-limit` before it gets its `focus/not-visible` findings. The fix is the same
 focus style. Plan 2's checks took 20.8 minutes for Varde's 301 routes in two themes on 2 workers, and
 the keyboard group projects to about 22 more, so a site that size shards its run across CI jobs
-(Plan 5). Ward's node job runs only its fixtures: it took 16.5 minutes on `ubuntu-latest` with the
-450-link page in it, inside its 30 minutes.
+(Plan 5). Ward's node job runs only its fixtures: it took 18 minutes on `ubuntu-latest` with the
+450-link page and the scenario variants in it, inside its 30 minutes.
 
 **No full cross product.** The first theme in the list is the primary one.
 
