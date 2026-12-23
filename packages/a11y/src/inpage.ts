@@ -32,7 +32,86 @@ export interface Edges {
   bottom: number;
 }
 
+// A box in viewport coordinates.
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// Where focus is, as the keyboard walk reads it after a key press.
+export interface StopRead {
+  // element: an element of the page has focus. body: nothing has, and
+  // hasFocus tells focus that fell back to the page (true) from focus that
+  // left it for the browser (false). frame: focus is inside an iframe, which
+  // the walk does not enter, so the page's active element is the iframe.
+  kind: "element" | "body" | "frame";
+  hasFocus: boolean;
+  // The serial number the page helpers gave the element the first time a
+  // read met it, or 0 for the page itself. The walk tells elements apart by
+  // it: two elements can share a selector over time.
+  id: number;
+  // selector() of the element, or "body". It names the stop in a report.
+  target: string;
+  // What the element is, in plain words for a message: "link", "button".
+  role: string;
+  // The box the element shows, or null when it renders none.
+  box: Box | null;
+  // The box of the stop before it, read in the same call, so a scroll
+  // between two reads moves both boxes the same way. Null when there is no
+  // stop before it or that element is gone.
+  previousBox: Box | null;
+  // The tabindex attribute as the browser parses it, or null when it is
+  // absent or not a number.
+  tabindex: number | null;
+  // Whether Tab can reach the element that has focus: a link, a button or an
+  // editor with no tabindex can, a dialog's container with -1 cannot.
+  tabbable: boolean;
+  // An input that takes typed text, a textarea or a contenteditable element.
+  textField: boolean;
+  // The element or an ancestor has the hidden attribute, and the element
+  // renders anyway because an author display rule overrides it.
+  hiddenAttribute: boolean;
+  // The element or an ancestor is position: fixed or sticky.
+  fixed: boolean;
+  // The element is inside an open modal: a dialog opened with showModal(),
+  // or an element with aria-modal="true".
+  inDialog: boolean;
+}
+
+// The element the last focus event reached, as the walk names it.
+export interface Focused {
+  id: number;
+  target: string;
+  role: string;
+}
+
+// What fixed or sticky content covers of the focused element, read at nine
+// sample points.
+export interface Cover {
+  // How many of the nine points it covers.
+  covered: number;
+  // Every covered point is under content that hides what is beneath it.
+  opaque: boolean;
+  // The name of the first fixed or sticky box that covers a point, empty
+  // when none does.
+  by: string;
+  // The boxes of the fixed or sticky boxes that cover a point, in whole
+  // pixels rounded outward: the compare leaves them out of its count.
+  areas: Box[];
+}
+
 export interface PageHelpers {
+  readStop(previous?: number): StopRead;
+  keyPrevented(): boolean;
+  followingInDom(after: number): number[] | null;
+  coverOf(): Cover;
+  lastFocus(): Focused | null;
+  byId(id: number): Element | null;
+  deepFocus(): Element | null;
+  collapseSelection(): void;
+  takesText(el: Element): boolean;
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
@@ -624,7 +703,493 @@ function pageHelpers(): PageHelpers {
     return { roots, pageScroll: scrolls && root.scrollWidth > root.clientWidth + 1 };
   }
 
+  // A serial number for each element a read meets, kept as long as the
+  // document. selector() can name two elements the same over time: in a
+  // virtualized list the row that takes focus moves into the place of a row
+  // that was removed and gets its nth-of-type path (probed 14.12.2026). 0 is
+  // the page itself.
+  const serials = new WeakMap<Element, number>();
+  const elements = new Map<number, WeakRef<Element>>();
+  let lastSerial = 0;
+  function idOf(el: Element): number {
+    let id = serials.get(el);
+    if (id === undefined) {
+      lastSerial++;
+      id = lastSerial;
+      serials.set(el, id);
+      elements.set(id, new WeakRef(el));
+    }
+    return id;
+  }
+  // The element with this serial number, while it is still in the document.
+  function byId(id: number): Element | null {
+    const el = elements.get(id)?.deref();
+    return el?.isConnected ? el : null;
+  }
+
+  // The element that holds focus, followed down through every open shadow
+  // root. A component without delegatesFocus shows its host as
+  // document.activeElement while a button inside it has focus, and
+  // host.blur() then host.focus() leaves <body> focused (probed 14.12.2026,
+  // stress test B1). A closed root stops at its host.
+  function deepFocus(): Element | null {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
+
+  // Collapses the focused field's selection and the document's, so no
+  // highlight is in a capture. A filled email or number field keeps its own.
+  function collapseSelection(): void {
+    const el = deepFocus();
+    // Some input types have no selection, and reading it throws there.
+    try {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        if (el.selectionEnd !== null) el.setSelectionRange(el.selectionEnd, el.selectionEnd);
+      }
+    } catch {
+      // Nothing to collapse.
+    }
+    const selection = getSelection();
+    if (selection && !selection.isCollapsed) selection.collapseToEnd();
+  }
+
+  // The last element a focus event reached, kept by a listener on window in
+  // the capture phase and named when it arrives: an element that blurs,
+  // removes or hides itself as focus reaches it leaves <body> focused, and
+  // this names it. focus, not focusin: probed, a capture focusin listener
+  // misses an element that blurs or removes itself in its own focus handler.
+  // The read clears it, so it only ever names what the last key reached.
+  let lastFocused: Focused | null = null;
+  addEventListener(
+    "focus",
+    (event) => {
+      const el = event.target;
+      if (el instanceof Element)
+        lastFocused = { id: idOf(el), target: selector(el), role: roleOf(el) };
+    },
+    true,
+  );
+  function lastFocus(): Focused | null {
+    const seen = lastFocused;
+    lastFocused = null;
+    return seen;
+  }
+
+  // The last keydown the page saw, kept by a listener on window in the
+  // capture phase, which runs before any handler on an element. Whether a
+  // handler canceled the key is read off the event after dispatch, so a
+  // handler that also stops propagation is still seen. A page listener on
+  // window that was added first and stops the event leaves nothing here,
+  // and the key counts as not canceled.
+  let lastKey: KeyboardEvent | null = null;
+  addEventListener(
+    "keydown",
+    (event) => {
+      lastKey = event;
+    },
+    true,
+  );
+  function keyPrevented(): boolean {
+    const prevented = lastKey?.defaultPrevented ?? false;
+    lastKey = null;
+    return prevented;
+  }
+
+  // The words a message uses for a stop: its ARIA role when it has one I
+  // know, or what its tag is.
+  const ROLE_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    combobox: "combo box",
+    gridcell: "grid cell",
+    link: "link",
+    menuitem: "menu item",
+    menuitemcheckbox: "menu item",
+    menuitemradio: "menu item",
+    option: "option",
+    radio: "radio button",
+    searchbox: "search field",
+    slider: "slider",
+    spinbutton: "number field",
+    switch: "switch",
+    tab: "tab",
+    textbox: "text field",
+    treeitem: "tree item",
+  };
+  const INPUT_WORDS: Record<string, string> = {
+    button: "button",
+    checkbox: "checkbox",
+    color: "color picker",
+    date: "date field",
+    "datetime-local": "date field",
+    file: "file picker",
+    image: "button",
+    month: "date field",
+    radio: "radio button",
+    range: "slider",
+    reset: "button",
+    submit: "button",
+    time: "time field",
+    week: "date field",
+  };
+  const TAG_WORDS: Record<string, string> = {
+    a: "link",
+    area: "link",
+    audio: "audio player",
+    button: "button",
+    frame: "frame",
+    iframe: "frame",
+    select: "select menu",
+    summary: "summary",
+    textarea: "text field",
+    video: "video",
+  };
+  function roleOf(el: Element): string {
+    const role = (el.getAttribute("role") ?? "").trim().split(/\s+/)[0] ?? "";
+    const word = ROLE_WORDS[role];
+    if (word) return word;
+    if (el instanceof HTMLInputElement) return INPUT_WORDS[el.type] ?? "text field";
+    const tag = TAG_WORDS[el.localName];
+    if (tag) return tag;
+    return el instanceof HTMLElement && el.isContentEditable ? "text field" : "element";
+  }
+
+  // The input types that take typed text and show a caret.
+  const TEXT_TYPES = ["text", "search", "email", "tel", "url", "password", "number"];
+  const takesText = (el: Element): boolean =>
+    (el instanceof HTMLInputElement && TEXT_TYPES.includes(el.type)) ||
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLElement && el.isContentEditable);
+
+  // The image that uses an area's map. An area has no box of its own: its
+  // computed display is none and it has no client rects.
+  function imageOf(area: HTMLAreaElement): Element | null {
+    const name = area.closest("map")?.name ?? "";
+    if (name === "") return null;
+    return document.querySelector(`img[usemap="#${CSS.escape(name)}" i]`);
+  }
+
+  // An area's shape on its image, from its coords in CSS pixels from the
+  // image's top left corner, cut to the image. The default shape is the
+  // whole image.
+  function areaRect(area: HTMLAreaElement): DOMRect | null {
+    const image = imageOf(area);
+    if (!image) return null;
+    const box = image.getBoundingClientRect();
+    const n = area.coords
+      .split(/[\s,]+/)
+      .filter((part) => part !== "")
+      .map(Number);
+    const shape = area.shape.toLowerCase();
+    let edges = [0, 0, box.width, box.height];
+    if (shape.startsWith("circ") && n.length >= 3) {
+      const [x = 0, y = 0, r = 0] = n;
+      edges = [x - r, y - r, x + r, y + r];
+    } else if (shape.startsWith("poly") && n.length >= 6) {
+      const xs = n.filter((_, index) => index % 2 === 0);
+      const ys = n.filter((_, index) => index % 2 === 1);
+      edges = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    } else if (shape !== "default" && n.length >= 4) {
+      const [a = 0, b = 0, c = 0, d = 0] = n;
+      edges = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    }
+    const [left = 0, top = 0, right = 0, bottom = 0] = edges;
+    const x = Math.max(left, 0);
+    const y = Math.max(top, 0);
+    const width = Math.min(right, box.width) - x;
+    const height = Math.min(bottom, box.height) - y;
+    if (width <= 0 || height <= 0) return null;
+    return new DOMRect(box.left + x, box.top + y, width, height);
+  }
+
+  // The box a stop shows, or null when it renders none. An area shows its
+  // shape on the image. An element with no size whose overflow shows (a
+  // link around a floated image, or display: contents, which has no box of
+  // its own) shows what it holds. An element with no size that clips its
+  // overflow shows nothing.
+  function boxOf(el: Element): Box | null {
+    let rect = el instanceof HTMLAreaElement ? areaRect(el) : el.getBoundingClientRect();
+    if (rect === null) return null;
+    const style = getComputedStyle(el);
+    const shows = style.overflowX === "visible" && style.overflowY === "visible";
+    if (rect.width * rect.height === 0 && shows && !(el instanceof HTMLAreaElement)) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      rect = range.getBoundingClientRect();
+    }
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  // The element whose ancestors place it: an area is placed by its image.
+  const placed = (el: Element): Element =>
+    el instanceof HTMLAreaElement ? (imageOf(el) ?? el) : el;
+
+  // Fixed or sticky, on the element or an ancestor.
+  function pinned(el: Element): boolean {
+    for (let up: Element | null = placed(el); up; up = up.parentElement) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  }
+
+  // A focused element renders, so the hidden attribute on it or an ancestor
+  // means an author display rule overrides it. hidden="until-found" renders
+  // its box on purpose and is left out.
+  const underHidden = (el: Element): boolean =>
+    el.closest('[hidden]:not([hidden="until-found" i])') !== null;
+
+  // The tabindex attribute as the browser parses it: leading spaces, a sign
+  // and digits, anything after them ignored. Null when it is absent or does
+  // not start with a number.
+  function tabindexOf(el: Element): number | null {
+    const raw = el.getAttribute("tabindex");
+    if (raw === null || !/^\s*[-+]?\d/.test(raw)) return null;
+    return el instanceof HTMLElement || el instanceof SVGElement ? el.tabIndex : null;
+  }
+
+  // Whether an element that can take focus is one Tab passes by: it has a
+  // negative tabindex, or it is a <dialog>, which showModal() focuses when
+  // nothing in it can take focus. tabIndex alone is no answer: Chromium says
+  // -1 for a contenteditable and for the host of a shadow root, and Tab
+  // reaches both.
+  function passedBy(el: Element): boolean {
+    const index = tabindexOf(el);
+    return index === null ? el.localName === "dialog" : index < 0;
+  }
+
+  // Whether Tab can reach what has focus. Inside open shadow roots every host
+  // counts too, since a negative tabindex on one takes out all it holds.
+  function tabReachesFocus(): boolean {
+    let el = deepFocus();
+    while (el) {
+      if (passedBy(el)) return false;
+      const root = el.getRootNode();
+      el = root instanceof ShadowRoot ? root.host : null;
+    }
+    return true;
+  }
+
+  // Ends the running transitions and animations of the focused element and of
+  // all it sits in, so its box is read where it ends up: a skip link that
+  // slides in is still off screen when the key's read runs. A capture ends
+  // them too, and would show the link outside the clip around the old box.
+  // One that never ends, is paused or follows the scroll is left alone.
+  function finishMotion(): void {
+    for (let up = deepFocus(); up; up = flatParent(up)) {
+      for (const motion of up.getAnimations()) {
+        const end = Number(motion.effect?.getComputedTiming().endTime);
+        if (motion.playState !== "running" || motion.playbackRate === 0) continue;
+        if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
+        motion.finish();
+      }
+    }
+  }
+
+  // Where focus is now. Focus inside a shadow root, open or closed, shows as
+  // its host, which the walk counts as one stop, as it does a frame.
+  // previous is the serial id of the stop before; a stop that is gone has no
+  // box.
+  function readStop(previous?: number): StopRead {
+    finishMotion();
+    const el = document.activeElement;
+    const hasFocus = document.hasFocus();
+    const before = previous ? byId(previous) : null;
+    const previousBox = before ? boxOf(before) : null;
+    if (!el || el === document.body || el === document.documentElement) {
+      return {
+        kind: "body",
+        hasFocus,
+        id: 0,
+        target: "body",
+        role: "page",
+        box: null,
+        previousBox,
+        tabindex: null,
+        tabbable: false,
+        textField: false,
+        hiddenAttribute: false,
+        fixed: false,
+        inDialog: false,
+      };
+    }
+    return {
+      kind: el.localName === "iframe" || el.localName === "frame" ? "frame" : "element",
+      hasFocus,
+      id: idOf(el),
+      target: selector(el),
+      role: roleOf(el),
+      box: boxOf(el),
+      previousBox,
+      tabindex: tabindexOf(el),
+      tabbable: tabReachesFocus(),
+      textField: takesText(el),
+      hiddenAttribute: underHidden(el),
+      fixed: pinned(el),
+      inDialog: el.closest('dialog:modal, [aria-modal="true"]') !== null,
+    };
+  }
+
+  // The elements Tab can reach, by tag and attribute. The walk's own reads
+  // decide what really takes focus; this list is only for the jump past a
+  // component that Shift+Tab alone leaves.
+  const FOCUSABLE =
+    'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+  // The serial ids of the elements after the element with the serial id
+  // `after`, in document order and not inside it, that Tab could reach:
+  // rendered, enabled, not inert and not taken out of the order. The jump
+  // finds out which one takes focus. Null when that element is gone.
+  function followingInDom(after: number): number[] | null {
+    const from = byId(after);
+    if (!from) return null;
+    return [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      .filter(
+        (el) =>
+          !from.contains(el) &&
+          (from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+          !passedBy(el) &&
+          !el.matches(":disabled") &&
+          rendered(el) &&
+          !el.closest("[inert]"),
+      )
+      .map(idOf);
+  }
+
+  // How much a computed color lets through: the alpha after a slash, the
+  // fourth part of rgba(), 0 for transparent, and 1 for anything else.
+  function alphaOf(color: string): number {
+    if (color === "transparent") return 0;
+    const slash = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+    if (slash) return Number(slash[1]) / (slash[2] ? 100 : 1);
+    const parts = color.match(/^rgba\(([^)]*)\)$/)?.[1]?.split(",") ?? [];
+    return parts.length === 4 ? Number(parts[3]) : 1;
+  }
+
+  // The element above this one in the flat tree, the one the page draws: the
+  // slot it shows in, its parent, or the host of its shadow root.
+  function flatParent(el: Element): Element | null {
+    const up = el.assignedSlot ?? el.parentElement;
+    if (up) return up;
+    const root = el.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+  }
+
+  // Whether inner is outer or lies inside it in the flat tree.
+  function holds(outer: Element, inner: Element): boolean {
+    for (let up: Element | null = inner; up; up = flatParent(up)) if (up === outer) return true;
+    return false;
+  }
+
+  // What is on top at a point, followed down through open shadow roots:
+  // document.elementFromPoint stops at the host. A closed root stays there.
+  function hitAt(x: number, y: number): Element | null {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner: Element | null = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner.getRootNode() !== hit.shadowRoot) break;
+      hit = inner;
+    }
+    return hit;
+  }
+
+  // The fixed or sticky box an element sits in: itself or its nearest
+  // ancestor with that position. Null when there is none.
+  function pinnedBox(el: Element): Element | null {
+    for (let up: Element | null = el; up; up = flatParent(up)) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return up;
+    }
+    return null;
+  }
+
+  // Whether the content from a covering element up to its fixed or sticky
+  // box hides the point: a background color with alpha 1 on an element whose
+  // own box holds the point, and an opacity of 1 all along. A pseudo-element
+  // hit-tests as its owner, so a fade drawn below a header counts for nothing
+  // there. A see-through color, a backdrop blur and a faded layer let the
+  // element show through (spike M4: 14 of 14 predicted on ubuntu-latest). A
+  // background image alone does not count: a fade such as
+  // linear-gradient(transparent, #fff) lets most of the element show, so the
+  // WCAG label would be a guess (stress test B5). Separate solid boxes with a
+  // gap that falls between the nine points read as one solid cover: a known
+  // limit.
+  function hides(hit: Element, box: Element, x: number, y: number): boolean {
+    let solid = false;
+    for (let up: Element | null = hit; up; up = flatParent(up)) {
+      const style = getComputedStyle(up);
+      if (Number(style.opacity) < 1) return false;
+      if (alphaOf(style.backgroundColor) === 1) {
+        const rect = up.getBoundingClientRect();
+        if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) solid = true;
+      }
+      if (up === box) break;
+    }
+    return solid;
+  }
+
+  // How a cover is named in a message. selector() reads the document, so a
+  // cover inside a shadow root is named by the host it sits in.
+  const coverName = (el: Element): string =>
+    el.getRootNode() instanceof ShadowRoot
+      ? `an element inside ${selector(hostOf(el))}`
+      : selector(el);
+
+  // The nine sample points of the focused element (its corners 1 px in, the
+  // midpoints of its edges, its center). A point is covered when what is on
+  // top there is fixed or sticky content: a header, a banner, a chat button.
+  // What is on top is no cover when it is the focused element or lies inside
+  // it, when it is the element's stand-in (the image of an area), or when its
+  // fixed or sticky box holds the element. The element is the one deepFocus()
+  // finds (stress test B1). Content that ignores the pointer (pointer-events:
+  // none) and content inside a closed shadow root are not seen: known limits.
+  function coverOf(): Cover {
+    // The compare gave the element its focus back, so a slide starts again.
+    finishMotion();
+    const none: Cover = { covered: 0, opaque: false, by: "", areas: [] };
+    const el = deepFocus();
+    if (!el || el === document.body) return none;
+    const box = boxOf(el);
+    if (!box) return none;
+    const xs = [box.x + 1, box.x + box.width / 2, box.x + box.width - 1];
+    const ys = [box.y + 1, box.y + box.height / 2, box.y + box.height - 1];
+    let covered = 0;
+    let opaque = true;
+    const pins: Element[] = [];
+    for (const y of ys) {
+      for (const x of xs) {
+        const hit = hitAt(x, y);
+        if (!hit || holds(el, hit) || hit === placed(el)) continue;
+        const pin = pinnedBox(hit);
+        if (!pin || holds(pin, el)) continue;
+        covered++;
+        if (!pins.includes(pin)) pins.push(pin);
+        if (!hides(hit, pin, x, y)) opaque = false;
+      }
+    }
+    const first = pins[0];
+    if (covered === 0 || first === undefined) return none;
+    const areas = pins.map((pin) => {
+      const rect = pin.getBoundingClientRect();
+      const x = Math.floor(rect.left);
+      const y = Math.floor(rect.top);
+      return { x, y, width: Math.ceil(rect.right) - x, height: Math.ceil(rect.bottom) - y };
+    });
+    return { covered, opaque, by: coverName(first), areas };
+  }
+
   return {
+    readStop,
+    keyPrevented,
+    followingInDom,
+    coverOf,
+    lastFocus,
+    byId,
+    deepFocus,
+    collapseSelection,
+    takesText,
     selector,
     rendered,
     visuallyHidden,
@@ -666,13 +1231,17 @@ export function pageState(): { hasMain: boolean; stops: number } {
     'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]',
   );
   for (const el of candidates) {
-    if (el.tabIndex < 0 || el.matches(":disabled")) continue;
+    // tabIndex counts only where the attribute holds a number, as in
+    // passedBy() in the page helpers: Chromium gives an editor with no
+    // tabindex a -1.
+    const given = /^\s*[-+]?\d/.test(el.getAttribute("tabindex") ?? "");
+    if ((given && el.tabIndex < 0) || el.matches(":disabled")) continue;
     if (el.checkVisibility({ visibilityProperty: true })) stops++;
   }
   return { hasMain, stops };
 }
 
-const contextDestroyed = (error: unknown): boolean =>
+export const contextDestroyed = (error: unknown): boolean =>
   error instanceof Error && error.message.includes("Execution context was destroyed");
 
 // Runs fn in the page. A client redirect that lands while fn runs destroys
@@ -691,6 +1260,11 @@ export async function readPage<T>(page: Page, fn: string | (() => T | Promise<T>
       await page.waitForLoadState("load");
     }
   }
+}
+
+// The tab stops of the page now.
+export async function stopsNow(page: Page): Promise<number> {
+  return (await readPage(page, pageState)).stops;
 }
 
 // Runs run, then restore, whether run threw or not. When run threw, an error

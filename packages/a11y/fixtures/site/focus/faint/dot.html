@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, a dot</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      #save { position: relative; }
+      #save:focus-visible { outline: none; }
+      /* A 4 px dot 16 px to the right of the button: past the 8 px margin. */
+      #save:focus-visible::after {
+        content: "";
+        position: absolute;
+        left: calc(100% + 16px);
+        top: 0;
+        width: 4px;
+        height: 4px;
+        background: #8ab4f8;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>

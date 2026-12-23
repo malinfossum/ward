@@ -14,11 +14,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VARIANTS } from "../fixtures/variants.mjs";
+import { PREVIEW_PORT, waitForPort } from "./port.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,28 +84,23 @@ function reset(pristine, base) {
   });
 }
 
-// The port the package's preview server listens on. A variant whose server
-// outlived its run keeps it bound, and every variant after it then tests that
-// old server or fails to start its own.
-const PREVIEW_PORT = 4173;
+// How long a variant waits for the port before it fails: a server that
+// Playwright just stopped can take a moment to let go of it.
+const PORT_WAIT_MS = 15_000;
 
-// Whether anything answers on the preview port, over IPv4 or IPv6.
-function portTaken() {
-  const probe = (host) =>
-    new Promise((resolve) => {
-      const socket = connect({ host, port: PREVIEW_PORT });
-      socket.setTimeout(1000);
-      socket.once("connect", () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once("timeout", () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.once("error", () => resolve(false));
-    });
-  return Promise.all([probe("127.0.0.1"), probe("::1")]).then((hits) => hits.includes(true));
+// The slowest test in a run, read off the lines of Playwright's list
+// reporter, so a CI log shows how close a route test came to its timeout.
+const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60 };
+function slowestTest(output) {
+  let top = null;
+  for (const line of output.split("\n")) {
+    // Playwright prints ok, x and - on Windows and ✓, ✘ and - on Linux.
+    const found = line.match(/^\s+(?:ok|x|-|✓|✘)\s+\d+\s+(.+)\s\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/);
+    if (!found) continue;
+    const seconds = Number(found[2]) * UNIT_SECONDS[found[3]];
+    if (!top || seconds > top.seconds) top = { title: found[1], seconds };
+  }
+  return top;
 }
 
 function runVariant(variant, work, pristine, base) {
@@ -160,7 +155,9 @@ function runVariant(variant, work, pristine, base) {
     }
   }
 
-  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}`);
+  const top = slowestTest(output);
+  const took = top ? `  (slowest test ${top.seconds.toFixed(1)} s: ${top.title})` : "";
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}${took}`);
   if (problems.length === 0) return;
   failed++;
   for (const problem of problems) console.log(`     ${problem}`);
@@ -180,13 +177,15 @@ async function main() {
     install(npmCli, work, pristine, base);
     let previous = null;
     for (const variant of variants) {
-      if (await portTaken()) {
+      if (!(await waitForPort(PORT_WAIT_MS))) {
         failed++;
         const holder = previous
           ? `The last variant that ran, ${previous}, left its server bound.`
           : "No variant has run yet, so another program holds it.";
         console.log(`FAIL ${variant.name}`);
-        console.log(`     port ${PREVIEW_PORT} was taken before it started. ${holder}`);
+        console.log(
+          `     port ${PREVIEW_PORT} was still taken ${PORT_WAIT_MS / 1000} s after the variant was due to start. ${holder}`,
+        );
       } else {
         runVariant(variant, work, pristine, base);
         // Only a variant that ran can have left the port bound.

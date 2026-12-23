@@ -221,9 +221,20 @@ baseline.
 **Order inside a route test:** motion, structure, axe, keyboard, layout, forms. Motion goes first
 because a screenshot with animations disabled changes what `getAnimations()` returns (spike).
 
-**Limits.** The config sets a test timeout of 120 s per route, and a walk stops after 500 Tab
-presses and fails as `suite/walk-limit`. Both numbers hold until the full run is measured on Linux
-(see "Not proven yet"): Ward's node job has 30 minutes for the whole contract.
+**Limits.** The config sets a test timeout of 120 s per route, and a walk stops after 500 key
+presses and fails as `suite/walk-limit`. Both hold on `ubuntu-latest` (4 vCPUs), measured on 12
+Varde routes: the longest walk had 118 stops, the slowest keyboard group took 31.4 s with every walk,
+compare and theme, so a route test stays near 41 s. On Ward's own fixture, a route test whose walk
+reaches the cap (501 links with a focus style, one theme) took 59.7 s. The keyboard group also stops
+with `suite/walk-limit` when less than 15 s of the test's timeout is left, naming the stops, the last
+of them and the seconds, so a page too long for one route test fails with a cause and not a timeout. A page of 450
+links with no focus style, every stop a finding, met that guard after 325 stops at 105.0 s, and its
+route test took 108.0 s with the trace on. So a route with more than about 300 stops and no focus
+style gets `suite/walk-limit` before it gets its `focus/not-visible` findings. The fix is the same
+focus style. Plan 2's checks took 20.8 minutes for Varde's 301 routes in two themes on 2 workers, and
+the keyboard group projects to about 22 more, so a site that size shards its run across CI jobs
+(Plan 5). Ward's node job runs only its fixtures: it took 16.5 minutes on `ubuntu-latest` with the
+450-link page in it, inside its 30 minutes.
 
 **No full cross product.** The first theme in the list is the primary one.
 
@@ -251,10 +262,14 @@ presses and fails as `suite/walk-limit`. Both numbers hold until the full run is
 
 ### Keyboard
 
-A real Tab walk from the top of the page to the end. The initial focus is recorded as stop 0, since
-an open modal starts focused. One macrotask settles after each press, so a handler that moves focus
-in a `setTimeout(0)` is seen. A handler that waits longer is not, and that is in the "does not
-test" list.
+A real Tab walk from the top of the page to the end. The initial focus is recorded as stop 0 only
+when it is inside an open modal, which starts focused. Any other element that holds focus at load (a
+heading a script focused, an `autofocus` field) is no stop: the walk starts from the top, so the
+stops before it are met. To start from the top, the walk focuses a throwaway element at the start of
+`body` and removes it. Elements with a positive `tabindex` come first, as in the browser: when the
+page has one, the throwaway has `tabindex="1"` and stays until Tab has left it. One macrotask
+settles after each press, so a handler that moves focus in a `setTimeout(0)` is seen. A handler
+that waits longer is not, and that is in the "does not test" list.
 
 How the walk ends (spike): `<body>` focused with `document.hasFocus()` false means the walk left the
 page and is complete. `<body>` with `hasFocus()` true means focus was dropped. The same element twice
@@ -262,9 +277,61 @@ with the Tab press `defaultPrevented` means stuck. A stop revisited before the e
 
 **Stuck or cycling is not yet a trap.** WCAG 2.1.2 allows a component that holds focus as long as a
 standard key gets the user out, and its own example is a modal that cycles Tab and closes on
-Escape. So the walk then tries Shift+Tab, Escape and the arrow keys. If one of them moves focus out
-of the cycle, the walk goes on from there and nothing is reported. A page that opens with a modal
-passes this way. Only when all of them fail is it `keyboard/trap`.
+Escape. So the walk then tries Shift+Tab, Escape, Escape then Tab (an editor that takes Tab lets go
+of it right after Escape), and the arrow keys. If one of them moves focus out of the cycle, the walk
+goes on from there and nothing is reported. Only when all of them fail is it `keyboard/trap`.
+
+**A component only Shift+Tab leaves** is not a trap either, as WCAG 2.1.2 reads. Going on from
+where Shift+Tab lands would walk the page backward, so the walk focuses the first focusable element
+after the component in DOM order that takes focus and goes on from there, and the stops after it are
+still checked. An `inert` element is passed over, and so is one that leaves focus where it was or
+sends it back to a stop the walk has met, such as the sentinel after a widget. One that lets go of
+focus as it arrives is `keyboard/focus-dropped`, as it is under Tab, and the jump goes on to the
+next. The jump is written to the test's log.
+
+**A modal that opens with the page.** Its focused element is stop 0. Any key that gets the walk out
+of a set holding stop 0 starts the walk over from the top of the page, and so does Escape that
+drops focus to `<body>` (with `hasFocus()` true) from a set inside an open modal. That is a
+restart, not `keyboard/focus-dropped`. Escape that drops focus from any other set is
+`keyboard/focus-dropped` on the set's first stop. Tab can also leave the page from inside the
+modal. With a native modal (`showModal()`) still open, the page behind it is inert, so the walk
+presses Escape, and starts over if that closed it. With no native modal open, a walk that began at
+stop 0 and has not started over yet does so once, with no key pressed: an `aria-modal` that traps
+nothing, last in the source, would otherwise end the walk with the page never met.
+
+**Every walk starts on a new load.** The route is loaded again before each walk, always, so no walk
+sees what the groups or the walk before it did: the forced-colors walk compares the buttons of a
+dialog the first walk closed. Before a page is left, its URL and its tab stops must be what they
+were when it loaded, unless a group changed it, so a new load does not hide a redirect or late
+content. In the primary theme the last load is left open until it is 5 s old before its tab stops
+are counted for the last time, since no load lives longer than a walk or a few groups. Known limit:
+content that lands later than that passes unseen on a page the walks are done with sooner, and such
+a route needs a `ready` selector. The storage goes back to what the first load started with: cookies, `localStorage` and
+IndexedDB, and `sessionStorage` through an empty document of the same origin before the route
+opens. No script does that on the route itself, where it would run again when a page sends its
+first visit back to itself.
+
+Escape or an arrow key may change the page on purpose (a dialog closes, a widget moves), so when the
+walk pressed anything but Tab or started over, the route is also loaded again before the next group,
+and layout measures the dialog's buttons. Tab alone can change the page too: a button hides itself on
+focus, or a list loads more links as Tab comes near. So the tab stops are counted before and after
+every walk, and a count that differs counts as a change. Content that was still loading looks the
+same, so the first time it happens the page has to come back with the count the group started with,
+and still have it with no key pressed once it is 3 s older than it was when the walk saw the change.
+If it does not, the route fails as `suite/not-ready`. When the test's timeout leaves no time for that
+wait, the route stops with `suite/walk-limit`, which says so. Known limit: content that lands later
+than a change Tab made passes unseen. The keyboard group counts the tab stops around its own resize
+to 320 px, on a page no walk changed in between, so a menu that stays in its narrow form is still
+named.
+
+**Which walk checks what.** In every theme the walk runs at 1280 px with the focus compare and the
+obscured read at each stop. In the primary theme three more passes follow: the skip-link probe,
+once; a second walk at 1280 px in forced colors with the forced-colors compare; and a walk at 320
+px with the obscured read and no compare. The 320 px walk checks every walk rule but the pixel
+compare: `keyboard/trap`, `keyboard/focus-dropped`, `keyboard/positive-tabindex`,
+`keyboard/invisible-stop`, `keyboard/hidden-attribute`, `focus/obscured`, `focus/partly-obscured`
+and `keyboard/order`. A finding with the same rule and target at both widths is one finding whose
+message names both widths.
 
 **Iframes.** While focus is inside an iframe, the page's active element stays the `<iframe>` on
 every press. The walk counts that as one stop and keeps pressing until focus leaves the frame. What
@@ -273,19 +340,19 @@ is inside is not checked (see "does not test"), and a frame that never lets go e
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `keyboard/trap` | WCAG 2.1.2 | the walk is stuck or cycles, and Shift+Tab, Escape and the arrow keys all fail to move focus out |
+| `keyboard/trap` | WCAG 2.1.2 | the walk is stuck or cycles, and Shift+Tab, Escape, Escape then Tab and the arrow keys all fail to move focus out |
 | `keyboard/focus-dropped` | house rule | focus lands on `<body>` in the middle of the walk |
 | `keyboard/positive-tabindex` | house rule | a stop has `tabindex` above 0 |
 | `keyboard/invisible-stop` | house rule | the focused element renders no box |
 | `keyboard/hidden-attribute` | house rule | the focused element or an ancestor has `hidden`, overridden by an author `display` rule |
 | `keyboard/skip-link` | house rule | the first stop links to an in-page target that is missing, or the Tab after Enter lands on a stop before the target |
-| `focus/not-visible` | WCAG 2.4.7 | no pixel of the viewport differs between the focused and the blurred capture (not a text field) |
-| `focus/faint` | house rule | something changes, but under the pixel threshold or only farther than 32 px from the element |
-| `focus/caret-only` | house rule | a text field shows no change besides the caret |
-| `focus/forced-colors` | house rule | no visible change in forced colors, the element's own border left out |
-| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content with an opaque background covers every sample point of the focused element |
+| `focus/not-visible` | WCAG 2.4.7 | no pixel of the viewport differs between the blurred and the focused capture, with the page's own handlers run (not a text field) |
+| `focus/faint` | house rule | something changes, but under the pixel threshold or only farther than 32 px from the element, or a stop covered in part, under the threshold |
+| `focus/caret-only` | house rule | a text field (an input that takes text, a `textarea` or a `contenteditable` element) shows no change besides the caret |
+| `focus/forced-colors` | house rule | no visible change in forced colors, the element's own border left out when it draws no outline |
+| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content with a background color with alpha 1 covers every sample point of the focused element |
 | `focus/partly-obscured` | house rule | it covers some sample points, or covers all of them with a see-through layer (my bar is 2.4.12) |
-| `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen |
+| `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen, as defined under "Order" below |
 
 Why three of these are house rules and not WCAG:
 
@@ -299,26 +366,77 @@ Why three of these are house rules and not WCAG:
 - **`focus/faint`.** WCAG 2.4.7 sets no size, distance or contrast for the indicator. A faint ring
   is a 1.4.11 question, which a pixel count cannot settle.
 
+**The skip-link probe** runs once, after the walk at 1280 px in the primary theme, and only when the
+first stop is a link whose `href` is `#id` and an element with that id exists. A link to an id no
+element has fails without a key press, except `#top` in any case, which HTML reads as the top of the
+page. The probe presses Enter,
+then Tab, then puts the hash back with `history.replaceState` and the scroll position back, so a
+hash router never sees a navigation. A skip link that a `<base href>` points at another path fails
+`keyboard/skip-link` before Enter is pressed. One whose handler loads another document on Enter
+fails the route on its URL. `replaceState` does not reset `:target`, so when the tab stops differ after the probe
+(a `#nav` link that opens a `:target` menu), the route test loads the route again before the next
+check.
+
+**Order.** A stop warns when its box lies wholly above the previous stop's box and does not start
+to its right, or overlaps it vertically and lies wholly to its left. Both are mirrored when the
+document's direction is `rtl`. A footer's next column, up and to the right, does not warn. Stop 0,
+a stop with no box, a stop that is fixed or sticky or follows one that is, a stop that has a
+`tabindex` above 0 or follows one that does (`keyboard/positive-tabindex` reports that cause), and
+the stop after a jump, a restart or an escape key are skipped.
+
 **The focus compare** (spike: 732 tab stops on Varde, three runs, the same 4 flags each time, all one
 real defect):
 
-- Press Tab, capture, `el.blur()`, capture, `el.focus({ preventScroll: true })`. Scroll position was
-  unchanged on all 732 stops.
+- A stop is read up to two times. The first read: press Tab, capture, `el.blur()`, capture,
+  `el.focus({ preventScroll: true })`. Scroll position was unchanged on all 732 stops. A count of 30
+  changed pixels or more passes the stop, and the page's own handlers never ran.
 - Captures are `page.screenshot({ clip })` around the element with a margin. `locator.screenshot()`
   saw 0 pixels of a 2 px outline.
 - Settings that removed false results: animations disabled, caret hidden, the mouse never moved, the
-  selection collapsed (Tab selects a filled input's text), `--disable-lcd-text`.
-- A stop is flagged under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
-  indicator 120. The margin is 8 px and widens to 32 px when the count is 0, for rings with a large
-  offset.
+  selection collapsed (Tab selects a filled input's text), `--disable-lcd-text`. A filled `email`
+  or `number` field has a selection nothing can collapse, so its content box, inside the border and
+  the padding, is left out of the count.
+- The blur and the focus act on the element that holds focus, followed into open shadow roots: on a
+  component without `delegatesFocus`, `host.focus()` gives focus to nothing. During the first read,
+  a capture listener on `window` keeps `blur`, `focusout`, `focus` and `focusin` from the page, so
+  nothing a handler draws counts there.
+- The second read runs only when the first count is under 30, and lets the page's handlers run,
+  since a ring that a script adds on focus and removes on blur (the way React delegates `onFocus`
+  and `onBlur`) stays on through the first one. Its order is: blur, one macrotask, capture blurred,
+  `el.focus({ preventScroll: true })`, one macrotask, capture focused. Its count decides. Blurred
+  comes first on purpose: an error line that a page draws on blur is then in both captures and is
+  not taken for a focus style. A selection that a handler made on focus is collapsed before the
+  focused capture. After the blur nothing should hold focus. When something does before
+  `el.focus()` (a dialog that gives focus back, a handler that sends it to a neighbor), or when
+  focus does not come back to the same element (the page removed it or moved focus), the pair is no
+  evidence: the stop gets no finding, one line in the test's log names the route and the element,
+  and the route is loaded again before the next walk or check. The known cost: a control with no
+  focus style inside a dialog that gives focus back gets the log line and no finding.
+- A stop is flagged when the deciding count is under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
+  indicator 120 on Windows. On `ubuntu-latest` the faintest real indicator changed 98 pixels (a
+  link underline), and a text field with the caret hidden changed 0. Forced colors overrides
+  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px in the
+  first read and 32 px in the second, for rings with a large offset and for a ring on the label of a
+  hidden checkbox, of which 8 px may show a sliver.
+- Before a stop's box is read, the running transitions and animations of the element and of all it
+  sits in are ended. A skip link that slides in is still off screen when Tab's read runs, and the
+  capture ends its transition, so the link would lie outside the clip.
+- Stop 0 is not compared when Tab cannot reach it: a dialog that focuses its own container, with
+  `tabindex="-1"`, or a `<dialog>` that took focus itself. Nobody operates the container, so WCAG
+  2.4.7 asks no focus style of it. An editor or a component with a shadow root counts as reachable
+  with no `tabindex`, though Chromium gives both a `tabIndex` of -1.
 - Nothing is compared against a stored image. Both captures come from the same run on the same
   machine, so font rendering on the CI runner cannot break it.
 - A ring under roughly 1.3:1 contrast reads as no change at the compare threshold and fails as
   `focus/faint`. Underline-only passes.
-- A flagged stop gets one more pair of captures, of the whole viewport, compared exactly with no
-  threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
+- A flagged stop gets one more pair of captures, of the whole viewport, in the second read's order
+  and compared exactly with no threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
   difference makes it `focus/faint`. The build fails either way. The second compare only decides
-  which label is true.
+  which label is true. It can: on `ubuntu-latest`, 2,400 capture pairs of pages where nothing
+  changed (600 of them whole-viewport on Varde) were identical pixel for pixel. A faint ring that
+  pixelmatch's threshold reads as 0 still differs in the exact pair, so it is `focus/faint`.
+- With the caret hidden, a text field (an input that takes text, a `textarea` or a
+  `contenteditable` element) under the threshold is `focus/caret-only`, never `focus/not-visible`.
 
 **Forced colors.** The compare runs once more with `forcedColors: "active"`. A ring made only of
 `box-shadow` vanishes there (1432 changed pixels became 0 in the spike). Three rules keep the pass
@@ -326,16 +444,39 @@ honest: captures use `page.screenshot({ clip })` only; `emulateMedia` is applied
 capture; a sentinel element's computed system color is checked before a capture is trusted. A tall
 screenshot silently drops forced colors for every later capture while `matchMedia` still reports it
 as active (spike). Pixels on the element's own border band are masked out before counting
-(decision 7). A control whose only forced-colors focus style is its own border therefore fails; the
-fix is an outline.
+(decision 7) when the element draws no outline. Chromium's own ring on a default button sits on
+the border band, so masking it always would fail every default-styled button. On `ubuntu-latest`,
+in forced colors, a focus style made of a background change changed 446 pixels, all on the band,
+and 0 outside it; `outline: none` and a box-shadow ring changed 0; a 2 px outline changed 532
+outside the band. Widening the band by 1 px zeroes a link's underline, so the mask stays exact.
+Forced colors also drops after a tall `fullPage` screenshot, which is why every capture is a clip
+and the sentinel is read first. The sentinel sets `forced-color-adjust: auto` on itself: the
+property is inherited, and on a page that opts its root out the sentinel would keep its author
+color and every capture would be a run error. Such a page is judged as it paints. A control whose
+only forced-colors focus style is its own border or background therefore fails; the fix is an
+outline. The forced-colors compare is a second walk at 1280 px in the primary theme; the obscured
+read does not run in it.
 
 **Focus obscured.** Nine sample points per focused element (center, corners, edge midpoints) read
 with `elementFromPoint`. Testing the center alone fails elements that are partly covered, which AA
 allows. `elementFromPoint` returns a transparent layer the same as a solid one, and WCAG 2.4.11 is
-about content that hides the element, so the WCAG label needs an opaque background on the covering
-element or one of its ancestors up to the fixed or sticky box. The walk runs on the page as it
-loads, so everything it meets is content the user did not open: a cookie banner over a focused
-element fails.
+about content that hides the element, so the WCAG label needs a background color with alpha 1 on
+the covering element or one of its ancestors up to the fixed or sticky box, on an element whose own
+box holds the point. A pseudo-element hit-tests as its owner, so a fade drawn below a sticky header
+would otherwise count the header's color. Open shadow roots are followed, both to what is on top at
+a point and up from it, so a banner that a web component draws inside its own root counts. A closed
+root is not seen. A background image
+alone does not earn it: a fade such as `linear-gradient(transparent, #fff)` lets most of the
+element show, so all nine points under an image are `focus/partly-obscured`. On `ubuntu-latest` a
+button under a solid fixed bar read 9 of 9 samples covered with an opaque cover, and under a
+see-through bar 9 of 9 with no opaque cover. The walk runs on the page as it loads, so everything it
+meets is content the user did not open: a cookie banner over a focused element fails. The read runs
+on the walks at 1280 px and at 320 px, on the element that holds focus inside an open shadow root.
+A stop covered at all nine points, by an opaque cover (`focus/obscured`) or a see-through one
+(`focus/partly-obscured`), is not pixel compared, since the captures would see only the cover, and
+its own indicator gets no verdict until the cover moves. A stop covered in part is
+compared with the covering boxes left out of the count; when it is flagged it is `focus/faint`,
+never `focus/not-visible`, since its indicator may lie under the cover.
 
 ### Layout
 
@@ -401,7 +542,7 @@ Automatic on any page with a form.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute |
+| `forms/autocomplete` | house rule | an `email`, `tel` or `password` input has no `autocomplete` attribute, or one that is empty or `on` |
 | `forms/paste-blocked` | house rule | a password field cancels a paste |
 
 Both sit close to a criterion without matching it, so the help text names it. WCAG 1.3.5 covers
@@ -724,10 +865,21 @@ only, and the docs say so.
   the package's own rules, marked automated, partly automated, manual or not tested. It is built
   from one data file, and a test fails when a criterion or a rule id has no row. A list that names
   only what I remembered to leave out cannot back the claim that the package says what it does
-  not test.
-- "What ward-a11y does not test": iframes; closed declarative shadow roots; controls that work only
+  not test. The keyboard rules' rows say that focus inside a shadow root counts as one stop on its
+  host.
+- "What ward-a11y does not test": iframes; closed declarative shadow roots; inside a shadow root,
+  open or closed, the keyboard walk counts one stop on its host, so the parts of a component are not
+  walked one by one (the focus compare and the obscured read act on the element focused inside an
+  open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,
+  since the forced-colors walk reports its compare alone and leaves the walk rules to the first walk;
+  fixed or sticky content that covers a stop in forced colors alone, since the obscured read does not
+  run in that walk;
+  controls that work only
   with a pointer; whether focus order is logical; focus moved by a handler that waits longer than a
-  `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; color as the only
+  `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; a field with no
+  focus style of its own that draws an error on blur and clears it on focus, which passes the focus
+  compare; content that covers a focused element while ignoring the pointer
+  (`pointer-events: none`), or from inside a closed shadow root; color as the only
   signal; whether alt text says the right thing; drag without a single-pointer alternative;
   single-key shortcuts; selected states in forced colors; repeated entry; time limits; the language
   switch while the page is open (`structure/lang` reads the attribute at load); routes in the
@@ -753,7 +905,9 @@ Checked on npm 30.11.2026 and again 03.12.2026, when the plan pinned them.
 | `pixelmatch` | 8.0.0 |
 | `pngjs` | 7.0.0 |
 
-The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Windows.
+The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Windows. The numbers
+measured on `ubuntu-latest` come from run 49273628962, on Playwright 1.65.2, and from the package's
+own runs after it.
 
 `pngjs` 7.0.0 is from 20.02.2023 and still the latest version, which is past my three-year mark
 for a dependency. I accept it: `pixelmatch` 8.0.0 depends on it anyway, and it only decodes
@@ -789,17 +943,7 @@ screenshots the package took itself.
 
 The plan proves these with a failing test first, before anything is built on them.
 
-- Everything measured in the spikes on Linux, where CI runs. The pixel thresholds were measured on
-  Windows.
-- How long the full run takes on Varde on `ubuntu-latest`, in minutes, against the 30 minutes
-  Ward's node job has for the whole contract. The 120 s test timeout and the 500-press cap are set
-  from that number.
-- That two viewport captures of a page where nothing changed are identical pixel for pixel. The
-  `focus/not-visible` label rests on it. If they are not, a stop with no indicator is reported as
-  `focus/faint`: still a failure, under the weaker label, and never a false WCAG claim.
-- Telling an opaque covering layer from a see-through one by its computed background.
 - The recorder's handling of shadow roots, and that the log survives the poll loop under load.
-- Border-band masking in the forced-colors compare, and its threshold.
 - How the whole-run checks fail the run on Playwright 1.65.1: global teardown first, a last project
   that depends on the others as the fallback.
 - The package's type declarations checked from a consumer, and the HTML report with the attachments.

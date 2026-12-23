@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Skip link, pass</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Hopp til innhold</a>
+    <nav><a href="/">Forside</a> <a href="/om">Om oss</a></nav>
+    <main id="main">
+      <h1>Innhold</h1>
+      <p style="height: 1200px">Lang tekst.</p>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Partly obscured, fail</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: rgba(208, 212, 220, 0.5); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+  </body>
+</html>

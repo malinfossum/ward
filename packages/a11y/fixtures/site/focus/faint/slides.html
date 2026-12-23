@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Faint, links that slide in</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      a { color: #8ab4f8; }
+      .skip { position: absolute; left: 16px; top: -100px; padding: 8px; transition: top 0.3s; }
+      .skip:focus { top: 0; }
+      .drop { position: absolute; left: 240px; top: 0; padding: 8px; transform: translateY(-300%); transition: transform 0.3s; }
+      .drop:focus { transform: none; }
+      main { padding-top: 80px; }
+    </style>
+  </head>
+  <body>
+    <a id="skip" class="skip" href="#main">Til innholdet</a>
+    <a id="drop" class="drop" href="/meny">Til menyen</a>
+    <main id="main">
+      <h1>Innhold</h1>
+      <p><a href="/om">Om oss</a></p>
+    </main>
+  </body>
+</html>

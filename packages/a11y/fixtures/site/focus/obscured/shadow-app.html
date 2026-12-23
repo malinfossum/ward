@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, a whole app in one shadow root</title>
+    <style>
+      body { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <app-root id="app"></app-root>
+    <script>
+      document.querySelector("#app").attachShadow({ mode: "open" }).innerHTML = `
+        <style>
+          h1 { margin: 0; height: 40px; }
+          main { padding-bottom: 160px; }
+          .gap { height: 600px; margin: 0; }
+          #banner { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: #d0d4dc; }
+        </style>
+        <main>
+          <h1>Forside</h1>
+          <p class="gap">Tekst.</p>
+          <p><a href="/om">Om oss</a></p>
+        </main>
+        <div id="banner"><button type="button">Godta</button></div>`;
+    </script>
+  </body>
+</html>

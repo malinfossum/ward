@@ -9,7 +9,7 @@ import {
   registerRecord,
 } from "../src/guard.ts";
 
-const at: RecordAt = { configDir: "/repo", project: "dark-nb", where: "/about" };
+const at: RecordAt = { configDir: "/repo", project: "dark-nb", where: "/about", repeat: 0 };
 
 test("a test is guarded from enterGuard until leaveGuard, and no other test is", () => {
   enterGuard("t1");

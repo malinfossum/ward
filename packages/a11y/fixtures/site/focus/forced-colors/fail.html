@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Forced colors, fail</title>
+    <style>
+      /* A ring made of box-shadow, which forced colors drop. */
+      #save:focus-visible { outline: none; box-shadow: 0 0 0 3px #0b57d0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>

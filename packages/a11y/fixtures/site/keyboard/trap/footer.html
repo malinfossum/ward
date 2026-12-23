@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, a dialog at load that hands focus to the footer</title></head>
+  <body>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #111; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </div>
+    <main>
+      <h1>Forside</h1>
+      <p><a id="first" href="/">Forside</a> <a id="second" href="/om">Om oss</a></p>
+    </main>
+    <footer><a id="settings" href="/cookies">Innstillinger for informasjonskapsler</a></footer>
+    <script>
+      // A cookie dialog that opens with the page, holds focus and cycles Tab.
+      // Escape closes it and hands focus to the settings link in the footer.
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          document.querySelector("#settings").focus();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>
+  </body>
+</html>

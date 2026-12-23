@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, an aria-modal banner last in body that traps nothing</title></head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p><a id="early" href="/om" tabindex="3">Om oss</a></p>
+    </main>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </div>
+    <script>
+      document.querySelector("#accept").focus();
+    </script>
+  </body>
+</html>

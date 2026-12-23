@@ -72,6 +72,11 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "the theme not following": ["fixtures/variants.mjs", 'name: "theme-ignored"'],
   "suite/not-found": ["fixtures/variants.mjs", 'name: "not-found"'],
   "suite/not-ready": ["e2e/ready.spec.ts", "suite\\/not-ready"],
+  "suite/walk-limit": ["e2e/keyboard.spec.ts", "suite\\/walk-limit"],
+  "a client redirect that lands during a check group": [
+    "fixtures/variants.mjs",
+    'name: "redirect-during-walk"',
+  ],
   "the fixture under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config"'],
   "the suite under a foreign config": ["fixtures/variants.mjs", 'name: "foreign-config-suite"'],
   "axe: a tagged rule fails as WCAG with its criterion": [
@@ -132,6 +137,14 @@ const GUARDS: Record<string, [file: string, text: string]> = {
   "a route test that runs again after a failure": [
     "fixtures/variants.mjs",
     'name: "suite-retries"',
+  ],
+  "a repeat that writes over another repeat's record": [
+    "fixtures/variants.mjs",
+    'name: "repeat-swallowed"',
+  ],
+  "suite/walk-limit in a consumer run, with no entry to paste": [
+    "fixtures/variants.mjs",
+    'name: "walk-limit"',
   ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",

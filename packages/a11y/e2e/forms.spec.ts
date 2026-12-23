@@ -254,3 +254,15 @@ test("a paste block next to a focus handler that trims another field is caught",
     ["forms/paste-blocked", "#password"],
   ]);
 });
+
+test("a missing, empty or on autocomplete fails, and the message says which", async ({ page }) => {
+  const findings = await formsOn(page, "/forms/autocomplete/fail");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["forms/autocomplete", "#email"],
+    ["forms/autocomplete", "#tel"],
+    ["forms/autocomplete", "#password"],
+  ]);
+  expect(findings[0]?.message).toContain("has no autocomplete attribute");
+  expect(findings[1]?.message).toContain("has an empty autocomplete attribute");
+  expect(findings[2]?.message).toContain('has autocomplete="on", which names no token');
+});

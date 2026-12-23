@@ -1,6 +1,7 @@
 // Each variant is the consumer fixture with a few files changed, the exit code
 // the run must end with and what its output must hold. scripts/consumer.mjs
 // runs them one after another.
+import { WALK_LIMIT } from "../src/checks/keyboard.ts";
 
 const THEME =
   '<script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "dark";</script>';
@@ -108,9 +109,9 @@ const RESPONSIVE_DEBOUNCED = page({
 });
 
 // A header that swaps its links for a menu button the first time the screen
-// is narrow and never swaps back. The layout checks resize the page and put
-// the size back, and the route ends with fewer tab stops than it started
-// with. That is the resize, not a page that was still loading.
+// is narrow and never swaps back. The keyboard walk at 320 px is the first
+// resize, and the route ends with fewer tab stops than it started with. That
+// is the keyboard group's resize, not a page that was still loading.
 const RESIZE_STICKS = page({
   title: "Forside",
   head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
@@ -121,6 +122,179 @@ const RESIZE_STICKS = page({
         if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
       });
     </script>`,
+});
+
+// A button whose focus style is taken away and nothing put in its place.
+const NO_FOCUS_STYLE = page({
+  body: '<main><h1>Om</h1><p><button id="quiet" type="button" style="outline: none; min-width: 44px; min-height: 44px">Lagre</button></p></main>',
+});
+
+// A button that cancels Tab, Shift+Tab, Escape and the arrow keys: focus
+// that reaches it never leaves.
+const TRAP = page({
+  body: `<main><h1>Om</h1><p><button id="trap" type="button" style="min-width: 44px; min-height: 44px">Fanget</button></p></main>
+    <script>
+      document.querySelector("#trap").addEventListener("keydown", (event) => {
+        if (["Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) event.preventDefault();
+      });
+    </script>`,
+});
+
+// One link more than the walk presses Tab, so the walk reaches its cap
+// before it leaves the page.
+const PAST_THE_CAP = page({
+  body: `<main><h1>Om</h1><ul>${Array.from(
+    { length: WALK_LIMIT + 1 },
+    (_, index) =>
+      `<li><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px">Lenke ${index + 1}</a></li>`,
+  ).join("")}</ul></main>`,
+});
+
+// The cookie dialog of MODAL_AT_LOAD over the header of RESIZE_STICKS
+// (stress test B7). Every walk closes the dialog with Escape, so the route is
+// loaded again after each one, and the keyboard group's own count around its
+// resize must still name the header that stays in its narrow form.
+const MODAL_RESIZE_STICKS = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"><a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a></header>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+    </div>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      matchMedia("(max-width: 767px)").addEventListener("change", (event) => {
+        if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
+      });
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// A client router that sends the page on at the first key press. Nothing
+// before the keyboard group presses a key, so the redirect lands while the
+// walk reads the page: the route must fail in my words, naming the group,
+// never with Playwright's context error.
+const REDIRECT_ON_KEY = page({
+  body: `<main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>addEventListener("keydown", () => location.replace("/"), { once: true });</script>`,
+});
+
+// A cookie dialog that opens with the page, holds focus, cycles Tab and
+// closes on Escape. The keyboard walk closes it and starts over, and the
+// route test loads the page again before layout: the route must pass, never
+// fail as suite/not-ready.
+const MODAL_AT_LOAD = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// The same dialog with a 20 px close button whose only focus style is a
+// box-shadow (stress test A3). The walk closes the dialog, so only the
+// reloads let the forced-colors walk compare the button and layout measure
+// it: the route must fail with focus/forced-colors and layout/target-44 on it.
+const MODAL_SMALL_TARGET = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+      <button id="small" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+      <style>#small:focus-visible { outline: none; box-shadow: 0 0 0 3px #fff; }</style>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// The same dialog with its 20 px close button, remembering in localStorage
+// that Escape closed it, as many cookie banners do. Only the storage put back
+// before the reload opens it again for layout: the route must fail with
+// layout/target-44 on the button.
+const MODAL_REMEMBERED = page({
+  body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+      <button id="close" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+    </div>
+    <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
+    <script>
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      if (localStorage.getItem("consent-closed")) consent.remove();
+      else choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          localStorage.setItem("consent-closed", "1");
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+    </script>`,
+});
+
+// A skip link to a menu that #nav:target opens. Enter opens it, and putting
+// the URL back with replaceState does not close it, so the page has two more
+// tab stops after the probe: the route must pass, never fail as
+// suite/not-ready.
+const SKIP_TARGET_MENU = page({
+  head: `${THEME}<style>.skip { position: absolute; left: -10000px; } .skip:focus { position: static; } #nav { display: none; } #nav:target { display: block; } a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; }</style>`,
+  body: `<a class="skip" href="#nav">Meny</a>
+    <nav id="nav" aria-label="Meny"><a href="/">Forside</a> <a href="/about">Om</a></nav>
+    <main><h1>Om</h1><p><a href="/">Forside</a></p></main>`,
 });
 
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
@@ -581,6 +755,60 @@ defineSuite((title, body) =>
     ],
   },
   {
+    // Every route test twice, as --repeat-each 2 runs it. Each repeat keeps
+    // its own record, and the whole-run checks read a route once.
+    name: "repeat-each",
+    args: ["--repeat-each", "2"],
+    env: { CI: "1" },
+    exit: 0,
+    output: [/\b20 passed\b/],
+    absent: [/structure\/title-duplicate/, /whole-run checks/, /route tests? passed while/],
+  },
+  {
+    // Two repeats of one route, one after the other in one worker: the
+    // first throws and the suite file swallows it, the second passes. With
+    // one record for both, the second wrote over the first and the run
+    // passed.
+    name: "repeat-swallowed",
+    args: [
+      "--repeat-each",
+      "2",
+      "--workers",
+      "1",
+      "--project",
+      "dark-nb",
+      "--grep",
+      "a11y:nb /about",
+    ],
+    files: {
+      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) =>
+  test(title, async ({ page }, testInfo) => {
+    if (testInfo.repeatEachIndex === 0) {
+      await page.addInitScript(() => {
+        document.addEventListener("DOMContentLoaded", () => {
+          document.querySelector("main")?.insertAdjacentHTML("beforeend", "<h3>Hopper over h2</h3>");
+        });
+      });
+    }
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }),
+);
+`,
+    },
+    exit: 1,
+    output: [
+      /\b2 passed\b/,
+      /1 route test passed while the route threw or was still running/,
+      /The first is \/about in dark-nb\./,
+    ],
+  },
+  {
     // Playwright starts the web server before the global setup, and the
     // fixture's server crashes on a missing folder the way vite preview does.
     name: "build-missing",
@@ -610,8 +838,105 @@ defineSuite((title, body) =>
     files: { "site/index.html": RESIZE_STICKS },
     exit: 1,
     output: [
-      /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
+      /suite\/not-ready: \/ had 3 tab stops before the keyboard check resized it to 320 px and 1 after it put the size back/,
     ],
-    absent: [/Add a ready selector/],
+    absent: [/when its checks started/, /before the layout check/],
+  },
+  {
+    name: "redirect-during-walk",
+    files: { "site/about/index.html": REDIRECT_ON_KEY },
+    exit: 1,
+    output: [
+      /ward-a11y: \/about ended on \/ while the keyboard check ran\. A listed route must stay on its own URL\./,
+    ],
+    absent: [/Execution context was destroyed/],
+  },
+  {
+    name: "modal-at-load",
+    files: { "site/about/index.html": MODAL_AT_LOAD },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "modal-small-target",
+    files: { "site/about/index.html": MODAL_SMALL_TARGET },
+    exit: 1,
+    output: [
+      /house rule {2}layout\/target-44 {2}#small/,
+      /house rule {2}focus\/forced-colors {2}#small/,
+    ],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "modal-remembered",
+    files: { "site/about/index.html": MODAL_REMEMBERED },
+    exit: 1,
+    output: [/house rule {2}layout\/target-44 {2}#close/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    name: "skip-link-target-menu",
+    files: { "site/about/index.html": SKIP_TARGET_MENU },
+    exit: 0,
+    output: [/\b10 passed\b/],
+    absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    // 5 tab stops at load: the header's three links and the dialog's two
+    // buttons. After the resize the header holds one button: 3.
+    name: "modal-resize-sticks",
+    files: { "site/index.html": MODAL_RESIZE_STICKS },
+    exit: 1,
+    output: [
+      /suite\/not-ready: \/ had 5 tab stops before the keyboard check resized it to 320 px and 3 after it put the size back/,
+    ],
+    absent: [/when its checks started/, /before the layout check/, /keyboard\/trap/],
+  },
+  {
+    // The WCAG 2.4.7 failure through the whole path: the finding, the label
+    // and the entry ready to paste. In the primary theme the same button
+    // shows nothing in forced colors either.
+    name: "focus-not-visible",
+    files: { "site/about/index.html": NO_FOCUS_STYLE },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 2 findings not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.4\.7 {2}focus\/not-visible {2}#quiet/,
+      /house rule {2}focus\/forced-colors {2}#quiet/,
+      /"rule": "focus\/not-visible"/,
+      /"target": "#quiet"/,
+      /"reason": ""/,
+    ],
+    absent: [/focus\/faint/, /suite\/walk-limit/],
+  },
+  {
+    // Stuck on one button, and no escape key moves focus out: a trap at
+    // 1280 px and at 320 px is one finding that names both widths.
+    name: "keyboard-trap",
+    files: { "site/about/index.html": TRAP },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.1\.2 {2}keyboard\/trap {2}#trap/,
+      /at 1280 px and at 320 px/,
+      /"rule": "keyboard\/trap"/,
+    ],
+    absent: [/suite\/walk-limit/, /keyboard\/focus-dropped/, /suite\/not-ready/],
+  },
+  {
+    // A walk that reaches its cap is a run error: no finding, no entry to
+    // paste. One theme, so the run holds one capped walk; its time is the
+    // closest a variant Ward keeps comes to the 120 s timeout.
+    name: "walk-limit",
+    files: {
+      "site/about/index.html": PAST_THE_CAP,
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+    },
+    exit: 1,
+    output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
+    absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
   },
 ];

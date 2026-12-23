@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, a ring a script adds on focus and removes on blur</title>
+    <style>
+      button:focus, input:focus { outline: none; }
+      /* Outlines, so forced colors keep them. */
+      .ring, .ring:focus { outline: 2px solid #1a56db; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <div id="wrapper">
+        <p><button id="js" type="button">Lagre</button></p>
+        <p><label for="text">Sted</label> <input id="text" type="text" value="kart"></p>
+      </div>
+    </main>
+    <script>
+      // The way React delegates onFocus and onBlur to a wrapper.
+      const wrapper = document.querySelector("#wrapper");
+      wrapper.addEventListener("focusin", (event) => {
+        if (event.target.matches(":focus-visible")) event.target.classList.add("ring");
+      });
+      wrapper.addEventListener("focusout", (event) => event.target.classList.remove("ring"));
+    </script>
+  </body>
+</html>

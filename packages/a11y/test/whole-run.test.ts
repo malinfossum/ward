@@ -4,7 +4,7 @@ import { type BaselineEntry, entryKey } from "../src/baseline.ts";
 import type { ExpectedRoute } from "../src/options.ts";
 import type { RunRecord } from "../src/records.ts";
 import { RULES } from "../src/rules.ts";
-import { duplicateTitles, guardErrors, wholeRun } from "../src/wholeRun.ts";
+import { duplicateTitles, guardErrors, mergeRepeats, wholeRun } from "../src/wholeRun.ts";
 
 const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   project: "dark-nb",
@@ -20,6 +20,7 @@ const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   finished: true,
   guarded: true,
   threw: false,
+  repeat: 0,
   ...over,
 });
 
@@ -304,4 +305,59 @@ test("a guard error never starts a line with ::", () => {
       text,
     );
   }
+});
+
+// complete, with every route run twice, as --repeat-each 2 does.
+const twice = complete.flatMap((run) => [run, { ...run, repeat: 1 }]);
+
+test("two repeats of a route are one route: a clean run stays clean, with no duplicate title", () => {
+  assert.deepEqual(wholeRun({ expected, records: twice, entries: [], ci: true }), {
+    errors: [],
+    notes: [],
+  });
+  assert.deepEqual(duplicateTitles(mergeRepeats(twice)), []);
+  assert.equal(mergeRepeats(twice).length, complete.length);
+});
+
+test("merged repeats keep the first repeat's title and the union of what ran and matched", () => {
+  const key = entryKey(entry());
+  const [merged] = mergeRepeats([
+    record({ where: "/about", title: "Om", ran: ["structure/main"], repeat: 1, matched: [key] }),
+    record({ where: "/about", title: "Om oss", ran: ["structure/one-h1"], repeat: 0 }),
+  ]);
+  assert.equal(merged?.title, "Om oss");
+  assert.deepEqual(merged?.ran.toSorted(), ["structure/main", "structure/one-h1"]);
+  assert.deepEqual(merged?.matched, [key]);
+});
+
+test("an entry matched in one repeat only is not stale", () => {
+  const records = twice.map((run) =>
+    run.project === "light-nb" && run.where === "/about" && run.repeat === 1
+      ? { ...run, matched: [entryKey(entry())] }
+      : run,
+  );
+  assert.deepEqual(wholeRun({ expected, records, entries: [entry()], ci: true }).errors, []);
+});
+
+test("a repeat that did not finish stops the whole-run checks, though the other repeat did", () => {
+  const records = twice.map((run) =>
+    run.where === "/about" && run.project === "dark-nb" && run.repeat === 1
+      ? { ...run, finished: false }
+      : run,
+  );
+  const result = wholeRun({ expected, records, entries: [entry()], ci: true });
+  assert.deepEqual(result.errors, []);
+  assert.match(result.notes[0] ?? "", /1 route test did not finish/);
+});
+
+test("the guard reads every repeat: a swallowed error in one repeat fails the run", () => {
+  const records = twice.map((run) =>
+    run.where === "/about" && run.project === "dark-nb" && run.repeat === 0
+      ? { ...run, threw: true, status: "passed" }
+      : run,
+  );
+  const { errors } = wholeRun({ expected, records, entries: [], ci: true });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
+  assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
 });

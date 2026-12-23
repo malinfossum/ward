@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus not visible, controls a dialog focuses at load</title>
+    <style>
+      #draft:focus { outline: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Meldinger</h1>
+      <p><a id="after" href="/">Forside</a></p>
+    </main>
+    <div id="dialog" role="dialog" aria-modal="true" aria-label="Ny melding">
+      <div id="draft" contenteditable="true" role="textbox" aria-label="Melding">Hei</div>
+      <x-button id="send"></x-button>
+    </div>
+    <script>
+      // A dialog that cycles Tab between an editor and a button in a shadow
+      // root, and closes on Escape. ?focus= names the control it focuses
+      // as the page loads. Neither has a tabindex attribute or a focus style.
+      customElements.define(
+        "x-button",
+        class extends HTMLElement {
+          connectedCallback() {
+            this.attachShadow({ mode: "open" }).innerHTML =
+              '<style>button:focus { outline: none }</style><button type="button">Send</button>';
+          }
+          focus() {
+            this.shadowRoot.querySelector("button").focus();
+          }
+        },
+      );
+      const dialog = document.querySelector("#dialog");
+      const draft = document.querySelector("#draft");
+      const send = document.querySelector("#send");
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") dialog.remove();
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        (document.activeElement === draft ? send : draft).focus();
+      });
+      (location.search === "?focus=send" ? send : draft).focus();
+    </script>
+  </body>
+</html>

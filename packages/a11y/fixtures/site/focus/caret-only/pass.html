@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Caret only, pass</title>
+    <style>
+      input:focus-visible, textarea:focus-visible, [contenteditable]:focus-visible {
+        outline: 2px solid #0b57d0;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <p><label for="q">Søk</label> <input id="q" type="search" value="kart"></p>
+      <p><label for="note">Notat</label> <textarea id="note">Tekst</textarea></p>
+      <div id="draft" contenteditable="true" role="textbox" aria-label="Utkast">Utkast</div>
+    </main>
+  </body>
+</html>

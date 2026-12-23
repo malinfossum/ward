@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Invisible stop, pass</title>
+    <style>
+      .skip { position: absolute; left: -10000px; }
+      .skip:focus { position: static; }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Hopp til innhold</a>
+    <main id="main">
+      <h1>Kart</h1>
+      <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/%3E" width="200" height="100" usemap="#regions" alt="Regioner">
+      <map name="regions">
+        <area id="north" href="/nord" shape="rect" coords="0,0,100,100" alt="Nord">
+        <area id="south" href="/sor" shape="circle" coords="150,50,40" alt="Sør">
+      </map>
+      <details><summary id="more">Mer om kartet</summary><p>Tekst.</p></details>
+      <p><a id="logo" href="/"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E" width="40" height="40" alt="Forside" style="float: left"></a></p>
+      <div style="clear: both"><a id="contents" href="/om" style="display: contents"><span>Om oss</span></a></div>
+    </main>
+  </body>
+</html>

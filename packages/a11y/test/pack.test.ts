@@ -54,8 +54,13 @@ test("every dependency is pinned to an exact version", () => {
   }
 });
 
-test("the two axe packages are the only dependencies, at one version", () => {
-  assert.deepEqual(pkg.dependencies, { "@axe-core/playwright": "4.14.1", "axe-core": "4.14.1" });
+test("the axe packages, pixelmatch and pngjs are the only dependencies, each exact", () => {
+  assert.deepEqual(pkg.dependencies, {
+    "@axe-core/playwright": "4.14.1",
+    "axe-core": "4.14.1",
+    pixelmatch: "8.0.0",
+    pngjs: "7.0.0",
+  });
 });
 
 test("the package's LICENSE is Ward's, byte for byte", () => {

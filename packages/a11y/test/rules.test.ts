@@ -37,7 +37,8 @@ test("a run error names its rule in the message", () => {
   const error = new RunError("suite/not-ready", "the page changed");
   assert.equal(error.rule, "suite/not-ready");
   assert.equal(error.message, "suite/not-ready: the page changed");
-  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready"]);
+  assert.deepEqual([...RUN_ERRORS], ["suite/not-found", "suite/not-ready", "suite/walk-limit"]);
+  assert.equal(canBaseline("suite/walk-limit"), false);
 });
 
 test("oneLine never returns text that starts with a workflow command", () => {
@@ -81,4 +82,57 @@ test("both form rules are house rules that can be listed", () => {
     assert.equal(RULES[rule].label, "house", rule);
     assert.equal(canBaseline(rule), true, rule);
   }
+});
+
+test("keyboard/focus-dropped is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/focus-dropped"].label, "house");
+  assert.equal(canBaseline("keyboard/focus-dropped"), true);
+});
+
+test("keyboard/trap is WCAG 2.1.2 and can be listed", () => {
+  assert.equal(RULES["keyboard/trap"].label, "wcag");
+  assert.equal(RULES["keyboard/trap"].criterion, "2.1.2");
+  assert.equal(canBaseline("keyboard/trap"), true);
+});
+
+test("the per-stop keyboard rules are house rules, and keyboard/order is a warning that cannot be listed", () => {
+  for (const rule of [
+    "keyboard/positive-tabindex",
+    "keyboard/invisible-stop",
+    "keyboard/hidden-attribute",
+  ] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+    assert.equal(canBaseline(rule), true, rule);
+  }
+  assert.equal(RULES["keyboard/order"].label, "warning");
+  assert.equal(canBaseline("keyboard/order"), false);
+});
+
+test("keyboard/skip-link is a house rule that can be listed", () => {
+  assert.equal(RULES["keyboard/skip-link"].label, "house");
+  assert.equal(canBaseline("keyboard/skip-link"), true);
+});
+
+test("focus/not-visible is WCAG 2.4.7, and faint and caret-only are house rules, all listable", () => {
+  assert.equal(RULES["focus/not-visible"].label, "wcag");
+  assert.equal(RULES["focus/not-visible"].criterion, "2.4.7");
+  for (const rule of ["focus/faint", "focus/caret-only"] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+  }
+  for (const rule of ["focus/not-visible", "focus/faint", "focus/caret-only"]) {
+    assert.equal(canBaseline(rule), true, rule);
+  }
+});
+
+test("focus/forced-colors is a house rule that can be listed", () => {
+  assert.equal(RULES["focus/forced-colors"].label, "house");
+  assert.equal(canBaseline("focus/forced-colors"), true);
+});
+
+test("focus/obscured is WCAG 2.4.11 and focus/partly-obscured a house rule, both listable", () => {
+  assert.equal(RULES["focus/obscured"].label, "wcag");
+  assert.equal(RULES["focus/obscured"].criterion, "2.4.11");
+  assert.equal(RULES["focus/partly-obscured"].label, "house");
+  assert.equal(canBaseline("focus/obscured"), true);
+  assert.equal(canBaseline("focus/partly-obscured"), true);
 });

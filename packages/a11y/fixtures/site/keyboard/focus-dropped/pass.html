@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Focus dropped, pass</title></head>
+  <body>
+    <main>
+      <h1>Faner</h1>
+      <p><a href="/">Forside</a></p>
+      <div role="tablist" aria-label="Tema">
+        <button id="tab-1" role="tab" type="button" aria-selected="true" tabindex="0">Mørk</button>
+        <button id="tab-2" role="tab" type="button" aria-selected="false" tabindex="-1">Lys</button>
+        <button id="tab-3" role="tab" type="button" aria-selected="false" tabindex="-1">System</button>
+      </div>
+      <p><a href="/kontakt">Kontakt</a></p>
+    </main>
+    <script>
+      // A roving tabindex: one tab is a stop, and the arrow keys move
+      // between the tabs.
+      const tabs = [...document.querySelectorAll('[role="tab"]')];
+      for (const tab of tabs) {
+        tab.addEventListener("keydown", (event) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+          if (!step) return;
+          event.preventDefault();
+          const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+          for (const other of tabs) {
+            other.tabIndex = other === next ? 0 : -1;
+            other.setAttribute("aria-selected", String(other === next));
+          }
+          next.focus();
+        });
+      }
+    </script>
+  </body>
+</html>

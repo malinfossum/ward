@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RecordAt } from "./guard.ts";
 import type { RouteReport } from "./report.ts";
 
 // What one route test or scenario leaves behind for the checks that need the
@@ -30,6 +31,10 @@ export interface RunRecord extends RouteReport {
   // Which try this was, written with status: 0 on the first. More means the
   // route test ran again after a failure, and a pass then hides it.
   retry?: number;
+  // Which repeat of the route test this is: testInfo.repeatEachIndex, 0
+  // unless the command line set --repeat-each. Each repeat keeps its own
+  // record, so a later repeat never writes over what an earlier one found.
+  repeat: number;
 }
 
 const recordsDir = (configDir: string): string => join(configDir, "a11y-results", ".run");
@@ -45,26 +50,23 @@ function ifExists<T>(read: () => T): T | null {
   }
 }
 
-// A hash, because a scenario's title can hold what a file name cannot.
-function recordFile(configDir: string, project: string, where: string): string {
-  const name = createHash("sha256").update(`${project}\n${where}`).digest("hex");
+// A hash, because a scenario's title can hold what a file name cannot. The
+// repeat is part of it: --repeat-each runs a route more than once in one
+// project, and one file would keep only the repeat that wrote last.
+function recordFile({ configDir, project, where, repeat }: RecordAt): string {
+  const name = createHash("sha256").update(`${project}\n${where}\n${repeat}`).digest("hex");
   return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
 }
 
 export function writeRecord(configDir: string, record: RunRecord): void {
   mkdirSync(recordsDir(configDir), { recursive: true });
-  writeFileSync(recordFile(configDir, record.project, record.where), JSON.stringify(record));
+  writeFileSync(recordFile({ configDir, ...record }), JSON.stringify(record));
 }
 
 // Changes some fields of a record already written. A route that wrote no
 // record never started, so there is nothing to change.
-export function updateRecord(
-  configDir: string,
-  project: string,
-  where: string,
-  change: Partial<RunRecord>,
-): void {
-  const file = recordFile(configDir, project, where);
+export function updateRecord(at: RecordAt, change: Partial<RunRecord>): void {
+  const file = recordFile(at);
   const text = ifExists(() => readFileSync(file, "utf8"));
   if (text === null) return;
   writeFileSync(file, JSON.stringify({ ...(JSON.parse(text) as RunRecord), ...change }));

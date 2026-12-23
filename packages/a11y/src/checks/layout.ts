@@ -202,18 +202,20 @@ export async function withTextSpacing<T>(page: Page, run: () => Promise<T>): Pro
   );
 }
 
-// How content is lost, by axis and kind. Scrolling loses nothing.
+// How content is lost, by axis and kind: the reflow reasons for a box that
+// hides its overflow, and the two kinds that cut off on purpose. The clipping
+// detector counts text, focusable elements and images, so the words say
+// content. lost() drops scrolling before anything reads this.
 const LOSS: Record<string, string> = {
-  "x hidden": "cuts off its text sideways",
-  "y hidden": "cuts off its text at the bottom",
-  "x ellipsis": "ends its text in an ellipsis",
-  "y clamp": "cuts its text off at its line clamp",
+  ...CLIP_REASON,
+  "x ellipsis": "ends its content in an ellipsis",
+  "y clamp": "cuts off its content at its line clamp",
 };
 
 const lost = (clip: Clip): boolean => clip.kind !== "scroll";
 
 // One finding per element a later read clips that the remembered one did
-// not, under one rule. sentence gets how the element loses its text.
+// not, under one rule. sentence gets how the element loses its content.
 function clipFindings(
   where: string,
   after: Clip[],
@@ -252,7 +254,8 @@ export interface Overlap {
 // outside its own braces. The standalone targets under 44 x 44 px at the
 // current viewport.
 function measureTargets(): Target[] {
-  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo } = globalThis.__wardA11y;
+  const { selector, rendered, visuallyHidden, offScreen, clippers, clipTo, outOfSight } =
+    globalThis.__wardA11y;
   const TARGETS =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
   // A link in running text: shown inline, in a block that holds words of its
@@ -302,7 +305,15 @@ function measureTargets(): Target[] {
   };
   const out: Target[] = [];
   for (const el of document.querySelectorAll(TARGETS)) {
+    // outOfSight is also true for an element under an ancestor at opacity 0,
+    // across shadow roots: a control inside a panel that faded out is no
+    // target, though it is still rendered. A custom switch hides its input
+    // in a wrapper at opacity 0 inside a label that shows, and the pointer
+    // hits that label, so a control is left out only when every label of it
+    // is out of sight too. Its own opacity 0 is read by boxOf.
+    const labels = [...((el as Partial<HTMLInputElement>).labels ?? [])];
     if (!rendered(el) || el.matches(":disabled")) continue;
+    if (outOfSight(el) && labels.every(outOfSight)) continue;
     if (el.matches('a[href], [role="link"]') && inRunningText(el)) continue;
     const found = boxOf(el);
     if (!found || found.box.width === 0 || found.box.height === 0 || !shows(found)) continue;
@@ -454,15 +465,21 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
   const spaced = await withTextSpacing(page, read);
   const wideTargets = await page.evaluate(measureTargets);
   const wideOverlaps = await page.evaluate(findOverlaps);
-  const narrow = await atViewport(page, NARROW, async () => ({
-    facts: await page.evaluate(() => {
-      const helpers = globalThis.__wardA11y;
-      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
-    }),
-    targets: await page.evaluate(measureTargets),
-    overlaps: await page.evaluate(findOverlaps),
-  }));
-  const zoomed = await atViewport(page, ZOOM, read);
+  // From 320 px straight to 640 x 360 and back to the size the page had, so
+  // the page settles at 1280 px once and not between the two reads.
+  const { narrow, zoomed } = await atViewport(page, NARROW, async () => {
+    const narrow = {
+      facts: await page.evaluate(() => {
+        const helpers = globalThis.__wardA11y;
+        return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+      }),
+      targets: await page.evaluate(measureTargets),
+      overlaps: await page.evaluate(findOverlaps),
+    };
+    await page.setViewportSize(ZOOM);
+    await settle(page);
+    return { narrow, zoomed: await read() };
+  });
   return [
     ...reflowFindings(ctx.where, narrow.facts),
     ...spacingFindings(ctx.where, spaced),

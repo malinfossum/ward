@@ -19,6 +19,7 @@ const record = (over: Partial<RunRecord> = {}): RunRecord => ({
   finished: false,
   guarded: true,
   threw: false,
+  repeat: 0,
   ...over,
 });
 
@@ -27,8 +28,14 @@ test("updateRecord changes the named fields of the record for that project and r
   try {
     writeRecord(dir, record());
     writeRecord(dir, record({ project: "light-nb" }));
-    updateRecord(dir, "dark-nb", "/about", { threw: true });
-    updateRecord(dir, "dark-nb", "/about", { status: "passed" });
+    updateRecord(
+      { configDir: dir, project: "dark-nb", where: "/about", repeat: 0 },
+      { threw: true },
+    );
+    updateRecord(
+      { configDir: dir, project: "dark-nb", where: "/about", repeat: 0 },
+      { status: "passed" },
+    );
     const byProject = Object.fromEntries(readRecords(dir).map((run) => [run.project, run]));
     assert.deepEqual(byProject["dark-nb"], record({ threw: true, status: "passed" }));
     assert.deepEqual(byProject["light-nb"], record({ project: "light-nb" }));
@@ -40,8 +47,29 @@ test("updateRecord changes the named fields of the record for that project and r
 test("updateRecord for a route that wrote no record does nothing", () => {
   const dir = mkdtempSync(join(tmpdir(), "ward-a11y-records-"));
   try {
-    updateRecord(dir, "dark-nb", "/gone", { threw: true });
+    updateRecord(
+      { configDir: dir, project: "dark-nb", where: "/gone", repeat: 0 },
+      { threw: true },
+    );
     assert.deepEqual(readRecords(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("each repeat of a route keeps its own record, and an update reaches its repeat only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-a11y-records-"));
+  try {
+    writeRecord(dir, record({ repeat: 0 }));
+    writeRecord(dir, record({ repeat: 1 }));
+    updateRecord(
+      { configDir: dir, project: "dark-nb", where: "/about", repeat: 0 },
+      { threw: true },
+    );
+    const byRepeat = Object.fromEntries(readRecords(dir).map((run) => [run.repeat, run]));
+    assert.equal(readRecords(dir).length, 2);
+    assert.deepEqual(byRepeat[0], record({ repeat: 0, threw: true }));
+    assert.deepEqual(byRepeat[1], record({ repeat: 1 }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

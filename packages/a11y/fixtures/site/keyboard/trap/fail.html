@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, fail</title></head>
+  <body>
+    <main>
+      <h1>Kode</h1>
+      <p><a href="/">Forside</a></p>
+      <div id="editor" role="textbox" aria-label="Kode" aria-multiline="true" tabindex="0">let x = 1;</div>
+      <p><a href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // An editor that keeps every key: Tab, Shift+Tab, Escape and the arrows.
+      document.querySelector("#editor").addEventListener("keydown", (event) => {
+        event.preventDefault();
+      });
+    </script>
+  </body>
+</html>

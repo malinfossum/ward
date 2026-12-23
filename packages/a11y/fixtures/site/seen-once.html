@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Seen once</title>
+    <style>
+      a { display: inline-block; min-width: 44px; line-height: 44px; }
+    </style>
+    <script>
+      // A first visit in this tab saves that it was here and loads the page
+      // again in its place.
+      if (sessionStorage.getItem("seen") === null) {
+        sessionStorage.setItem("seen", "yes");
+        location.replace(location.pathname);
+      }
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p><a href="/hjelp">Hjelp</a></p>
+    </main>
+  </body>
+</html>

@@ -65,13 +65,49 @@ export const RULES = {
     title: "No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom",
   },
   "layout/text-overlap": { label: "warning", title: "No two pieces of text overlap" },
+  "keyboard/focus-dropped": {
+    label: "house",
+    title: "Focus never falls back to the page in the middle of the walk",
+  },
+  "keyboard/trap": { label: "wcag", criterion: "2.1.2", title: "Keyboard focus never gets stuck" },
+  "keyboard/positive-tabindex": { label: "house", title: "No tab stop has a tabindex above 0" },
+  "keyboard/invisible-stop": { label: "house", title: "Every tab stop renders a box" },
+  "keyboard/hidden-attribute": {
+    label: "house",
+    title: "No tab stop sits under a hidden attribute that a display rule overrides",
+  },
+  "keyboard/order": { label: "warning", title: "Tab order follows the order on screen" },
+  "keyboard/skip-link": { label: "house", title: "The skip link lands on its target" },
+  "focus/not-visible": {
+    label: "wcag",
+    criterion: "2.4.7",
+    title: "Every tab stop shows that it has focus",
+  },
+  "focus/faint": {
+    label: "house",
+    title: "The focus indicator is large enough and close to its element",
+  },
+  "focus/caret-only": {
+    label: "house",
+    title: "A text field shows more than the caret when it has focus",
+  },
+  "focus/forced-colors": { label: "house", title: "Focus stays visible in forced colors" },
+  "focus/obscured": {
+    label: "wcag",
+    criterion: "2.4.11",
+    title: "No focused element is hidden behind fixed or sticky content",
+  },
+  "focus/partly-obscured": {
+    label: "house",
+    title: "No focused element is partly covered by fixed or sticky content",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
 
 // The run could not check the page properly. These are errors, not findings,
 // and cannot be listed in the baseline.
-export const RUN_ERRORS = ["suite/not-found", "suite/not-ready"] as const;
+export const RUN_ERRORS = ["suite/not-found", "suite/not-ready", "suite/walk-limit"] as const;
 export type RunErrorId = (typeof RUN_ERRORS)[number];
 
 export class RunError extends Error {

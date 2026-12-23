@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head><meta charset="utf-8"><title>Trap, pass</title></head>
+  <body>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #111; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </div>
+    <main>
+      <h1>Kode</h1>
+      <p><a id="before" href="/">Forside</a></p>
+      <div id="editor" role="textbox" aria-label="Kode" aria-multiline="true" tabindex="0">let x = 1;</div>
+      <p><a id="after" href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // A cookie dialog that opens with the page, holds focus, cycles Tab
+      // and closes on Escape.
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
+      });
+      // An editor that keeps Tab for indenting. Shift+Tab leaves it.
+      document.querySelector("#editor").addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && !event.shiftKey) event.preventDefault();
+      });
+    </script>
+  </body>
+</html>

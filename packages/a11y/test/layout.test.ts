@@ -100,7 +100,7 @@ test("text spacing fails what the override newly cuts off, once per element", ()
   );
   assert.match(
     findings[0]?.message ?? "",
-    /cuts off its text sideways and cuts off its text at the bottom/,
+    /cuts off its content sideways and cuts off its content at the bottom/,
   );
 });
 
@@ -110,7 +110,7 @@ test("text that starts to end in an ellipsis under the override counts", () => {
     findings.map((found) => found.target),
     ["#name"],
   );
-  assert.match(findings[0]?.message ?? "", /ends its text in an ellipsis/);
+  assert.match(findings[0]?.message ?? "", /ends its content in an ellipsis/);
 });
 
 test("content that only starts to scroll under the override is not lost", () => {
@@ -189,4 +189,19 @@ test("restoreAfter rethrows the error from the run, not one from the restore aft
   );
   assert.equal(await restoreAfter(async () => 2, restore), 2);
   assert.equal(restored, 2);
+});
+
+test("every kind of loss names content, since a clip can cut off a link or an image", () => {
+  const kinds: [Clip["axis"], Clip["kind"], string][] = [
+    ["x", "hidden", "cuts off its content sideways"],
+    ["y", "hidden", "cuts off its content at the bottom"],
+    ["x", "ellipsis", "ends its content in an ellipsis"],
+    ["y", "clamp", "cuts off its content at its line clamp"],
+  ];
+  for (const [axis, kind, words] of kinds) {
+    const [found] = zoomFindings("/", [clip({ axis, kind })]);
+    const message = found?.message ?? "";
+    assert.ok(message.includes(`this element ${words}.`), message);
+    assert.ok(!message.includes("its text"), message);
+  }
 });

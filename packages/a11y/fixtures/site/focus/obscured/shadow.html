@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, a shadow root</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      x-ring { display: inline-block; }
+      #cookies { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; padding: 16px; box-sizing: border-box; background: #d0d4dc; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><x-ring id="ring"></x-ring></p>
+      <p class="gap">Mer tekst.</p>
+      <p><a id="second" href="/kontakt">Kontakt</a></p>
+    </main>
+    <div id="cookies" role="region" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+    </div>
+    <script>
+      customElements.define(
+        "x-ring",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const root = this.attachShadow({ mode: "open" });
+            const style = document.createElement("style");
+            style.textContent =
+              "button:focus { outline: none; } button:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 20px; }";
+            const button = document.createElement("button");
+            button.id = "inner";
+            button.type = "button";
+            button.textContent = "Om oss";
+            root.append(style, button);
+          }
+        },
+      );
+    </script>
+  </body>
+</html>
