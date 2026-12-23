@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { focusNow, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
+import { focusNow, lasts, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
 import { type Finding, finding } from "../rules.ts";
 import { onBody } from "./focusEnd.ts";
 import type { WaitOptions } from "./routeChange.ts";
@@ -23,8 +23,8 @@ interface FormState {
   onSummary: boolean;
 }
 
-// What each field was tied to before the submit, by the field's id or name:
-// plain text and no elements, so it holds for a field the page renders anew
+// What each field was tied to before the submit, by the field's id, or by its
+// form and name: plain text and no elements, so it holds for a field the page renders anew
 // and for a new page a server answers with.
 type Before = Record<string, { described: string; label: string; marked: boolean }>;
 
@@ -42,6 +42,15 @@ function readForm([after, old]: readonly [number, Before | null]): {
   const tidy = (text: string | null | undefined): string =>
     (text ?? "").replace(/\s+/g, " ").trim();
 
+  // The control a person meets. A library may draw its own checkbox or list
+  // and keep the native one right after it, hidden, for the form's sake. A
+  // hidden field with no such control in front of it is not a field.
+  const DRAWN = `button, ${["checkbox", "switch", "radio", "combobox", "listbox", "textbox", "spinbutton", "slider"].map((role) => `[role="${role}"]`).join(", ")}`;
+  const shownAs = (el: Element): Element | null => {
+    if (!el.closest('[aria-hidden="true"], [inert]')) return el;
+    const drawn = el.previousElementSibling;
+    return drawn?.matches(DRAWN) && !drawn.closest('[aria-hidden="true"], [inert]') ? drawn : null;
+  };
   const group = (el: Element): Element[] => {
     if (!(el instanceof HTMLInputElement) || el.type !== "radio" || el.name === "") return [el];
     return all.filter(
@@ -52,14 +61,21 @@ function readForm([after, old]: readonly [number, Before | null]): {
         other.form === el.form,
     );
   };
+  const drawn = (el: Element): Element[] =>
+    group(el)
+      .map(shownAs)
+      .filter((one) => one !== null);
   // The field, its group and what holds the group: a mark on any of them is
   // a mark on the field.
   const parts = (el: Element): Element[] => {
-    const members = group(el);
+    const members = drawn(el);
     const holder =
       members.length > 1 ? el.closest('fieldset, [role="radiogroup"], [role="group"]') : null;
     return holder ? [...members, holder] : members;
   };
+  // An id is looked up in the shadow root it is written in, or the document.
+  const byId = (from: Element, id: string): Element | null =>
+    id === "" ? null : (from.getRootNode() as Document | ShadowRoot).getElementById(id);
   const marked = (el: Element): boolean =>
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
   const shownText = (el: Element | null): string =>
@@ -69,21 +85,29 @@ function readForm([after, old]: readonly [number, Before | null]): {
     join(
       parts(el).flatMap((one) =>
         ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
-          (one.getAttribute(name) ?? "")
-            .split(/\s+/)
-            .filter((id) => id !== "")
-            .map((id) => shownText(document.getElementById(id))),
+          (one.getAttribute(name) ?? "").split(/\s+/).map((id) => shownText(byId(one, id))),
         ),
       ),
     );
   const label = (el: Element): string =>
     join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
-  const keyOf = (el: Element): string =>
-    el.id !== "" ? `#${el.id}` : ((el as Field).name ?? "") || selector(el);
+  // Two forms may each have a field with the same name.
+  const keyOf = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const { name = "", form = null } = el as Partial<Field>;
+    if (name === "") return selector(el);
+    const twins = all.filter((other) => {
+      const { name: its, form: theirs = null } = other as Partial<Field>;
+      return its === name && theirs === form;
+    });
+    return `${form ? [...document.forms].indexOf(form) : "no form"} ${name} ${twins.indexOf(el)}`;
+  };
 
   const before: Before = {};
   for (const el of all) {
-    before[keyOf(el)] = { described: described(el), label: label(el), marked: marked(el) };
+    const [first] = drawn(el);
+    if (!first) continue;
+    before[keyOf(first)] = { described: described(el), label: label(el), marked: marked(el) };
   }
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) return { before, state };
@@ -96,14 +120,37 @@ function readForm([after, old]: readonly [number, Before | null]): {
       .map((el) => (el as Field).form ?? null)
       .findLast((one) => one !== null) ?? null;
 
-  // In-page links, and the field each one leads to.
-  const leadsTo = (link: Element, field: Element): boolean => {
+  // Where an in-page link leads. A hash that is no valid address leads nowhere.
+  const targetOf = (link: Element): Element | null => {
     const { hash, pathname } = link as HTMLAnchorElement;
-    if (hash.length < 2 || pathname !== location.pathname) return false;
-    const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    if (hash.length < 2 || pathname !== location.pathname) return null;
+    try {
+      return byId(link, decodeURIComponent(hash.slice(1)));
+    } catch {
+      return null;
+    }
+  };
+  const leadsTo = (link: Element, field: Element): boolean => {
+    const target = targetOf(link);
     if (!target) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
     return parts(field).some((one) => one === target || one === label || target.contains(one));
+  };
+  // Whether a link says that this very field is wrong. A link to a box around
+  // several fields does not tell which of them, and neither does one to a
+  // group that carries the mark itself.
+  const blames = (link: Element, field: Element): boolean => {
+    const target = targetOf(link);
+    if (!target || !leadsTo(link, field)) return false;
+    const mine = parts(field);
+    const direct = target instanceof HTMLLabelElement || mine.includes(target);
+    if (direct) return true;
+    const inside = new Set(
+      all
+        .filter((one) => one !== target && target.contains(one))
+        .flatMap((one) => drawn(one)[0] ?? []),
+    );
+    return inside.size === 1 && !marked(target);
   };
   const focus = deepFocus();
   // The summary is the nearest block around the focus that links to a field.
@@ -123,26 +170,29 @@ function readForm([after, old]: readonly [number, Before | null]): {
 
   const seen = new Set<Element>();
   for (const el of all) {
-    const [first = el] = group(el);
-    if (seen.has(first)) continue;
+    const [first] = drawn(el);
+    if (!first || seen.has(first)) continue;
     const invalid =
-      marked(first) ||
-      (form !== null && (first as Field).form === form && first.matches(":invalid")) ||
-      links.some((link) => leadsTo(link, first));
+      marked(el) ||
+      (form !== null && (el as Field).form === form && el.matches(":invalid")) ||
+      links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
     const was = old[keyOf(first)];
-    const text = described(first);
-    // An error text inside the label counts when the label changed. The plain
-    // label of a field ties it to nothing.
+    const text = described(el);
+    // A hint that counts, as "2 of 20" does, changes with the value and is no
+    // error text, so numbers are left out of the compare. An error text inside
+    // the label counts when the label changed. The plain label of a field ties
+    // it to nothing.
+    const words = (one: string): string => one.replace(/\d+/g, "#");
     const fresh =
-      (text !== "" && (was === undefined || was.marked || text !== was.described)) ||
-      (was !== undefined && label(first) !== was.label);
+      (text !== "" && (was === undefined || was.marked || words(text) !== words(was.described))) ||
+      (was !== undefined && words(label(el)) !== words(was.label));
     state.fields.push({
       target: selector(first),
-      marked: marked(first),
+      marked: marked(el),
       tied: fresh ? "error" : text === "" ? "nothing" : "hint",
-      linked: links.some((link) => leadsTo(link, first)),
+      linked: links.some((link) => leadsTo(link, el)),
     });
   }
   state.onSummary = links.length > 0;
@@ -169,12 +219,12 @@ export async function expectFormErrors(
     return (await page.evaluate(readForm, [after, before] as const)).state;
   };
 
-  const good = await poll(timeout, async () => {
+  const isGood = async (): Promise<true | null> => {
     const { fields, onSummary } = await read();
     const fine = fields.every((one) => one.marked && one.tied === "error" && one.linked);
     return onSummary && fields.length > 0 && fine ? true : null;
-  });
-  if (good) return [];
+  };
+  if ((await poll(timeout, isGood)) && (await lasts(page, isGood))) return [];
 
   const { fields, onSummary } = await read();
   if (fields.length === 0) {
@@ -197,7 +247,7 @@ export async function expectFormErrors(
     if (tied !== "error") {
       const why =
         tied === "hint"
-          ? "The text it is tied to is the same as before the submit, so it is a hint and not the error."
+          ? "The text it is tied to is the same as before the submit, numbers aside, so it is a hint and not the error."
           : "Nothing ties it to a text.";
       out.push(
         finding(

@@ -48,7 +48,12 @@ export interface FocusNow {
   onHeading: boolean;
   // Focus moved to where it is now after the mark.
   moved: boolean;
+  // A script put it there: nobody clicked the element, and it is no control or
+  // was not on the page at the mark. That is how a router shows a new view.
+  placed: boolean;
 }
+
+export type FocusSays = "says" | "holds" | "part" | "no";
 
 export interface PageRecorder {
   // Tells one document from the next: a page load starts a new recorder.
@@ -61,10 +66,12 @@ export interface PageRecorder {
   // Whether a person can see this text on the page now.
   shows(text: string): boolean;
   // Whether focus after the mark gives a person this text. "says": focus
-  // moved to it, or into a dialog that holds it. "holds": it is in what has
-  // focus, and nothing makes a screen reader read it: the button that was
-  // clicked and changed its own words, or a container as large as a page.
-  focusSays(after: number, text: string): "says" | "holds" | "no";
+  // moved to it, or into a dialog that has it as a line of its own. "holds":
+  // it is in what has focus, and nothing makes a screen reader read it: the
+  // button that was clicked and changed its own words, or a container as large
+  // as a page. "part": what has focus only mentions it, as "not saved" does
+  // "saved".
+  focusSays(after: number, text: string): FocusSays;
   focusNow(after: number): FocusNow;
   // The elements that had focus at the mark or got it later, oldest first.
   focusedSince(after: number): Element[];
@@ -245,7 +252,20 @@ function pageRecorder(): PageRecorder {
     const inner = childrenOf(node)
       .map((child) => spoken(child, seen))
       .join("");
+    // An icon is an image, and its title is a text of its own.
+    if (node instanceof SVGSVGElement) return ` ${inner} `;
     return /^(?:inline|contents)/.test(display) ? inner : ` ${inner} `;
+  }
+  // Whether something between a node and its region hides the node, by the
+  // same rules as spoken(). What the node itself hides, spoken() tells.
+  function hiddenIn(region: Element, node: Node): boolean {
+    const seen = getComputedStyle(region).visibility === "visible";
+    for (let up = flatParent(node); up && up !== region; up = flatParent(up)) {
+      if (up.matches('[aria-hidden="true"], [inert], script, style, template')) return true;
+      const { display, visibility } = getComputedStyle(up);
+      if (display === "none" || (seen && visibility !== "visible")) return true;
+    }
+    return false;
   }
   const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
   function textOf(region: Element): string {
@@ -407,7 +427,7 @@ function pageRecorder(): PageRecorder {
       const exposed = !region.gone && !region.muted;
       if (exposed) region.exposedText = region.text;
       region.parts = partsOf(el);
-      const wrote = [...(written.get(el) ?? [])];
+      const wrote = [...(written.get(el) ?? [])].filter((node) => !hiddenIn(el, node));
       // Shown by a class, an attribute or a style sheet, wherever it changed.
       const shown = [...region.parts].filter((node) => !before.parts.has(node));
       const nodes = [...new Set([...wrote, ...shown])].filter(
@@ -554,6 +574,8 @@ function pageRecorder(): PageRecorder {
   );
   // What had focus at each mark, by the mark's clock.
   const marks = new Map<number, Element | null>();
+  // The elements on the page at each mark.
+  const present = new Map<number, WeakSet<Element>>();
   addEventListener(
     "focus",
     (event) => {
@@ -573,6 +595,7 @@ function pageRecorder(): PageRecorder {
     const at = seq;
     const el = focusedNow();
     marks.set(at, el);
+    present.set(at, new WeakSet(everything(document)));
     if (el) focused.push({ seq: ++seq, el, held: true, clicked: false });
     return at;
   }
@@ -580,14 +603,20 @@ function pageRecorder(): PageRecorder {
   const focusedSince = (after: number): Element[] =>
     focused.filter((one) => one.seq > after).map((one) => one.el);
 
+  const CONTROL = "a[href], button, input, select, textarea, summary, [contenteditable]";
   function focusNow(after: number): FocusNow {
     const el = focusedNow();
+    const move = focused.findLast((one) => one.seq > after && !one.held && one.el === el);
     return {
       target: el ? nameOf(el) : "body",
       onBody: el === null,
       lost: el === null && focusedSince(after).length > 0,
       onHeading: el?.matches('h1:not([role]), [role="heading"][aria-level="1"]') ?? false,
-      moved: focused.some((one) => one.seq > after && !one.held && one.el === el),
+      moved: move !== undefined,
+      placed:
+        move !== undefined &&
+        !move.clicked &&
+        (!move.el.matches(CONTROL) || !(present.get(after)?.has(move.el) ?? false)),
     };
   }
 
@@ -621,7 +650,30 @@ function pageRecorder(): PageRecorder {
 
   // More than this many characters is a page or a section, and not a message.
   const MESSAGE = 300;
-  function focusSays(after: number, text: string): "says" | "holds" | "no" {
+  const BLOCK = /^(?:block|flow-root|flex|grid|list-item|table)/;
+  const inLine = (node: Node): boolean =>
+    !(node instanceof Element) ||
+    (getComputedStyle(node).display === "inline" &&
+      !everything(node).some((el) => BLOCK.test(getComputedStyle(el).display)));
+  // Whether an element, or one line inside it, is this text and nothing more.
+  // A word inside a sentence is not, so "not saved" never says "saved". The
+  // choices of a list are not read when focus comes to it.
+  function hasLine(el: Element, text: string): boolean {
+    if (el.matches("select, datalist") || !textOf(el).includes(text)) return false;
+    if (textOf(el) === text) return true;
+    let line = "";
+    for (const child of childrenOf(el)) {
+      if (inLine(child)) {
+        line += spoken(child);
+        continue;
+      }
+      if (tidy(line) === text || (child instanceof Element && hasLine(child, text))) return true;
+      line = "";
+    }
+    return tidy(line) === text;
+  }
+
+  function focusSays(after: number, text: string): FocusSays {
     const el = focusedNow();
     if (!el) return "no";
     const before = marks.get(after) ?? null;
@@ -629,18 +681,25 @@ function pageRecorder(): PageRecorder {
     // A dialog reads its name and text when focus comes into it from outside.
     const dialog = el.closest('dialog, [role="dialog"], [role="alertdialog"]');
     const entered = move && dialog && !holds(dialog, before) && !move.clicked;
-    if (entered && textOf(dialog).includes(text)) return "says";
     // What names or describes an element is read with it, also when hidden.
-    const ids = ["aria-labelledby", "aria-describedby", "aria-errormessage"].flatMap((name) =>
-      (el.getAttribute(name) ?? "").split(/\s+/),
-    );
-    const named = [
-      el.getAttribute("aria-label") ?? "",
-      ...ids.map((id) => (id === "" ? "" : (document.getElementById(id)?.textContent ?? ""))),
-    ];
-    const own = textOf(el);
-    if (![own, ...named.map(tidy)].some((one) => one.includes(text))) return "no";
-    return move && !move.clicked && own.length <= MESSAGE ? "says" : "holds";
+    const namesOf = (one: Element): string[] => {
+      const root = one.getRootNode() as Document | ShadowRoot;
+      const byId = ["aria-labelledby", "aria-describedby", "aria-errormessage"].flatMap((name) => {
+        const texts = (one.getAttribute(name) ?? "")
+          .split(/\s+/)
+          .map((id) => (id === "" ? "" : (root.getElementById(id)?.textContent ?? "")));
+        return [...texts, texts.join(" ")];
+      });
+      return [one.getAttribute("aria-label") ?? "", ...byId].map(tidy);
+    };
+    if (entered && (hasLine(dialog, text) || namesOf(dialog).includes(text))) return "says";
+    const own = el.matches("select, datalist") ? "" : textOf(el);
+    const named = namesOf(el);
+    if (hasLine(el, text) || named.includes(text)) {
+      return move && !move.clicked && own.length <= MESSAGE ? "says" : "holds";
+    }
+    const around = entered ? [textOf(dialog), ...namesOf(dialog)] : [];
+    return [own, ...named, ...around].some((one) => one.includes(text)) ? "part" : "no";
   }
 
   return {
@@ -699,6 +758,13 @@ export async function reloadedSince(page: Page, mark: Mark): Promise<boolean> {
 
 export const focusNow = (page: Page, mark: Mark): Promise<FocusNow> =>
   page.evaluate((after) => globalThis.__wardA11yRecorder.focusNow(after), mark.seq);
+
+// Runs a check again a little after it passed. A page that loads its data anew
+// may draw an element again and lose the focus that was just put on it.
+export async function lasts(page: Page, ask: () => Promise<true | null>): Promise<boolean> {
+  await page.waitForTimeout(QUIET_MS);
+  return (await poll(0, ask)) === true;
+}
 
 export const POLL_MS = 50;
 // How long the watch goes on after a match, or after the action when nothing

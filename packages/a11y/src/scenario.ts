@@ -143,7 +143,9 @@ export class Scenario {
       warnings: findings.filter((found) => found.label === "warning"),
       doubled: multi.map(describeEntry),
     };
-    this.#write(report, matched, passed);
+    // A step that was not checked matched nothing, which says nothing about its
+    // baseline entries.
+    this.#write(report, matched, passed && !problem);
     await testInfo.attach(ATTACHMENT, {
       body: JSON.stringify(report),
       contentType: "application/json",

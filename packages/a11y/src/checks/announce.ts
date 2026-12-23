@@ -1,5 +1,14 @@
 import type { Page } from "@playwright/test";
-import { type Heard, PATIENCE_MS, QUIET_MS, says, type Watched, watch } from "../recorder.ts";
+import {
+  type FocusSays,
+  focusNow,
+  type Heard,
+  PATIENCE_MS,
+  QUIET_MS,
+  says,
+  type Watched,
+  watch,
+} from "../recorder.ts";
 import { type Finding, finding, oneLine, plural, type RuleId } from "../rules.ts";
 import { focusLost } from "./focusEnd.ts";
 import type { CheckContext } from "./types.ts";
@@ -23,7 +32,10 @@ const quote = (text: string): string => {
 
 export interface Outcome extends Pick<Watched, "log" | "reloaded" | "shown" | "shownBefore"> {
   // Whether focus gives a person the text (PageRecorder.focusSays).
-  focus: "says" | "holds" | "no";
+  focus: FocusSays;
+  // The action changed the URL in the same document and a script moved focus:
+  // a client router showed a new view.
+  routed: boolean;
 }
 
 // Pure: what one watched action means for the text the scenario expects.
@@ -173,6 +185,16 @@ function unannounced(outcome: Outcome, text: string, where: string): Finding[] {
       ),
     ];
   }
+  if (outcome.shown && !outcome.shownBefore && outcome.routed) {
+    return [
+      finding(
+        "announce/silent",
+        where,
+        "body",
+        `${quote(text)} came with a new view, and focus moved to something else in it, so it is not read by itself. Move focus to the message or announce it.${heard}`,
+      ),
+    ];
+  }
   // Something was read out, in other words, so the status may be exposed.
   const other = outcome.log.some((one) => one.exposed);
   if (outcome.shown && !outcome.shownBefore && !other && outcome.focus === "no") {
@@ -188,11 +210,13 @@ function unannounced(outcome: Outcome, text: string, where: string): Finding[] {
   const seen =
     outcome.focus === "holds"
       ? "is in the element that has focus, which a screen reader does not read again"
-      : outcome.shownBefore
-        ? "was on the page before the action"
-        : outcome.shown
-          ? "shows on the page"
-          : "is not on the page";
+      : outcome.focus === "part"
+        ? "is only a part of what has focus. Write the whole message in the scenario"
+        : outcome.shownBefore
+          ? "was on the page before the action"
+          : outcome.shown
+            ? "shows on the page"
+            : "is not on the page";
   return [
     finding(
       "announce/silent",
@@ -230,13 +254,18 @@ export async function expectAnnouncement(
   const text = tidy(expected);
   if (text === "")
     throw new Error("ward-a11y: a11y.expectAnnouncement() needs the text to expect.");
+  const before = page.url();
   const seen = await watch(page, action, { text, patience: options.timeout ?? PATIENCE_MS });
+  // A new page has a clock of its own, and every focus in it counts.
+  const from = seen.reloaded ? 0 : seen.mark.seq;
   const focus = await page.evaluate(
     ([after, words]) => globalThis.__wardA11yRecorder.focusSays(after, words),
-    [seen.mark.seq, text] as const,
+    [from, text] as const,
   );
+  const routed =
+    !seen.reloaded && page.url() !== before && (await focusNow(page, seen.mark)).placed;
   return [
-    ...announcementFindings({ ...seen, focus }, text, ctx.where, options),
+    ...announcementFindings({ ...seen, focus, routed }, text, ctx.where, options),
     ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark)),
   ];
 }

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { focusNow, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
+import { focusNow, lasts, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
 import { type Finding, finding, oneLine } from "../rules.ts";
 import { onBody } from "./focusEnd.ts";
 import type { CheckContext } from "./types.ts";
@@ -36,11 +36,11 @@ export async function expectRouteChange(
   }
   // An h1 that had focus all along says nothing new: a router may keep the
   // node and change only its text.
-  const landed = await poll(timeout, async () => {
+  const onNewHeading = async (): Promise<true | null> => {
     const { onHeading, moved: came } = await focusNow(page, mark);
     return onHeading && came ? true : null;
-  });
-  if (landed) return [];
+  };
+  if ((await poll(timeout, onNewHeading)) && (await lasts(page, onNewHeading))) return [];
   const focus = await focusNow(page, mark);
   if (focus.onBody) return [onBody(ctx.where, "after the route change")];
   const why = focus.onHeading

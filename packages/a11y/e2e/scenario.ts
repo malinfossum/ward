@@ -16,3 +16,20 @@ export const press = (page: Page, selector: string) => (): Promise<void> =>
 
 export const names = (findings: { rule: string; target: string }[]): string[] =>
   findings.map((found) => `${found.rule} ${found.target}`);
+
+// Opens a page written in the test itself, for a case too small for a file.
+// `more` holds other pages by path.
+export async function show(
+  page: Page,
+  body: string,
+  more: Record<string, string> = {},
+): Promise<void> {
+  const html = (inner: string): string =>
+    `<!doctype html><html lang="nb"><meta charset="utf-8"><title>Side</title><body>${inner}</body></html>`;
+  for (const [path, inner] of Object.entries({ "/side": body, ...more })) {
+    await page.route(`**${path}`, (route) =>
+      route.fulfill({ contentType: "text/html; charset=utf-8", body: html(inner) }),
+    );
+  }
+  await open(page, "/side");
+}

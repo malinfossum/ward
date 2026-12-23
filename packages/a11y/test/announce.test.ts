@@ -29,6 +29,7 @@ const outcome = (over: Partial<Outcome> = {}): Outcome => ({
   shown: false,
   shownBefore: false,
   focus: "no",
+  routed: false,
   ...over,
 });
 const rules = (over: Partial<Outcome>, text = "Lagret"): string[] =>
@@ -108,4 +109,20 @@ test("announce/unexpected is one finding per region, and leaves out what stayed 
     ["#status"],
   );
   assert.match(found[0]?.message ?? "", /2 announcements .*"Lagret", "Igjen"/);
+});
+
+test("text that came with a new view of a client router is never the WCAG label", () => {
+  assert.deepEqual(rules({ shown: true, routed: true }), ["house announce/silent"]);
+  assert.deepEqual(rules({ shown: true, routed: true, focus: "says" }), []);
+});
+
+test("focus on something that only mentions the text is my rule, and the message says so", () => {
+  const [found, ...rest] = announcementFindings(
+    outcome({ shown: true, focus: "part" }),
+    "Lagret",
+    "saves",
+  );
+  assert.deepEqual(rest, []);
+  assert.equal(found?.rule, "announce/silent");
+  assert.match(found?.message ?? "", /only a part of what has focus/);
 });

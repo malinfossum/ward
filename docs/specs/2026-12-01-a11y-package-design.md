@@ -600,6 +600,8 @@ Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>`
 it before: at the start of the step or during it, and for `audit()` at any time since the page
 loaded. Focus that was on `<body>` all along, as on a page that just loaded, is not lost. When a
 route change, a closed dialog or a refused form leaves focus on `<body>`, that is the one finding.
+Those three read focus again 500 ms after it was right, since a page that loads its data anew may
+draw the element again and lose it.
 
 **Route changes.** Focus has to move: an `h1` that had focus before the change and kept it, as when
 a router reuses the node, fails `route/focus`. When the action loads a new document, the browser announces the page and starts
@@ -616,8 +618,10 @@ when the dialog opened, since on another control it may close a tooltip first.
 
 **Fields with an error** are those with `aria-invalid`, those the browser calls `:invalid` in the
 form that was submitted, and those the summary links to. A group of radio buttons is one field. A
-description that says the same as before the submit is a hint and not the error text, and a label
-counts only when the submit changed it.
+description that says the same as before the submit, numbers aside, is a hint and not the error text
+(a counter goes from "0 of 20" to "2 of 20"), and a label counts only when the submit changed it. A
+native field that a library keeps hidden behind its own control is judged as that control. A link to
+a box around several fields links them all and does not say which one is wrong.
 
 The dialog scan is scoped to the dialog because axe's page-level rules fire on the inert background.
 The dialog rules (`dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`)
@@ -636,7 +640,7 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 | Rule | Label | Fails when |
 |---|---|---|
 | `announce/missing` | WCAG 4.1.3 | the action brings the text to the open page, focus does not move to it, and it is never announced |
-| `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page, it is in the element that has focus, or something else was announced |
+| `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page or a new view of a client router, it is in the element that has focus or a part of what that says, or something else was announced |
 | `announce/repeated` | house rule | it is announced more than once (a clear followed by a write counts as one) |
 | `announce/region-late` | house rule | the region did not exist before the action started |
 | `announce/region-prefilled` | house rule | the region was not empty before its first change |
@@ -656,7 +660,8 @@ shows is also exposed to assistive technology, and it leaves out a message that 
 `announce/missing` carries the WCAG label only when the text is visible and unannounced. An action
 with no visible and no announced result breaks my own rule that every action has an audible
 result, and that is `announce/silent`. A message counts as moved to when focus moved
-to an element that says it, or that it names or describes, or into a dialog that holds it. A button
+to an element that says it, or that it names or describes, or into a dialog that says it. It has to
+be the whole text of the element or of one line in it: focus on "Not saved" does not say "saved". A button
 that was clicked and changed its own words does not count, and neither does a container of more than
 300 characters.
 
@@ -684,7 +689,7 @@ clear and is not an announcement.
   removals do not. A region that sets `aria-relevant` gets the warning and is judged by the default.
 - **The text.** `expectAnnouncement` matches the region's full text after the change, whole and with
   its white space collapsed. It is the text a screen reader gets: hidden parts left out, images by
-  their `alt`, a space between blocks. In a region that is not atomic the added part matches too,
+  their `alt`, a space between blocks. A change in a hidden part is no announcement. In a region that is not atomic the added part matches too,
   since that is what is read there: the second toast in a stack is only that toast. When the
   scenario expects the full text and only a part was added, the finding is the `announce/partial`
   warning. Clear, then write once, makes the two equal.

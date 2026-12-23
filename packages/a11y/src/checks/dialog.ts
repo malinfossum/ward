@@ -1,6 +1,14 @@
 import type { JSHandle, Page } from "@playwright/test";
 import { nextFrames } from "../inpage.ts";
-import { focusNow, type Mark, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
+import {
+  focusNow,
+  lasts,
+  type Mark,
+  PATIENCE_MS,
+  poll,
+  reloadedSince,
+  setMark,
+} from "../recorder.ts";
 import { type Finding, finding, oneLine, RunError } from "../rules.ts";
 import { checkAxe } from "./axe.ts";
 import { onBody } from "./focusEnd.ts";
@@ -146,7 +154,12 @@ export async function auditDialog(
 ): Promise<Finding[]> {
   const mark = await setMark(page);
   const before = await page.evaluateHandle(
-    (css) => new Set(globalThis.__wardA11yRecorder.find(css).filter((el) => el.checkVisibility())),
+    (css) =>
+      new Set(
+        globalThis.__wardA11yRecorder
+          .find(css)
+          .filter((el) => el.checkVisibility({ visibilityProperty: true })),
+      ),
     DIALOGS,
   );
   await open();
@@ -214,10 +227,9 @@ export async function auditDialog(
     return out;
   }
   await nextFrames(page);
-  const back = await poll(FOCUS_MS, () =>
-    page.evaluate((el) => (globalThis.__wardA11y.deepFocus() === el ? true : null), opener.el),
-  );
-  if (back) return out;
+  const onOpener = (): Promise<true | null> =>
+    page.evaluate((el) => (globalThis.__wardA11y.deepFocus() === el ? true : null), opener.el);
+  if ((await poll(FOCUS_MS, onOpener)) && (await lasts(page, onOpener))) return out;
   const { onBody: lost, target: at } = await focusNow(page, mark);
   if (lost) {
     out.push(onBody(ctx.where, `after the dialog ${target} closed`));
