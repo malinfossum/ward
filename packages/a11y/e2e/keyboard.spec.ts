@@ -10,6 +10,7 @@ import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers, stopsNow } from "../src/inpage.ts";
 import { assertOnRoute, assertStillReady, waitUntilReady } from "../src/route.ts";
 import { type Finding, RunError } from "../src/rules.ts";
+import { addCyclingSheet } from "./sheet.ts";
 
 const ctx = (): CheckContext => ({ where: "/fixture", lang: "nb", theme: "dark", primary: true });
 
@@ -93,7 +94,6 @@ test("the walk ends when focus leaves the page, with no element left focused and
   const { walk } = await walkOn(page);
   // One Tab per stop, and one more that leaves the page.
   expect(walk.presses).toBe(walk.stops.length + 1);
-  expect(walk.width).toBe(1280);
   expect(
     await page.evaluate(() => [document.activeElement === document.body, scrollX, scrollY]),
   ).toEqual([true, 0, 400]);
@@ -338,15 +338,6 @@ test("a trap no key gets out of ends the walk, with the keys it tried", async ({
     {
       kind: "trap",
       at: [2],
-      tried: [
-        "Shift+Tab",
-        "Escape",
-        "Escape+Tab",
-        "ArrowDown",
-        "ArrowRight",
-        "ArrowUp",
-        "ArrowLeft",
-      ],
     },
   ]);
   const findings = await checkKeyboard(page, ctx());
@@ -511,15 +502,6 @@ test("a cycle no key gets out of is a WCAG trap on its first stop", async ({ pag
     {
       kind: "trap",
       at: [4, 5],
-      tried: [
-        "Shift+Tab",
-        "Escape",
-        "Escape+Tab",
-        "ArrowDown",
-        "ArrowRight",
-        "ArrowUp",
-        "ArrowLeft",
-      ],
     },
   ]);
   const traps = walkFindings(walk, "/fixture").filter((found) => found.rule === "keyboard/trap");
@@ -669,27 +651,9 @@ test("a stop the walk meets twice, before and after a restart, is one finding pe
   page,
 }) => {
   await open(page, "/keyboard/positive-tabindex/fail");
-  // A modal sheet after the button that cycles Tab and hides itself on
-  // Escape, so focus falls back to the page and the walk starts over from
-  // the top. aria-modal makes it a modal: from a set that no modal held, a
-  // drop to the page is keyboard/focus-dropped instead (stress test A6).
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<div id="sheet" role="dialog" aria-modal="true" aria-label="Valg"><button id="one" type="button">En</button> <button id="two" type="button">To</button></div>',
-      );
-    const sheet = document.querySelector<HTMLElement>("#sheet");
-    const buttons = [...document.querySelectorAll<HTMLElement>("#sheet button")];
-    sheet?.addEventListener("keydown", (event) => {
-      if (!(event instanceof KeyboardEvent) || !sheet) return;
-      if (event.key === "Escape") sheet.hidden = true;
-      if (event.key !== "Tab") return;
-      event.preventDefault();
-      buttons.find((button) => button !== document.activeElement)?.focus();
-    });
-  });
+  // Escape hides the sheet, so focus falls back to the page and the walk
+  // starts over from the top.
+  await addCyclingSheet(page);
   const { stops, walk } = await walkOn(page);
   expect(walk.events.map((event) => event.kind)).toEqual(["restarted"]);
   expect(stops.filter((stop) => stop.endsWith("#search"))).toHaveLength(2);

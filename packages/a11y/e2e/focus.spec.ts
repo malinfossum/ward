@@ -13,6 +13,7 @@ import { checkKeyboard, obscuredHook, walkPage } from "../src/checks/keyboard.ts
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
 import type { Finding } from "../src/rules.ts";
+import { addCyclingSheet } from "./sheet.ts";
 
 const ctx = (): CheckContext => ({ where: "/fixture", lang: "nb", theme: "dark", primary: true });
 
@@ -38,6 +39,18 @@ async function comparedForced(page: Page): Promise<string[]> {
 async function compared(page: Page): Promise<string[]> {
   const { findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
   return findings.map((found: Finding) => `${found.rule} ${found.target}`);
+}
+
+// A textarea and a contenteditable with no focus style, at the end of main.
+async function addTextAreas(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
+      );
+  });
 }
 
 const RULES_HERE = [
@@ -124,14 +137,7 @@ test("a textarea and a contenteditable with no focus style are caret-only, never
   page,
 }) => {
   await open(page, "/focus/caret-only/fail");
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
-      );
-  });
+  await addTextAreas(page);
   expect(await compared(page)).toEqual([
     "focus/caret-only #q",
     "focus/caret-only #mail",
@@ -208,27 +214,9 @@ test("an element at the edge of the viewport or partly outside it is compared in
 
 test("a stop the walk meets twice is compared twice and reported once", async ({ page }) => {
   await open(page, "/focus/not-visible/fail");
-  // A modal sheet after the button that cycles Tab and hides itself on
-  // Escape, so the walk starts over from the top and meets the button again.
-  // aria-modal makes it a modal: Escape to <body> restarts the walk only from
-  // a set inside one (stress test A6).
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<div id="sheet" role="dialog" aria-modal="true" aria-label="Valg"><button id="one" type="button">En</button> <button id="two" type="button">To</button></div>',
-      );
-    const sheet = document.querySelector<HTMLElement>("#sheet");
-    const buttons = [...document.querySelectorAll<HTMLElement>("#sheet button")];
-    sheet?.addEventListener("keydown", (event) => {
-      if (!(event instanceof KeyboardEvent) || !sheet) return;
-      if (event.key === "Escape") sheet.hidden = true;
-      if (event.key !== "Tab") return;
-      event.preventDefault();
-      buttons.find((button) => button !== document.activeElement)?.focus();
-    });
-  });
+  // Escape hides the sheet, so the walk starts over from the top and meets
+  // the button again.
+  await addCyclingSheet(page);
   const { walk } = await walkPage(page, "/fixture");
   expect(walk.stops.filter((stop) => stop.target === "#save")).toHaveLength(2);
   // Escape hid the sheet; the group's walk starts with it open again.
@@ -459,14 +447,7 @@ test("a text field in forced colors shows its caret, so it is caret-only there t
   page,
 }) => {
   await open(page, "/focus/caret-only/fail");
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
-      );
-  });
+  await addTextAreas(page);
   expect(await comparedForced(page)).toEqual([
     "focus/caret-only #q",
     "focus/caret-only #mail",

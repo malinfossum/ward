@@ -279,7 +279,7 @@ export async function runRoute(
   } catch (error) {
     // The teardown holds this against the final status: a route test that
     // threw and still passed had its error caught on the way.
-    updateRecord(at.configDir, at.project, at.where, at.repeat, { threw: true });
+    updateRecord(at, { threw: true });
     throw error;
   }
 }

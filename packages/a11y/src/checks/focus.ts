@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { type Box, type Cover, restoreAfter } from "../inpage.ts";
-import { type Finding, finding, oneLine, plural } from "../rules.ts";
+import { type Finding, finding, oneLine, plural, type RuleId } from "../rules.ts";
 import type { Stop, StopHook } from "./keyboard.ts";
 import { type Size, settle, VIEWPORT } from "./layout.ts";
 
@@ -210,18 +210,15 @@ function letThrough(key: string): Promise<void> {
 // hold focus one macrotask after el.focus() (the page removed it or moved
 // focus): the pair is no evidence. A selection a handler made on focus is
 // collapsed again, so its highlight never counts.
-function takeBack(key: string): Promise<boolean> {
+async function takeBack(key: string): Promise<boolean> {
   const { el } = Reflect.get(globalThis, key) as Held;
   const now = globalThis.__wardA11y.deepFocus();
-  if (now !== null && now !== document.body) return Promise.resolve(false);
+  if (now !== null && now !== document.body) return false;
   if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
-  return new Promise((resolve) =>
-    setTimeout(() => {
-      const back = globalThis.__wardA11y.deepFocus() === el;
-      if (back) globalThis.__wardA11y.collapseSelection();
-      resolve(back);
-    }, 0),
-  );
+  await new Promise((done) => setTimeout(done, 0));
+  const back = globalThis.__wardA11y.deepFocus() === el;
+  if (back) globalThis.__wardA11y.collapseSelection();
+  return back;
 }
 
 // Gives the element its focus back without scrolling, and its selection, with
@@ -364,77 +361,69 @@ export async function coverNow(page: Page): Promise<Cover> {
   return page.evaluate(() => globalThis.__wardA11y.coverOf());
 }
 
-// Whether the cover hides the element: all nine points under content that
-// hides what is beneath, which focus/obscured reports as WCAG 2.4.11.
-export function hiddenBy(cover: Cover): boolean {
-  return cover.covered === SAMPLES && cover.opaque;
-}
-
 // Whether a script gave this stop focus at load and Tab never reaches it: a
 // dialog that focuses its own container. Nobody operates it, so WCAG 2.4.7
 // asks no focus style of it, and neither compare reads it.
 const onlyAtLoad = (stop: Stop): boolean => stop.index === 0 && !stop.tabbable;
 
+// What both compares read at a stop: its box, what covers it, and the cover's
+// boxes as holes, since a stop covered in part is compared with the cover left
+// out of the count (stress test B4). Null for a stop neither compare reads: a
+// frame, one with no box, one only a script focused, and one covered at all
+// nine points, which is left to the obscured rules.
+async function comparable(
+  page: Page,
+  stop: Stop,
+): Promise<{ box: Box; cover: Cover; holes: Hole[] } | null> {
+  if (stop.kind !== "element" || stop.box === null || onlyAtLoad(stop)) return null;
+  const cover = await coverNow(page);
+  if (cover.covered === SAMPLES) return null;
+  return { box: stop.box, cover, holes: cover.areas.map((outer) => ({ outer })) };
+}
+
 // The pixel compare at each stop: focused against blurred, in a clip around
 // the element, as readStyle() reads it. Under CHANGED_MIN, a text field is
 // focus/caret-only, and anything else is focus/faint when some pixel of the
-// viewport changes and focus/not-visible when none does. A stop covered at
-// all nine points is left to the obscured rules. A stop covered in part is
-// compared with the cover left out of the count (stress test B4), and when
-// flagged it is focus/faint, never focus/not-visible: its indicator may lie
-// under the cover, and "nothing shows" would be a WCAG claim the compare
+// viewport changes and focus/not-visible when none does. A stop covered in
+// part is focus/faint when flagged, never focus/not-visible: its indicator may
+// lie under the cover, and "nothing shows" would be a WCAG claim the compare
 // cannot make. onLost runs when the page moved focus during a read.
 export function compareHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
-    if (stop.kind !== "element" || stop.box === null || onlyAtLoad(stop)) return [];
-    const cover = await coverNow(page);
-    if (cover.covered === SAMPLES) return [];
-    const holes = cover.areas.map((outer) => ({ outer }));
-    const read = await readStyle(page, stop.box, holes);
+    const at = await comparable(page, stop);
+    if (at === null) return [];
+    const read = await readStyle(page, at.box, at.holes);
     if (read === null) return lost(where, stop.target, onLost);
     const { count, margin } = read;
     if (count >= CHANGED_MIN) return [];
+    const flagged = (rule: RuleId, message: string): Finding[] => [
+      finding(rule, where, stop.target, message),
+    ];
     if (stop.textField) {
-      return [
-        finding(
-          "focus/caret-only",
-          where,
-          stop.target,
-          `With the caret hidden, ${nearby(count, margin)} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline.`,
-        ),
-      ];
+      return flagged(
+        "focus/caret-only",
+        `With the caret hidden, ${nearby(count, margin)} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline.`,
+      );
     }
-    if (cover.covered > 0) {
-      const by = cover.by ?? "fixed content";
-      return [
-        finding(
-          "focus/faint",
-          where,
-          stop.target,
-          `When this ${stop.role} takes focus, ${nearby(count, margin)} outside ${by}, which is fixed or sticky and covers part of it, so its focus indicator is too faint, too far away or under ${by}. Use an outline of at least 2 px in a color that stands out, close to the element, and keep ${by} clear of focus.`,
-        ),
-      ];
+    if (at.cover.covered > 0) {
+      const { by } = at.cover;
+      return flagged(
+        "focus/faint",
+        `When this ${stop.role} takes focus, ${nearby(count, margin)} outside ${by}, which is fixed or sticky and covers part of it, so its focus indicator is too faint, too far away or under ${by}. Use an outline of at least 2 px in a color that stands out, close to the element, and keep ${by} clear of focus.`,
+      );
     }
     const changed = await viewportChanged(page);
     if (changed === null) return lost(where, stop.target, onLost);
     if (changed) {
-      return [
-        finding(
-          "focus/faint",
-          where,
-          stop.target,
-          `When this ${stop.role} takes focus, ${nearby(count, margin)}, though something on the page does, so the focus indicator is too faint or too far away to see. Use an outline of at least 2 px in a color that stands out, close to the element.`,
-        ),
-      ];
+      return flagged(
+        "focus/faint",
+        `When this ${stop.role} takes focus, ${nearby(count, margin)}, though something on the page does, so the focus indicator is too faint or too far away to see. Use an outline of at least 2 px in a color that stands out, close to the element.`,
+      );
     }
-    return [
-      finding(
-        "focus/not-visible",
-        where,
-        stop.target,
-        `This ${stop.role} changes nothing on the page when it takes focus, so nobody can see where focus is. Give it a :focus-visible style, such as an outline.`,
-      ),
-    ];
+    return flagged(
+      "focus/not-visible",
+      `This ${stop.role} changes nothing on the page when it takes focus, so nobody can see where focus is. Give it a :focus-visible style, such as an outline.`,
+    );
   };
 }
 
@@ -498,41 +487,31 @@ async function edgesOf(page: Page): Promise<{
 // focus/forced-colors.
 export function forcedColorsHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
-    if (stop.kind !== "element" || stop.box === null || onlyAtLoad(stop)) return [];
-    const cover = await coverNow(page);
-    // Covered at all nine points: nothing is left to compare.
-    if (cover.covered === SAMPLES) return [];
+    const at = await comparable(page, stop);
+    if (at === null) return [];
     const edges = await edgesOf(page);
     // Inside a shadow root the clip and the band follow the focused element.
-    const box = edges.box ?? stop.box;
+    const box = edges.box ?? at.box;
     const band = { outer: box, inner: insideBand(box, edges.widths) };
-    // Fixed or sticky content over part of it is left out too.
-    const holes: Hole[] = cover.areas.map((outer) => ({ outer }));
-    if (!edges.outline) holes.push(band);
-    const read = await readStyle(page, box, holes);
+    const read = await readStyle(page, box, edges.outline ? at.holes : [...at.holes, band]);
     if (read === null) return lost(where, stop.target, onLost);
     const { count, margin } = read;
     if (count >= CHANGED_MIN) return [];
+    const flagged = (rule: RuleId, message: string): Finding[] => [
+      finding(rule, where, stop.target, message),
+    ];
     // The border is named only when its band was left out.
     const outsideIt = edges.outline ? "" : " outside its border";
     const outsideOwn = edges.outline ? "" : " outside its own border";
     if (stop.textField) {
-      return [
-        finding(
-          "focus/caret-only",
-          where,
-          stop.target,
-          `In forced colors, ${nearby(count, margin)}${outsideIt} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
-        ),
-      ];
+      return flagged(
+        "focus/caret-only",
+        `In forced colors, ${nearby(count, margin)}${outsideIt} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
+      );
     }
-    return [
-      finding(
-        "focus/forced-colors",
-        where,
-        stop.target,
-        `In forced colors, ${nearby(count, margin)}${outsideOwn} when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
-      ),
-    ];
+    return flagged(
+      "focus/forced-colors",
+      `In forced colors, ${nearby(count, margin)}${outsideOwn} when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
+    );
   };
 }

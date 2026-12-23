@@ -94,8 +94,9 @@ export interface Cover {
   covered: number;
   // Every covered point is under content that hides what is beneath it.
   opaque: boolean;
-  // selector() of the first fixed or sticky box that covers a point.
-  by: string | null;
+  // The name of the first fixed or sticky box that covers a point, empty
+  // when none does.
+  by: string;
   // The boxes of the fixed or sticky boxes that cover a point, in whole
   // pixels rounded outward: the compare leaves them out of its count.
   areas: Box[];
@@ -1122,7 +1123,7 @@ function pageHelpers(): PageHelpers {
   function coverOf(): Cover {
     // The compare gave the element its focus back, so a slide starts again.
     finishMotion();
-    const none: Cover = { covered: 0, opaque: false, by: null, areas: [] };
+    const none: Cover = { covered: 0, opaque: false, by: "", areas: [] };
     const el = deepFocus();
     if (!el || el === document.body) return none;
     const box = boxOf(el);

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RecordAt } from "./guard.ts";
 import type { RouteReport } from "./report.ts";
 
 // What one route test or scenario leaves behind for the checks that need the
@@ -52,29 +53,20 @@ function ifExists<T>(read: () => T): T | null {
 // A hash, because a scenario's title can hold what a file name cannot. The
 // repeat is part of it: --repeat-each runs a route more than once in one
 // project, and one file would keep only the repeat that wrote last.
-function recordFile(configDir: string, project: string, where: string, repeat: number): string {
+function recordFile({ configDir, project, where, repeat }: RecordAt): string {
   const name = createHash("sha256").update(`${project}\n${where}\n${repeat}`).digest("hex");
   return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
 }
 
 export function writeRecord(configDir: string, record: RunRecord): void {
   mkdirSync(recordsDir(configDir), { recursive: true });
-  writeFileSync(
-    recordFile(configDir, record.project, record.where, record.repeat),
-    JSON.stringify(record),
-  );
+  writeFileSync(recordFile({ configDir, ...record }), JSON.stringify(record));
 }
 
 // Changes some fields of a record already written. A route that wrote no
 // record never started, so there is nothing to change.
-export function updateRecord(
-  configDir: string,
-  project: string,
-  where: string,
-  repeat: number,
-  change: Partial<RunRecord>,
-): void {
-  const file = recordFile(configDir, project, where, repeat);
+export function updateRecord(at: RecordAt, change: Partial<RunRecord>): void {
+  const file = recordFile(at);
   const text = ifExists(() => readFileSync(file, "utf8"));
   if (text === null) return;
   writeFileSync(file, JSON.stringify({ ...(JSON.parse(text) as RunRecord), ...change }));

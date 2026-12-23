@@ -14,7 +14,7 @@ import {
 } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import type { Box } from "../src/inpage.ts";
-import { finding, RunError } from "../src/rules.ts";
+import { finding, RULES, RunError } from "../src/rules.ts";
 
 const box = (x: number, y: number, width = 100, height = 20): Box => ({ x, y, width, height });
 
@@ -42,7 +42,6 @@ const walkOf = (stops: Stop[], events: WalkEvent[] = [], rtl = false): Walk => (
   stops,
   events,
   presses: stops.length + 1,
-  width: 1280,
   rtl,
 });
 
@@ -152,18 +151,14 @@ test("the keyboard group runs the walk, the compare and the obscured read in eve
   ]);
 });
 
+test("the keyboard group runs every keyboard and focus rule there is in the primary theme", () => {
+  const all = Object.keys(RULES).filter((rule) => /^(keyboard|focus)\//.test(rule));
+  assert.deepEqual([...keyboardRules(ctx(true))].sort(), all.sort());
+});
+
 test("a stuck stop is a WCAG trap on that stop, and a cycle names its first stop", () => {
-  const tried = [
-    "Shift+Tab",
-    "Escape",
-    "Escape+Tab",
-    "ArrowDown",
-    "ArrowRight",
-    "ArrowUp",
-    "ArrowLeft",
-  ];
   const stuck = walkFindings(
-    walkOf([stop(1), stop(2, { role: "text field" })], [{ kind: "trap", at: [2], tried }]),
+    walkOf([stop(1), stop(2, { role: "text field" })], [{ kind: "trap", at: [2] }]),
     "/",
   );
   assert.deepEqual(
@@ -172,10 +167,10 @@ test("a stuck stop is a WCAG trap on that stop, and a cycle names its first stop
   );
   assert.match(
     stuck[0]?.message ?? "",
-    /^Focus gets stuck on this text field: it cancels the Tab key/,
+    /^Focus gets stuck on this text field: it cancels the Tab key, and Shift\+Tab, Escape, Escape then Tab, ArrowDown, ArrowRight, ArrowUp, ArrowLeft all leave focus on it/,
   );
   const cycle = walkFindings(
-    walkOf([stop(1), stop(2), stop(3)], [{ kind: "trap", at: [2, 3], tried }]),
+    walkOf([stop(1), stop(2), stop(3)], [{ kind: "trap", at: [2, 3] }]),
     "/",
   );
   assert.deepEqual(

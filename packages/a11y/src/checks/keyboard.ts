@@ -9,15 +9,8 @@ import {
   stopsNow,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
-import {
-  compareHook,
-  coverNow,
-  forcedColorsHook,
-  hiddenBy,
-  SAMPLES,
-  withForcedColors,
-} from "./focus.ts";
-import { atViewport, NARROW, settle, VIEWPORT } from "./layout.ts";
+import { compareHook, coverNow, forcedColorsHook, SAMPLES, withForcedColors } from "./focus.ts";
+import { atViewport, NARROW, settle } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
 // The most key presses one walk makes before it stops with suite/walk-limit.
@@ -43,8 +36,9 @@ export type WalkEvent =
       key?: string;
       culprit?: { target: string; role: string };
     }
-  // No key moved focus out of these stops, and the walk ended there.
-  | { kind: "trap"; at: number[]; tried: string[] }
+  // None of ESCAPE_KEYS moved focus out of these stops, and the walk ended
+  // there.
+  | { kind: "trap"; at: number[] }
   // This key moved focus out of these stops, and the walk went on.
   | { kind: "escaped"; key: string; at: number[] }
   // Only Shift+Tab left the stop with this index, so the walk moved focus
@@ -58,7 +52,6 @@ export interface Walk {
   stops: Stop[];
   events: WalkEvent[];
   presses: number;
-  width: number;
   // The document's computed direction is right to left.
   rtl: boolean;
 }
@@ -104,25 +97,17 @@ const TOP_MARK = "__wardA11yTopMark";
 async function pressAndRead(page: Page, key: string, previous: number | undefined): Promise<Read> {
   await page.keyboard.press(key);
   return page.evaluate(
-    ({ before, mark }) =>
-      new Promise<Read>((resolve, reject) => {
-        setTimeout(() => {
-          // A read that throws (a client redirect took the helpers away)
-          // fails the call instead of leaving it waiting.
-          try {
-            const helpers = globalThis.__wardA11y;
-            (Reflect.get(globalThis, mark) as Element | undefined)?.remove();
-            Reflect.deleteProperty(globalThis, mark);
-            resolve({
-              stop: helpers.readStop(before),
-              prevented: helpers.keyPrevented(),
-              focused: helpers.lastFocus(),
-            });
-          } catch (error) {
-            reject(error);
-          }
-        }, 0);
-      }),
+    async ({ before, mark }) => {
+      await new Promise((done) => setTimeout(done, 0));
+      const helpers = globalThis.__wardA11y;
+      (Reflect.get(globalThis, mark) as Element | undefined)?.remove();
+      Reflect.deleteProperty(globalThis, mark);
+      return {
+        stop: helpers.readStop(before),
+        prevented: helpers.keyPrevented(),
+        focused: helpers.lastFocus(),
+      };
+    },
     { before: previous, mark: TOP_MARK },
   );
 }
@@ -241,9 +226,9 @@ async function walkFrom(
   let seen = new Map<number, number>();
   // Where in walk.stops the walk last started over.
   let startedAt = 0;
-  // The trap sets the walk got out of, by serial id. Meeting one again, it
-  // jumps past without pressing the keys again.
-  const escaped: number[][] = [];
+  // The stops of the trap sets the walk got out of, by serial id. Meeting one
+  // again, it jumps past without pressing the keys again.
+  const escaped = new Set<number>();
   // How many presses in a row focus stayed on the last stop.
   let held = 0;
 
@@ -287,20 +272,14 @@ async function walkFrom(
     for (let to = await after(from.id); to !== null; to = await after(to)) {
       if (ids.includes(to)) continue;
       const read = await page.evaluate(
-        ({ id, before }) =>
-          new Promise<StopRead | null>((resolve, reject) => {
-            const el = globalThis.__wardA11y.byId(id) as HTMLElement | null;
-            const was = document.activeElement;
-            el?.focus();
-            setTimeout(() => {
-              const now = document.activeElement;
-              try {
-                resolve(now === was && now !== el ? null : globalThis.__wardA11y.readStop(before));
-              } catch (error) {
-                reject(error);
-              }
-            }, 0);
-          }),
+        async ({ id, before }) => {
+          const el = globalThis.__wardA11y.byId(id) as HTMLElement | null;
+          const was = document.activeElement;
+          el?.focus();
+          await new Promise((done) => setTimeout(done, 0));
+          const now = document.activeElement;
+          return now === was && now !== el ? null : globalThis.__wardA11y.readStop(before);
+        },
         { id: to, before: from.id },
       );
       if (read === null) continue;
@@ -316,13 +295,11 @@ async function walkFrom(
   const getOut = async (set: Stop[]): Promise<boolean> => {
     const ids = set.map((stop) => stop.id);
     const at = set.map((stop) => stop.index);
-    if (escaped.some((known) => known.some((id) => ids.includes(id)))) {
-      return jump(set);
-    }
+    if (ids.some((id) => escaped.has(id))) return jump(set);
     for (const key of ESCAPE_KEYS) {
       const read = await tryKey(key);
       if (read.kind !== "body" && ids.includes(read.id)) continue;
-      escaped.push(ids);
+      for (const id of ids) escaped.add(id);
       // A modal open at load holds stop 0. Whatever key got out of it (an
       // Escape that hands focus to a link in the footer, Shift+Tab), the
       // page behind it is walked from the top, so no stop before the place
@@ -361,7 +338,7 @@ async function walkFrom(
       await add(read);
       return true;
     }
-    walk.events.push({ kind: "trap", at, tried: [...ESCAPE_KEYS] });
+    walk.events.push({ kind: "trap", at });
     return false;
   };
 
@@ -441,7 +418,6 @@ export async function walkPage(
     stops: [],
     events: [],
     presses: 0,
-    width: page.viewportSize()?.width ?? VIEWPORT.width,
     rtl,
   };
   const findings: Finding[] = [];
@@ -512,9 +488,9 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
       const first = byIndex.get(event.at[0] ?? -1);
       const cycle = event.at.length > 1;
       // "Escape+Tab" reads as a chord, and it is two presses.
-      const tried = event.tried
-        .map((key) => (key === "Escape+Tab" ? "Escape then Tab" : key))
-        .join(", ");
+      const tried = ESCAPE_KEYS.map((key) => (key === "Escape+Tab" ? "Escape then Tab" : key)).join(
+        ", ",
+      );
       add(
         "keyboard/trap",
         first?.target ?? "body",
@@ -590,30 +566,25 @@ export function obscuredHook(where: string): StopHook {
     if (stop.kind !== "element" || stop.box === null) return [];
     const cover = await coverNow(page);
     if (cover.covered === 0) return [];
-    const by = cover.by ?? "fixed content";
+    const { by } = cover;
+    const flagged = (rule: RuleId, message: string): Finding[] => [
+      finding(rule, where, stop.target, message),
+    ];
     const fix = `Set scroll-padding on the page as tall as ${by}, so the browser scrolls focus clear of it, or keep ${by} out of the way.`;
-    if (hiddenBy(cover)) {
-      return [
-        finding(
-          "focus/obscured",
-          where,
-          stop.target,
-          `This ${stop.role} is hidden behind ${by}, which is fixed or sticky, when it has focus: all ${SAMPLES} points of it are under a solid background, so nobody can see where focus is. ${fix}`,
-        ),
-      ];
+    if (cover.covered === SAMPLES && cover.opaque) {
+      return flagged(
+        "focus/obscured",
+        `This ${stop.role} is hidden behind ${by}, which is fixed or sticky, when it has focus: all ${SAMPLES} points of it are under a solid background, so nobody can see where focus is. ${fix}`,
+      );
     }
     const how =
       cover.covered === SAMPLES
         ? `all ${SAMPLES} points of it are under a layer with no solid background color, which may let it show through`
         : `${cover.covered} of ${SAMPLES} points of it are covered`;
-    return [
-      finding(
-        "focus/partly-obscured",
-        where,
-        stop.target,
-        `This ${stop.role} is partly covered by ${by}, which is fixed or sticky, when it has focus: ${how}. ${fix}`,
-      ),
-    ];
+    return flagged(
+      "focus/partly-obscured",
+      `This ${stop.role} is partly covered by ${by}, which is fixed or sticky, when it has focus: ${how}. ${fix}`,
+    );
   };
 }
 
@@ -636,13 +607,10 @@ const SKIP_MARK = "__wardA11ySkipProbe";
 async function stillOn(page: Page, path: string): Promise<boolean> {
   try {
     return await page.evaluate(
-      ({ mark, start }) =>
-        new Promise<boolean>((resolve) => {
-          setTimeout(
-            () => resolve(Reflect.get(globalThis, mark) === true && location.pathname === start),
-            0,
-          );
-        }),
+      async ({ mark, start }) => {
+        await new Promise((done) => setTimeout(done, 0));
+        return Reflect.get(globalThis, mark) === true && location.pathname === start;
+      },
       { mark: SKIP_MARK, start: path },
     );
   } catch (error) {
@@ -704,80 +672,69 @@ export async function skipLinkFindings(
   }, first.id);
   if (link === null) return [];
   const id = oneLine(link.id);
+  const flagged = (message: string): Finding[] => [
+    finding("keyboard/skip-link", where, first.target, message),
+  ];
   if (!link.exists) {
-    return [
-      finding(
-        "keyboard/skip-link",
-        where,
-        first.target,
-        `This skip link points to #${id}, and no element on the page has that id, so it goes nowhere. Give the main content id="${id}", or point the link at the id it has.`,
-      ),
-    ];
+    return flagged(
+      `This skip link points to #${id}, and no element on the page has that id, so it goes nowhere. Give the main content id="${id}", or point the link at the id it has.`,
+    );
   }
   if (link.leaves) {
-    return [
-      finding(
-        "keyboard/skip-link",
-        where,
-        first.target,
-        `This skip link leaves the page: Enter on it loads another document instead of moving to #${id} on this one, so it skips nothing. A <base href> element turns "#${id}" into a link to another path; write the link as this page's path with the hash.`,
-      ),
-    ];
+    return flagged(
+      `This skip link leaves the page: Enter on it loads another document instead of moving to #${id} on this one, so it skips nothing. A <base href> element turns "#${id}" into a link to another path; write the link as this page's path with the hash.`,
+    );
   }
   const stopsBefore = await stopsNow(page);
   const before = await page.evaluate((mark) => {
     Reflect.set(globalThis, mark, true);
-    return { url: location.href, path: location.pathname, x: scrollX, y: scrollY, mark };
+    return { url: location.href, path: location.pathname, x: scrollX, y: scrollY };
   }, SKIP_MARK);
+  // early is the stop the Tab after Enter reached when it comes before the
+  // target, or null.
   const landed = await restoreAfter(
-    async () => {
+    async (): Promise<{ left: true } | { left: false; early: string | null }> => {
       await page.evaluate(
         (stopId) => (globalThis.__wardA11y.byId(stopId) as HTMLElement | null)?.focus(),
         first.id,
       );
       await page.keyboard.press("Enter");
       // A link that loaded another document: no Tab, nothing to read.
-      if (!(await stillOn(page, before.path))) {
-        return { left: true, before: false, target: "body" };
-      }
+      if (!(await stillOn(page, before.path))) return { left: true };
       await page.keyboard.press("Tab");
       await macrotask(page);
-      const at = await page.evaluate((name) => {
+      const early = await page.evaluate((name) => {
         const goal =
           document.getElementById(name) ??
           [...document.getElementsByName(name)].find((found) => found instanceof HTMLAnchorElement);
         const now = document.activeElement;
         // Focus on the page itself, on the target or around it, is not before it.
-        if (!goal || !now || now === document.body || now.contains(goal)) {
-          return { before: false, target: "body" };
-        }
+        if (!goal || !now || now === document.body || now.contains(goal)) return null;
         const preceding =
           (goal.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
-        return { before: preceding, target: globalThis.__wardA11y.selector(now) };
+        return preceding ? globalThis.__wardA11y.selector(now) : null;
       }, link.id);
-      return { left: false, ...at };
+      return { left: false, early };
     },
     async () => {
       // On another document, writing the old URL back would hide where the
       // route went; the URL check after the group names it.
       if (!(await stillOn(page, before.path))) return;
-      await page.evaluate(({ url, x, y, mark }) => {
-        history.replaceState(history.state, "", url);
-        Reflect.deleteProperty(globalThis, mark);
-        (document.activeElement as HTMLElement | null)?.blur();
-        scrollTo(x, y);
-      }, before);
+      await page.evaluate(
+        ({ url, x, y, mark }) => {
+          history.replaceState(history.state, "", url);
+          Reflect.deleteProperty(globalThis, mark);
+          (document.activeElement as HTMLElement | null)?.blur();
+          scrollTo(x, y);
+        },
+        { ...before, mark: SKIP_MARK },
+      );
     },
   );
   if (landed.left) {
-    return [
-      finding(
-        "keyboard/skip-link",
-        where,
-        first.target,
-        `This skip link leaves the page: Enter on it loaded another document instead of moving to #${id} on this one, so it skips nothing. Check that no handler on the link navigates away.`,
-      ),
-    ];
+    return flagged(
+      `This skip link leaves the page: Enter on it loaded another document instead of moving to #${id} on this one, so it skips nothing. Check that no handler on the link navigates away.`,
+    );
   }
   const stopsAfter = await stopsNow(page);
   if (stopsAfter !== stopsBefore) {
@@ -788,18 +745,13 @@ export async function skipLinkFindings(
       ),
     );
   }
-  if (!landed.before) return [];
-  return [
-    finding(
-      "keyboard/skip-link",
-      where,
-      first.target,
-      `After Enter on this skip link, the next Tab lands on ${landed.target}, which comes before #${id}, so the link skips nothing. Check that no handler cancels the link and that its target is on the page when the link is used.`,
-    ),
-  ];
+  if (landed.early === null) return [];
+  return flagged(
+    `After Enter on this skip link, the next Tab lands on ${landed.early}, which comes before #${id}, so the link skips nothing. Check that no handler cancels the link and that its target is on the page when the link is used.`,
+  );
 }
 
-const WALK_RULES = [
+const WALK_RULES: readonly RuleId[] = [
   "keyboard/focus-dropped",
   "keyboard/trap",
   "keyboard/positive-tabindex",
@@ -809,12 +761,12 @@ const WALK_RULES = [
 ];
 
 // The rules of the pixel compare and the obscured read at each stop.
-const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
-const OBSCURED_RULES = ["focus/obscured", "focus/partly-obscured"];
+const COMPARE_RULES: readonly RuleId[] = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+const OBSCURED_RULES: readonly RuleId[] = ["focus/obscured", "focus/partly-obscured"];
 
 // The rule ids the keyboard group runs in this theme. The skip-link probe
 // and the forced-colors compare run in the primary theme only.
-export function keyboardRules(ctx: CheckContext): readonly string[] {
+export function keyboardRules(ctx: CheckContext): readonly RuleId[] {
   const every = [...WALK_RULES, ...COMPARE_RULES, ...OBSCURED_RULES];
   return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
 }
@@ -831,7 +783,7 @@ function oncePerElement(findings: Finding[]): Finding[] {
 // element that fails a rule in both keeps the first pass's message, which
 // ends naming both passes; one that fails it in the second pass alone ends
 // with secondOnly. The caller gives no secondOnly when its messages already
-// name the pass.
+// name the pass. second holds one finding per rule and element already.
 function mergePasses(
   first: Finding[],
   second: Finding[],
@@ -846,7 +798,7 @@ function mergePasses(
         entryKey(found),
         secondOnly ? { ...found, message: `${found.message} ${secondOnly}` } : found,
       );
-    } else if (!seen.message.endsWith(both)) {
+    } else {
       out.set(entryKey(found), { ...seen, message: `${seen.message} ${both}` });
     }
   }
@@ -1016,7 +968,12 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
   const changed = (): void => {
     ctx.changedPage = true;
   };
-  const loaded = await stopsNow(page);
+  // first.before is the number of tab stops the group started with.
+  const first = await countedWalk(page, ctx.where, [
+    ...guard,
+    compareHook(ctx.where, changed),
+    obscuredHook(ctx.where),
+  ]);
   // Loads the route again when the last walk or the skip-link probe changed
   // the page, so every walk starts on the page as it loads: a cookie dialog
   // the first walk closed is back for the next one (stress test A3). The
@@ -1028,14 +985,9 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     if (!ctx.changedPage || !ctx.reload) return;
     await ctx.reload();
     if (proven || steered(last.walk) || !changedBy(last)) return;
-    await assertLoaded(page, ctx.where, loaded);
+    await assertLoaded(page, ctx.where, first.before);
     proven = true;
   };
-  const first = await countedWalk(page, ctx.where, [
-    ...guard,
-    compareHook(ctx.where, changed),
-    obscuredHook(ctx.where),
-  ]);
   const { walk, findings } = first;
   markChanged(first, ctx.where, ctx);
   logJumps(walk, ctx.where);
