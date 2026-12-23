@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+import { auditDialog } from "../src/checks/dialog.ts";
+import { ctx, names, open, press } from "./scenario.ts";
+
+const soon = { timeout: 600 };
+const button = "#open";
+
+// The rule a page is for, the page, and what auditDialog() finds on it.
+const PAGES: [rule: string, page: string, found: string[]][] = [
+  ["dialog/focus-in", "fail", ["dialog/focus-in #dialog"]],
+  // The library focused a box around the dialog, which reads no name.
+  ["dialog/focus-in", "wrapper", ["dialog/focus-in #dialog"]],
+  ["dialog/focus-escapes", "fail", ["dialog/focus-escapes #dialog"]],
+  ["dialog/focus-escapes", "backward", ["dialog/focus-escapes #dialog"]],
+  ["dialog/focus-escapes", "date", ["dialog/focus-escapes #dialog"]],
+  ["dialog/escape", "fail", ["dialog/escape #dialog"]],
+  ["dialog/focus-return", "fail", ["dialog/focus-return #dialog"]],
+  ["dialog/focus-return", "gone", ["focus/on-body body"]],
+  ["dialog/focus-in", "pass", []],
+  ["dialog/focus-escapes", "pass", []],
+  ["dialog/focus-escapes", "fetched", []],
+  ["dialog/focus-escapes", "one-button", []],
+  ["dialog/escape", "tooltip", []],
+  ["dialog/escape", "pass", []],
+  ["dialog/focus-return", "pass", []],
+];
+for (const [rule, name, expected] of PAGES) {
+  test(`${rule}/${name} gives ${expected.join(", ") || "nothing"}`, async ({ page }) => {
+    await open(page, `/${rule}/${name}`);
+    expect(names(await auditDialog(page, ctx, press(page, button), soon))).toEqual(expected);
+  });
+}
+
+test("a key opens the dialog as well as a click", async ({ page }) => {
+  await open(page, "/dialog/escape/pass");
+  await page.locator(button).focus();
+  expect(await auditDialog(page, ctx, () => page.keyboard.press("Enter"), soon)).toEqual([]);
+  await expect(page.locator(button)).toBeFocused();
+});
+
+test("Shift+Tab out of a dialog is named in the message", async ({ page }) => {
+  await open(page, "/dialog/focus-escapes/backward");
+  const [found] = await auditDialog(page, ctx, press(page, button), soon);
+  expect(found?.message).toContain("Shift+Tab moved focus out of the open dialog, to #other");
+});
+
+test("axe reads the dialog and nothing behind it", async ({ page }) => {
+  await open(page, "/dialog/focus-in/no-name");
+  const found = await auditDialog(page, ctx, press(page, button), soon);
+  // The page behind has a button with no name too.
+  expect(names(found)).toEqual(["axe/button-name #first"]);
+});
+
+test("a dialog that never opens is an error and no finding", async ({ page }) => {
+  await open(page, "/dialog/escape/pass");
+  await expect(auditDialog(page, ctx, press(page, "#other"), soon)).rejects.toThrow(
+    /no dialog opened/,
+  );
+});
+
+test("a dialog a script opened has no opener, which is an error", async ({ page }) => {
+  await open(page, "/dialog/escape/pass");
+  const script = () => page.evaluate(() => document.querySelector("dialog")?.showModal());
+  await expect(auditDialog(page, ctx, script, soon)).rejects.toThrow(/saw no element with focus/);
+});
+
+test("an action that loads a new page is an error", async ({ page }) => {
+  await open(page, "/dialog/escape/pass");
+  const load = () => page.goto("/dialog/escape/fail");
+  await expect(auditDialog(page, ctx, load, soon)).rejects.toThrow(/opened a new page/);
+});

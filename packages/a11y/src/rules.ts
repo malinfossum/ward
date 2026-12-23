@@ -102,6 +102,13 @@ export const RULES = {
     title: "No focused element is partly covered by fixed or sticky content",
   },
   "focus/on-body": { label: "house", title: "Focus is on an element when a scenario step ends" },
+  "dialog/focus-in": { label: "house", title: "Focus moves into a dialog that opens" },
+  "dialog/focus-escapes": { label: "house", title: "Tab stays inside an open dialog" },
+  "dialog/escape": { label: "house", title: "Escape closes a dialog" },
+  "dialog/focus-return": {
+    label: "house",
+    title: "Focus returns to the element that opened the dialog",
+  },
   "route/focus": { label: "house", title: "A route change moves focus to the new page's heading" },
   "announce/missing": {
     label: "wcag",

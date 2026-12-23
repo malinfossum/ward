@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+    <style>button { min-width: 44px; min-height: 44px; }</style>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="open" type="button">Åpne</button> <button id="other" type="button">Annet</button></main>
+    <div id="dialog" role="dialog" aria-modal="true" aria-label="Lagre filter" hidden><button id="first" type="button">Lagre</button> <button id="last" type="button">Avbryt</button></div>
+    <p><a href="#open">Etter dialogen</a></p>
+    <script>
+      const dialog = document.querySelector("#dialog");
+      const opener = document.querySelector("#open");
+      const first = document.querySelector("#first");
+      const last = document.querySelector("#last");
+      opener.addEventListener("click", () => {
+        dialog.hidden = false;
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || dialog.hidden) return;
+        dialog.hidden = true;
+        opener.focus();
+      });
+    </script>
+  </body>
+</html>
