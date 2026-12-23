@@ -1075,6 +1075,30 @@ test("every helper passes", async ({ page, a11y }) => {
     output: [/\b4 passed\b/, /1 known finding, listed in the baseline/],
   },
   {
+    // The scenario was renamed, and the entry kept its old title.
+    name: "scenario-stale",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": SAVES,
+      "a11y-baseline.json": baseline({ ...TWICE_ENTRY, where: "saving a filter" }),
+    },
+    exit: 1,
+    output: [
+      /saving a filter announce\/repeated body > div matches no finding\. No scenario with that title ran/,
+    ],
+  },
+  {
+    // Every route runs, and the filter drops the one scenario.
+    name: "scenario-filtered-ci",
+    ...SCENARIO,
+    files: { ...SCENARIO.files, "e2e/a11y/steps.spec.ts": SAVES },
+    args: ["--grep-invert", "saving"],
+    env: { CI: "1" },
+    exit: 1,
+    output: [/\b2 passed\b/, /This run was filtered \(--grep-invert\)/],
+  },
+  {
     // What a scenario can get wrong about the package, one test each.
     name: "scenario-errors",
     ...SCENARIO,
@@ -1115,6 +1139,24 @@ test("no page yet", async ({ a11y }) => {
       /a11y\.expectAnnouncement\(\) has no value for the language "nb"/,
       /the scenario title \/ as a title starts with \//,
       /no page is open yet/,
+    ],
+  },
+  {
+    // test.fail() turns a finding into a pass, and two scenarios with one
+    // title would share a baseline entry.
+    name: "scenario-test-fail",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": TWICE.replace("test(", "test.fail("),
+      "e2e/a11y/twin.spec.ts": SAVES,
+    },
+    args: ["steps.spec.ts", "twin.spec.ts", "--project", "dark-nb"],
+    exit: 1,
+    output: [
+      /\b2 passed\b/,
+      /1 scenario ran marked as expected to fail/,
+      /Two scenarios have the title "saving announces the result"/,
     ],
   },
 ];

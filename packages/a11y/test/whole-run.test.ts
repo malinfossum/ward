@@ -361,3 +361,96 @@ test("the guard reads every repeat: a swallowed error in one repeat fails the ru
   assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
   assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
 });
+
+const scenario = (over: Partial<RunRecord> = {}): RunRecord =>
+  record({
+    where: "saves a filter",
+    title: "",
+    ran: [],
+    scenario: "id-1",
+    status: "passed",
+    ...over,
+  });
+const listed = entry({ where: "saves a filter", rule: "announce/repeated", target: "#status" });
+const withScenario = (...runs: RunRecord[]): Parameters<typeof wholeRun>[0] => ({
+  expected,
+  records: [...complete, ...runs],
+  entries: [listed],
+  ci: true,
+});
+
+test("an entry a scenario matched in one language covers the other languages", () => {
+  const input = withScenario(
+    scenario({ matched: [entryKey(listed)] }),
+    scenario({ project: "dark-en", scenario: "id-2" }),
+  );
+  assert.deepEqual(wholeRun(input), { errors: [], notes: [] });
+});
+
+test("an entry its scenario no longer matches is stale, whatever helpers ran", () => {
+  const { errors } = wholeRun(withScenario(scenario()));
+  assert.equal(errors.length, 1);
+  assert.match(
+    errors[0] ?? "",
+    /saves a filter announce\/repeated #status matches no finding\. The defect is fixed/,
+  );
+});
+
+const asleep = scenario({ status: "skipped", finished: false });
+
+test("an entry for a scenario that was renamed or skipped itself is stale and says so", () => {
+  for (const runs of [[], [asleep]]) {
+    const { errors } = wholeRun({ ...withScenario(...runs), ci: false });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0] ?? "", /No scenario with that title ran/);
+  }
+});
+
+test("a scenario that skips itself fails CI and is a note on my machine", () => {
+  const input = { ...withScenario(asleep), entries: [] };
+  assert.match(
+    wholeRun(input).errors[0] ?? "",
+    /1 scenario skipped itself\. The first is saves a filter in dark-nb\. In CI every scenario runs/,
+  );
+  const local = wholeRun({ ...input, ci: false });
+  assert.deepEqual(local.errors, []);
+  assert.match(local.notes[0] ?? "", /1 scenario skipped itself/);
+});
+
+test("a scenario's rule listed on a route covers nothing and is stale", () => {
+  const wrong = entry({ where: "/about", rule: "dialog/escape", target: "#dialog" });
+  // What a route test says it ran holds no scenario rule.
+  const records = complete.map((run) => ({ ...run, ran: ["structure/main"] }));
+  const { errors } = wholeRun({ expected, records, entries: [wrong], ci: true });
+  assert.match(errors[0] ?? "", /\/about dialog\/escape #dialog matches no finding/);
+});
+
+test("a filter that dropped no route fails in CI and skips the checks on my machine", () => {
+  const input = { ...withScenario(), filters: ["--grep-invert", "x\n::error::y"] };
+  const { errors } = wholeRun(input);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /This run was filtered \(--grep-invert x ::error::y\)/);
+  const local = wholeRun({ ...input, ci: false });
+  assert.deepEqual(local.errors, []);
+  assert.match(local.notes[0] ?? "", /was filtered/);
+});
+
+test("a scenario that failed on its own stops the whole-run checks and is named as one", () => {
+  const { errors, notes } = wholeRun(withScenario(scenario({ finished: false, status: "failed" })));
+  assert.deepEqual(errors, []);
+  assert.match(notes[0] ?? "", /because 1 scenario did not finish/);
+});
+
+test("a scenario told to fail, run twice or named as another fails the run", () => {
+  assert.match(
+    guardErrors([scenario({ expectedStatus: "failed", status: "failed" })])[0] ?? "",
+    /1 scenario ran marked as expected to fail/,
+  );
+  assert.match(guardErrors([scenario({ retry: 1 })])[0] ?? "", /1 scenario ran again/);
+  const twins = guardErrors([scenario(), scenario({ scenario: "id-2" })]);
+  assert.equal(twins.length, 1);
+  assert.match(twins[0] ?? "", /Two scenarios have the title "saves a filter"/);
+  // The same scenario in two languages, or repeated, is one scenario.
+  const same = [scenario(), scenario({ repeat: 1 }), scenario({ project: "dark-en" })];
+  assert.deepEqual(guardErrors(same), []);
+});

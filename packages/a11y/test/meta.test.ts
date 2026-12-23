@@ -150,9 +150,18 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "fixtures/variants.mjs",
     'name: "scenario-finding"',
   ],
+  "an entry for a scenario that is gone": ["fixtures/variants.mjs", 'name: "scenario-stale"'],
+  "a CI filter that drops only scenarios": [
+    "fixtures/variants.mjs",
+    'name: "scenario-filtered-ci"',
+  ],
   "a helper nobody awaits, a missing language, a title like a route, no page yet": [
     "fixtures/variants.mjs",
     'name: "scenario-errors"',
+  ],
+  "a scenario told to fail, and two with one title": [
+    "fixtures/variants.mjs",
+    'name: "scenario-test-fail"',
   ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
