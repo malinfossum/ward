@@ -302,3 +302,196 @@ test("form: a summary that is drawn again after it got focus leaves focus on the
   const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
   expect(names(found)).toEqual(["focus/on-body body"]);
 });
+
+// --- What the review of the whole branch found ---
+
+test("announce: a message before two page loads in a row is announced once", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<div id="status" role="status"></div>${onGo(`
+      at("#status").textContent = "Lagret"; setTimeout(() => { location.href = "/a"; }, 200);`)}`,
+    {
+      "/a": `<h1>A</h1><script>setTimeout(() => { location.href = "/b"; }, 250);</script>`,
+      "/b": `<h1>B</h1>`,
+    },
+  );
+  const act = async () => {
+    await page.locator("#go").click();
+    await page.waitForURL("**/b");
+  };
+  expect(await expectAnnouncement(page, ctx, "Lagret", act, soon)).toEqual([]);
+});
+
+test("announce: a text only the old page showed is not said to be on the new one", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<p id="note"></p>${onGo(`
+      at("#note").textContent = "Lagret"; setTimeout(() => { location.href = "/a"; }, 200);`)}`,
+    { "/a": `<h1>A</h1>` },
+  );
+  const act = async () => {
+    await page.locator("#go").click();
+    await page.waitForURL("**/a");
+  };
+  const [found] = await expectAnnouncement(page, ctx, "Lagret", act, soon);
+  expect(found?.rule).toBe("announce/silent");
+  expect(found?.message).toContain("it is not on the page");
+});
+
+const NESTED = `<div id="outer" aria-live="polite"><div id="inner" role="status">Lagret</div></div>`;
+test("announce: a toast that comes in with its container is one announcement", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}${onGo(`document.body.insertAdjacentHTML("beforeend", '${NESTED}');`)}`,
+  );
+  const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+  expect(names(found)).toEqual(["announce/region-late #inner"]);
+});
+
+test("announce: a hidden container that shows with its toast is one announcement", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<div id="wrap" hidden>${NESTED}</div>${onGo(`at("#wrap").hidden = false;`)}`,
+  );
+  const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+  expect(names(found)).toEqual([
+    "announce/region-hidden #inner",
+    "announce/region-prefilled #inner",
+  ]);
+});
+
+test("announce: a container and its toast each say their own words", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}${onGo(`document.body.insertAdjacentHTML("beforeend",
+      '<div id="outer" aria-live="polite">Varsel <div id="inner" role="status">Lagret</div></div>');`)}`,
+  );
+  const found = await expectAnnouncement(page, ctx, "Varsel", press(page, "#go"), soon);
+  expect(names(found)).toEqual(["announce/region-late #outer"]);
+});
+
+for (const [order, script] of [
+  ["before", `note.setAttribute("role", "status"); note.textContent = "Lagret";`],
+  ["after", `note.textContent = "Lagret"; note.setAttribute("role", "status");`],
+  ["before a change in", `note.setAttribute("role", "status"); note.firstChild.data = "Lagret";`],
+] as const) {
+  test(`announce: a role set ${order} the text in one task found no text there`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<p id="note"></p>${onGo(`const note = at("#note"); ${script}`)}
+      <script>document.querySelector("#note").append("");</script>`,
+    );
+    const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+    expect(names(found)).toEqual(["announce/region-late #note"]);
+  });
+}
+
+test("announce: a role set on a text that was there finds it filled", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<p id="note">Hei <b></b></p>${onGo(`at("#note").setAttribute("role", "status"); at("b").textContent = "Malin";`)}`,
+  );
+  const found = await expectAnnouncement(page, ctx, "Hei Malin", press(page, "#go"), soon);
+  expect(names(found)).toContain("announce/region-prefilled #note");
+});
+
+for (const [what, style, expected] of [
+  ["shows", "", "wcag announce/missing"],
+  ["sits in a hidden box", "visibility: hidden", "house announce/silent"],
+] as const) {
+  test(`announce: a text in a slot that ${what} is judged by what is drawn`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<div id="host"></div>${onGo(`at("#host").append("Lagret");`)}
+      <script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML =
+        '<div style="${style}"><slot></slot></div>';</script>`,
+    );
+    const [found] = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+    expect(`${found?.label} ${found?.rule}`).toBe(expected);
+  });
+}
+
+// An app that lives in one shadow root: focus never leaves the root.
+const app = (mode: string, html: string, script: string): string =>
+  `<style>:root { color-scheme: light; }</style><div id="app"></div><script>
+    const root = document.querySelector("#app").attachShadow({ mode: "${mode}" });
+    root.innerHTML = \`<style>button { min-width: 44px; min-height: 44px; }</style>${html}\`;
+    const at = (css) => root.querySelector(css);
+    ${script}</script>`;
+
+test("route: an h1 that gets focus inside the shadow root of the app is a move", async ({
+  page,
+}) => {
+  await show(
+    page,
+    app(
+      "open",
+      `<nav><button id="go">Om</button></nav><main><h1>Hjem</h1></main>`,
+      `at("#go").addEventListener("click", () => {
+        history.pushState(null, "", "/om");
+        at("main").innerHTML = '<h1 tabindex="-1">Om</h1>';
+        at("h1").focus();
+      });`,
+    ),
+  );
+  expect(await expectRouteChange(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+const twelve = Array.from({ length: 12 }, (_, n) => `<button>Valg ${n}</button>`).join("");
+const inRoot = (keys: string): string =>
+  app(
+    "open",
+    `<h1>Filter</h1><button id="other">Annet</button><button id="go">Åpne</button>
+     <div id="box" role="dialog" aria-modal="true" aria-label="Valg" hidden>${twelve}</div>`,
+    `const box = at("#box");
+     at("#go").addEventListener("click", () => { box.hidden = false; at("#box button").focus(); });
+     box.addEventListener("keydown", (key) => {
+       if (key.key === "Escape") { box.hidden = true; at("#go").focus(); }
+       ${keys}
+     });`,
+  );
+
+test("dialog: twelve controls in one shadow root are twelve stops, and focus gets out", async ({
+  page,
+}) => {
+  await show(page, `${inRoot("")}<button id="after">Etter</button>`);
+  const act = async () => {
+    await page.locator("#other").focus();
+    await page.locator("#go").click();
+  };
+  const found = await auditDialog(page, ctx, act, soon);
+  expect(names(found)).toEqual(["dialog/focus-escapes #app"]);
+});
+
+test("dialog: one in a shadow root that keeps focus and gives it back passes", async ({ page }) => {
+  await show(
+    page,
+    inRoot(`const all = [...box.querySelectorAll("button")];
+      const [end, next] = key.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]];
+      if (key.key === "Tab" && root.activeElement === end) { key.preventDefault(); next.focus(); }`),
+  );
+  const act = async () => {
+    await page.locator("#other").focus();
+    await page.locator("#go").click();
+  };
+  expect(await auditDialog(page, ctx, act, soon)).toEqual([]);
+});
+
+test("dialog: one that closes when focus leaves it is one that let focus out", async ({ page }) => {
+  await show(
+    page,
+    `<style>button { min-width: 44px; min-height: 44px; }</style><h1>Filter</h1>${button}
+    <div id="box" role="dialog" aria-modal="true" aria-label="Lagre" hidden><button>Lukk</button></div>
+    <button id="after">Etter</button>${onGo(`
+      const box = at("#box"); box.hidden = false; at("#box button").focus();
+      box.addEventListener("focusout", () => { box.hidden = true; });`)}`,
+  );
+  const found = await auditDialog(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["dialog/focus-escapes #box"]);
+});

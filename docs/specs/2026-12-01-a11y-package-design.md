@@ -698,7 +698,8 @@ clear and is not an announcement.
   politeness at the moment of the change.
 - **Regions in regions.** A change belongs to the nearest region around it. A filled region put
   into a region that was there (a toast with its own `role="alert"` in a live container) is one
-  change in the outer one. `aria-live="off"` inside a region silences what it holds.
+  change in the outer one. A container that comes in or shows together with a filled region inside it
+  says only its own words. `aria-live="off"` inside a region silences what it holds.
 - **Hidden.** A region counts as hidden when it or an ancestor has `display: none`,
   `visibility: hidden`, `hidden`, `inert` or `aria-hidden="true"`, and when a modal `<dialog>` is
   open and the region is outside it, since the rest of the page is then inert. A region that shows
@@ -706,7 +707,8 @@ clear and is not an announcement.
   in the accessibility tree is not hidden.
 - **Shadow DOM.** The init script wraps `attachShadow`, so every shadow root made by script gets an
   observer, open or closed. Open declarative roots are found by a walk at `DOMContentLoaded` and in HTML that
-  is added later. Closed declarative roots are not seen.
+  is added later. Closed declarative roots are not seen. Every root also gets a focus listener, since
+  the window hears no focus that moves between two elements of one root.
 - **Iframes.** The main frame only in v1. Iframes go in the "not tested" list.
 - **`ariaNotify()`.** The init script wraps it on `Element` and `Document` and records the text and
   priority. `expectAnnouncement` passes on either channel.
@@ -793,7 +795,8 @@ the whole-run checks are skipped with a line that says so. The config lists no s
 filter that drops only scenarios is read off the command line: `--grep`, `--grep-invert`,
 `--project`, `--shard`, `--last-failed`, `--only-changed`, a test list or a file. An entry for a
 scenario that skipped itself is stale, since nothing checked it, and in CI a scenario that skipped
-itself fails the run. A scenario marked with
+itself fails the run. One declared with `test.skip("title", ...)`, `test.fixme()` or in a
+`describe.skip` never starts, so it leaves no record and Ward cannot see it. A scenario marked with
 `test.fail()` or run again by a retry fails the run, as a route test does.
 
 ## Reporting

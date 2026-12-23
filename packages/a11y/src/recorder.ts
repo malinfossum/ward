@@ -77,6 +77,8 @@ export interface PageRecorder {
   focusedSince(after: number): Element[];
   // Every element that matches, inside shadow roots too.
   find(selector: string): Element[];
+  // selector() of an element, and its own path when it is in a shadow root.
+  nameOf(el: Element): string;
   // Whether inner is outer or sits inside it, across shadow roots.
   holds(outer: Element, inner: Element | null): boolean;
 }
@@ -104,7 +106,7 @@ function pageRecorder(): PageRecorder {
     // Not drawn at all, or drawn and kept from a screen reader.
     gone: boolean;
     muted: boolean;
-    // The text it had when it was last exposed.
+    // The text of its own (textOf) it had when it was last exposed.
     exposedText: string;
     // The text nodes and images in it that are not hidden.
     parts: Set<Node>;
@@ -240,17 +242,19 @@ function pageRecorder(): PageRecorder {
   // The text a screen reader gets from a node: nothing that is hidden inside
   // it, the alt text of an image, and a space where a block starts or ends.
   // seen is false for a region under visibility: hidden, which its children
-  // inherit: its text is read all the same, and the hidden flag tells.
-  function spoken(node: Node, seen = true): string {
+  // inherit: its text is read all the same, and the hidden flag tells. own
+  // leaves out the live regions inside, which speak for themselves.
+  function spoken(node: Node, seen = true, own = false): string {
     if (node instanceof Text) return node.data;
     if (!(node instanceof Element)) return "";
     if (node.matches('[aria-hidden="true"], [inert], script, style, template')) return "";
+    if (own && liveOf(node) !== null) return "";
     const { display, visibility } = getComputedStyle(node);
     if (display === "none" || (seen && visibility !== "visible")) return "";
     if (node instanceof HTMLImageElement) return ` ${node.alt} `;
     if (node instanceof HTMLBRElement) return " ";
     const inner = childrenOf(node)
-      .map((child) => spoken(child, seen))
+      .map((child) => spoken(child, seen, own))
       .join("");
     // An icon is an image, and its title is a text of its own.
     if (node instanceof SVGSVGElement) return ` ${inner} `;
@@ -268,11 +272,11 @@ function pageRecorder(): PageRecorder {
     return false;
   }
   const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
-  function textOf(region: Element): string {
+  function textOf(region: Element, own = false): string {
     const seen = getComputedStyle(region).visibility === "visible";
     return tidy(
       childrenOf(region)
-        .map((child) => spoken(child, seen))
+        .map((child) => spoken(child, seen, own))
         .join(""),
     );
   }
@@ -325,10 +329,25 @@ function pageRecorder(): PageRecorder {
     region.announced++;
   }
 
-  function register(el: Element, inserted: boolean): Region | null {
+  // Whether a region held text before a batch: a part that nothing in it wrote.
+  function heldText(region: Element, records: MutationRecord[]): boolean {
+    const wrote = new Set<Node>();
+    for (const { type, target, addedNodes } of records) {
+      if (type === "characterData") wrote.add(target);
+      for (const node of addedNodes) wrote.add(node);
+    }
+    return [...partsOf(region)].some((part) => {
+      for (let up: Node | null = part; up; up = flatParent(up)) if (wrote.has(up)) return false;
+      return true;
+    });
+  }
+
+  // records: the batch that made an element of the page a region.
+  function register(el: Element, inserted: boolean, records?: MutationRecord[]): Region | null {
     const live = liveOf(el);
     if (live === null || live === "off") return null;
     const text = textOf(el);
+    const own = textOf(el, true);
     const parent = flatParent(el);
     // A new node takes the place of one that left in the same task, or one
     // that had its id or its parent. Any other new region is just new.
@@ -345,14 +364,14 @@ function pageRecorder(): PageRecorder {
       parent,
       parts: partsOf(el),
       politeness: live,
-      startedFilled: !inserted && text !== "",
-      inserted: inserted && text !== "",
+      startedFilled: !inserted && (records ? heldText(el, records) : text !== ""),
+      inserted: inserted && own !== "",
       announced: 0,
       text,
       ...hiding(el),
       exposedText: "",
     };
-    if (!region.gone && !region.muted) region.exposedText = text;
+    if (!region.gone && !region.muted) region.exposedText = own;
     regions.set(el, region);
     return region;
   }
@@ -389,7 +408,7 @@ function pageRecorder(): PageRecorder {
       if (change.type === "attributes") {
         const el = change.target as Element;
         const named = change.attributeName === "role" || change.attributeName === "aria-live";
-        if (named && !regions.has(el)) register(el, false);
+        if (named && !regions.has(el)) register(el, false, records);
         continue;
       }
       if (change.type === "characterData") {
@@ -414,7 +433,7 @@ function pageRecorder(): PageRecorder {
           if (!region) continue;
           fresh.add(el);
           if (known) region.inserted = false;
-          else if (region.inserted) record(el, region, region.text, false);
+          else if (region.inserted) record(el, region, textOf(el, true), false);
         }
       }
     }
@@ -425,7 +444,8 @@ function pageRecorder(): PageRecorder {
       region.text = textOf(el);
       Object.assign(region, hiding(el));
       const exposed = !region.gone && !region.muted;
-      if (exposed) region.exposedText = region.text;
+      const own = textOf(el, true);
+      if (exposed) region.exposedText = own;
       region.parts = partsOf(el);
       const wrote = [...(written.get(el) ?? [])].filter((node) => !hiddenIn(el, node));
       // Shown by a class, an attribute or a style sheet, wherever it changed.
@@ -438,21 +458,26 @@ function pageRecorder(): PageRecorder {
       );
       const seen = getComputedStyle(el).visibility === "visible";
       const added = tidy(nodes.map((node) => spoken(node, seen)).join(" "));
-      if (region.text === "") continue;
       const wasHidden = before.gone || before.muted;
       if (added !== "") {
         record(el, region, added, wasHidden);
-      } else if (exposed && (before.gone || (wasHidden && region.text !== before.exposedText))) {
+      } else if (
+        own !== "" &&
+        exposed &&
+        (before.gone || (wasHidden && own !== before.exposedText))
+      ) {
         // It was filled while hidden, or it always was, and shows now. A
         // modal that closes gives back a text that was there before it
         // opened, and that is no message.
-        record(el, region, region.text, true);
+        record(el, region, own, true);
       }
     }
   }
 
   const observer = new MutationObserver(batch);
-  const watch = (root: Document | ShadowRoot): void =>
+  const watch = (root: Document | ShadowRoot): void => {
+    // The window hears no focus that moves between two elements of one root.
+    if (root instanceof ShadowRoot) root.addEventListener("focus", onFocus, true);
     observer.observe(root, {
       subtree: true,
       childList: true,
@@ -469,6 +494,7 @@ function pageRecorder(): PageRecorder {
         "open",
       ],
     });
+  };
 
   // An open root that came in HTML and not through attachShadow().
   const adopt = (el: Element): void => {
@@ -576,15 +602,23 @@ function pageRecorder(): PageRecorder {
   const marks = new Map<number, Element | null>();
   // The elements on the page at each mark.
   const present = new Map<number, WeakSet<Element>>();
-  addEventListener(
-    "focus",
-    (event) => {
-      const [el] = event.composedPath();
-      if (!(el instanceof Element)) return;
-      focused.push({ seq: ++seq, el, held: false, clicked: pressed.includes(el) });
-    },
-    true,
-  );
+  // One event passes the window and every root on its way.
+  let lastFocus: Event | null = null;
+  function onFocus(event: Event): void {
+    if (event === lastFocus) return;
+    lastFocus = event;
+    const [target] = event.composedPath();
+    if (!(target instanceof Element)) return;
+    let el = target;
+    // Focus in a closed root is on its host, as deepFocus() reads it.
+    for (let up: Element | null = target; up; ) {
+      const root: Node = up.getRootNode();
+      up = root instanceof ShadowRoot ? root.host : null;
+      if (up && !up.shadowRoot) el = up;
+    }
+    focused.push({ seq: ++seq, el, held: false, clicked: pressed.includes(el) });
+  }
+  addEventListener("focus", onFocus, true);
   const focusedNow = (): Element | null => {
     const el = deepFocus();
     return el === document.body || el === document.documentElement ? null : el;
@@ -630,10 +664,21 @@ function pageRecorder(): PageRecorder {
   function shows(text: string): boolean {
     const words = bare(text);
     const has = (el: Element): boolean => bare(contentOf(el)).includes(words);
-    const visible = (el: Element): boolean =>
-      el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-      !visuallyHidden(el) &&
-      !offScreen(el);
+    // An element with display: contents, as a slot has, draws its text in the
+    // box of the nearest one above it that has a box.
+    const boxOf = (el: Element): Element => {
+      const up = getComputedStyle(el).display === "contents" ? flatParent(el) : null;
+      return up ? boxOf(up) : el;
+    };
+    const visible = (el: Element): boolean => {
+      const box = boxOf(el);
+      return (
+        getComputedStyle(el).visibility === "visible" &&
+        box.checkVisibility({ opacityProperty: true }) &&
+        !visuallyHidden(box) &&
+        !offScreen(box)
+      );
+    };
     const search = (el: Element): boolean => {
       const inner = childrenOf(el).filter((node): node is Element => node instanceof Element);
       const holding = inner.filter(has);
@@ -720,6 +765,7 @@ function pageRecorder(): PageRecorder {
     focusNow,
     focusedSince,
     find: (css) => everything(document).filter((el) => el.matches(css)),
+    nameOf,
     holds,
   };
 }
@@ -851,7 +897,7 @@ export async function watch(
   // documents before it left behind.
   let cursor = mark.seq;
   let log: Announcement[] = [];
-  const earlier: Heard[] = [];
+  let earlier: Heard[] = [];
   let began: number | null = null;
   let start = mark.seq;
   // A region counts as there before the action when it was there at the first
@@ -870,8 +916,10 @@ export async function watch(
       const got = await read(cursor);
       if (got.doc !== doc) {
         // The new document's log is read from its start on the next turn.
-        earlier.push(...settled());
+        earlier = settled();
         log = [];
+        // What the page before it showed is gone.
+        out.shown = false;
         doc = got.doc;
         out.reloaded = true;
         cursor = 0;

@@ -108,6 +108,7 @@ export interface PageHelpers {
   followingInDom(after: number): number[] | null;
   coverOf(): Cover;
   lastFocus(): Focused | null;
+  idOf(el: Element): number;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
   collapseSelection(): void;
@@ -1186,6 +1187,7 @@ function pageHelpers(): PageHelpers {
     followingInDom,
     coverOf,
     lastFocus,
+    idOf,
     byId,
     deepFocus,
     collapseSelection,

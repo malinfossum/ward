@@ -153,6 +153,32 @@ test("open, closed and declared shadow roots are heard, and named by their host"
   expect(log.every((one) => one.existed)).toBe(true);
 });
 
+test("focus that moves inside one shadow root is a move, on the host when the root is closed", async ({
+  page,
+}) => {
+  await open(page, "/recorder");
+  const moved = await page.evaluate(() => {
+    return (["open", "closed"] as const).map((mode) => {
+      const host = document.createElement("div");
+      host.id = mode;
+      document.body.append(host);
+      const root = host.attachShadow({ mode });
+      root.innerHTML = "<button>A</button><button>B</button>";
+      const [a, b] = root.querySelectorAll("button");
+      a?.focus();
+      const recorder = globalThis.__wardA11yRecorder;
+      const mark = recorder.mark();
+      b?.focus();
+      const { target, moved: did } = recorder.focusNow(mark);
+      return [target, did, recorder.focusedSince(mark).length];
+    });
+  });
+  expect(moved).toEqual([
+    ["#open >>> button:nth-of-type(2)", true, 2],
+    ["#closed", true, 2],
+  ]);
+});
+
 test("a shadow root made during the action is heard", async ({ page }) => {
   const log = await heard(
     page,

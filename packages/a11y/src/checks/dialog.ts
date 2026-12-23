@@ -46,13 +46,16 @@ const spotOf = (page: Page, dialog: JSHandle<Element>): Promise<Spot> =>
     await new Promise((done) => setTimeout(done, 0));
     const helpers = globalThis.__wardA11y;
     const stop = helpers.readStop();
-    const inside = globalThis.__wardA11yRecorder.holds(box, helpers.deepFocus());
+    // readStop() names the host of a shadow root, and each control in one is a
+    // stop of its own here.
+    const focus = helpers.deepFocus();
+    const inside = globalThis.__wardA11yRecorder.holds(box, focus);
     const outside = stop.kind !== "body";
     return {
       place: inside ? "inside" : outside ? "outside" : stop.hasFocus ? "body" : "left",
-      id: stop.id,
+      id: focus ? helpers.idOf(focus) : 0,
       target: stop.target,
-      frame: stop.kind === "frame",
+      frame: focus?.localName === "iframe" || focus?.localName === "frame",
       prevented: helpers.keyPrevented(),
     };
   }, dialog);
@@ -199,11 +202,13 @@ export async function auditDialog(
 
   // Tab from outside would walk the page and say nothing about the dialog.
   const start = await page.evaluateHandle(() => globalThis.__wardA11y.deepFocus());
+  let escaped = false;
   if (entered) {
     for (const key of ["Tab", "Shift+Tab"]) {
-      const out = await cycle(page, dialog, key);
-      if (out === null) continue;
-      const to = out.place === "body" ? "the page itself" : out.target;
+      const spot = await cycle(page, dialog, key);
+      if (spot === null) continue;
+      escaped = true;
+      const to = spot.place === "body" ? "the page itself" : spot.target;
       add(
         "dialog/focus-escapes",
         `${key} moved focus out of the open dialog, to ${to}. Keep it inside until the dialog closes, as <dialog> with showModal() does.`,
@@ -216,6 +221,8 @@ export async function auditDialog(
   }
 
   if (!(await isOpen(page, dialog))) {
+    // It closes when focus leaves it, and that finding says what to fix first.
+    if (escaped) return out;
     throw new Error(
       `ward-a11y: the dialog ${oneLine(target)} closed while Tab moved through it, so Escape and the way back were not checked.`,
     );
@@ -263,5 +270,6 @@ async function openerOf(
   );
   const el = handle.asElement() as JSHandle<Element> | null;
   if (el === null) return null;
-  return { el, target: await el.evaluate((node) => globalThis.__wardA11y.selector(node)) };
+  const target = await el.evaluate((node) => globalThis.__wardA11yRecorder.nameOf(node));
+  return { el, target };
 }
