@@ -43,7 +43,7 @@ malinfossum/ward (public)
 └── docs/
 ```
 
-**Why public:** Wend and Rookdex live in other organisations. A public caller can only reach a public
+**Why public:** Wend and Rookdex live in other organizations. A public caller can only reach a public
 reusable workflow, and cross-owner calls cannot use `secrets: inherit` — no module takes secrets, so
 that limit does not bite.
 
@@ -72,7 +72,7 @@ those the audit reports a `token` warning for them, while a `token` finding on m
 the run. Until Plan 5 rolled the caller and the settings out, `repo-audit.yml` passed
 `--warn-kinds caller,baseline,ruleset`, so the drift Plan 5 fixed was a warning and a red audit meant
 drift of another kind, not the rollout itself; removed 2026-10-08 at the end of Plan 5. Ward is MIT-licensed, the same text as workbench, so the
-code that moved in keeps the licence it left with. `stacks.json` carries each module's detection
+code that moved in keeps the license it left with. `stacks.json` carries each module's detection
 files and the caller input it maps to; the scripts a module requires live in that module's docs, not
 in `stacks.json`. Spindle's `commit-identity.yml` retires in Plan 5, when the Ward caller replaces
 it, not in this plan.
@@ -161,9 +161,9 @@ instead of burning runner time. Every module runs with .NET, Astro and Wrangler 
 | Dependabot version updates, weekly, grouped | Drift that turns into a painful major jump; stale pinned actions | `dependabot.yml` from `templates/` |
 | Secret scanning + push protection | A credential pushed by mistake — blocked before it lands | Repo setting |
 | Private vulnerability reporting | A vulnerability reported in a public issue before a fix exists | Repo setting; the policy in `malinfossum/.github` points to it |
-| CodeQL default setup + Copilot Autofix | Injection, XSS, unsafe deserialisation, workflow script injection (the `actions` language); Autofix proposes the patch on the PR | Repo setting |
+| CodeQL default setup + Copilot Autofix | Injection, XSS, unsafe deserialization, workflow script injection (the `actions` language); Autofix proposes the patch on the PR | Repo setting |
 | Ruleset on `main` | Merging red, force-pushing, deleting `main` | `templates/ruleset.json` via API |
-| `identity` job | Commits authored as anyone but me or Dependabot; `Co-Authored-By` / `Claude-Session` / "Generated with" trailers; a PR that changes the files deciding what Ward checks (warning) | `identity` job in `ci.yml`, always on |
+| `identity` job | Commits authored as anyone but me or Dependabot (a fork PR's author passes by their own noreply address); `Co-Authored-By` / `Claude-Session` / "Generated with" trailers; a PR that changes the files deciding what Ward checks (warning) | `identity` job in `ci.yml`, always on |
 | `repo-hygiene` job | README drift against the repo | Existing checker, `warn` by default |
 
 **Identity rules:** the attribution check matches only lines that start with the trailer or the
@@ -183,6 +183,28 @@ GitHub's verified signature on Dependabot's commits.
 
 A joint repo lists the co-owner in `allowed-emails` only with their consent, and only by their GitHub
 noreply address, because the caller file is public.
+
+**Outside contributors (decided 2026-12-14):** a first-time contributor can't be in `allowed-emails`, so
+every pull request from a fork failed `identity` and with it `ward / gate`. On a pull request whose head
+repo is not the repo itself (or is gone, since only a fork can be deleted while its pull request stays
+open), the PR author's own GitHub noreply address now passes as author and committer. Both of GitHub's
+forms count: `<id>+<login>@`, where the id decides so a renamed account keeps passing, and the pre-2017
+`<login>@`. An AI agent's noreply address never counts: `[bot]` logins can't match the noreply form, and the
+agents with a plain account (`Copilot`, `claude`) are refused by exact login. Any other address still fails, and then the job adds a notice
+that links GitHub's guide to setting the commit email. The push run on the default branch can't
+name the PR author, so there a commit that a merge commit GitHub made (two parents, committer
+`noreply@github.com`) brought in passes with any person's GitHub noreply address: on main, behind the
+ruleset's pull request rule, such a merge comes from a merged pull request, and that pull request's run
+checked the commit against its author. No other run vouches this way (a pull request run, a push to
+another branch), because a merge GitHub made inside a fork, on a stacked branch or on a branch the
+ruleset doesn't guard (Update branch, Sync fork, a merged stacked PR) went through no gate. The subject doesn't matter, because the merge box and the repo's default message can
+change it. A squash or rebase merge leaves no merge commit, so a fork PR merged that way still fails
+the push run, with a notice saying so: merge fork PRs with a merge commit. The attribution rules apply
+to fork commits unchanged. A pull request run stops its range at the default branch (`--not
+origin/<default>`), so a pull request into a branch behind main doesn't re-check commits main already
+holds against its own author: those commits are on main already, so the pull request brings nothing new
+from them. When `origin/<default>` wasn't fetched, the run checks the whole range and says so in a
+notice. A push run never cuts its range this way.
 
 **Ruleset contents:** target the default branch; require a pull request (0 approvals — I am the only
 reviewer); require status check `ward / gate` without the strict up-to-date rule; require code
