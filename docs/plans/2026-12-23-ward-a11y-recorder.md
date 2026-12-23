@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Execution:** decided at my review. The code has already run (see "This code has run"), so the recommendation is superpowers:executing-plans in one session, with one fresh whole-branch review at the end, and not a new implementer and reviewer per task.
+
 **Goal:** a repo can write a short scenario for a state a page load cannot reach (a dialog, a form error, a saved filter, a route change), and the package checks that state, records what a screen reader would be told, and holds the findings against the same baseline as the route tests.
 
 **Architecture:** an init script records every live-region change and every `ariaNotify()` call in the page (`src/recorder.ts`). The test side reads that log every 50 ms while an action runs. Six helpers sit on top of it, one file each under `src/checks/`, and return findings the way the page checks do. `src/scenario.ts` collects them, and the package's own `test` fails the scenario once, after its last line. The whole-run checks learn what a scenario is, so a stale entry and a CI filter that drops only scenarios both fail.
@@ -89,13 +91,13 @@ Mine, for every task (unchanged from Plan 3):
 
 `ward-a11y / node` took 23 min 2 s of its 30 minutes in main's run 51414395209 (23.12.2026), up from 21 min 50 s on ward#87 two hours earlier. The e2e suite was 4.2 minutes of that and the 47 consumer variants 18.0. Thirty of the variants took about 27 s each, because each ran all 8 route tests (two themes, two languages, two routes) to prove one thing about one page.
 
-Task 1 puts 22 of them on one theme, one language and two routes. On my machine that takes a variant from 25 s to about 13. I project about 5 minutes saved on CI, and about 2 added by this plan (7 variants of 4 to 15 s, 99 e2e tests of about a second), so the job should end near 20 minutes. Task 9 measures it. The variants keep their one job, so no workflow or ruleset changes.
+Task 1 puts 22 of them on one theme, one language and two routes. I project about 5 minutes saved on CI, and about 2 or 3 added by this plan (7 variants of 4 to 15 s, 118 e2e tests of about a second), so the job should end between 20 and 21 minutes. That is a projection and not a measurement: all I have measured is my own machine, where the finished plan's 54 variants took 10.0 minutes. Task 9 measures it. The variants keep their one job, so no workflow or ruleset changes.
 
 ## Review Focus
 
 Each line is an input the spec implies but does not spell out as a test, with the behavior a reasonable person expects, most likely first.
 
-1. **A toast library that stacks messages** in one polite container (sonner, react-toastify), so the container holds "Saved Deleted" when the second toast comes. Expected: `expectAnnouncement("Deleted")` passes, since that is the part a screen reader reads. Pinned in Task 3.
+1. **A toast library that stacks messages** in one polite container (the way react-toastify and sonner do), so the container holds "Saved Deleted" when the second toast comes. Expected: `expectAnnouncement("Deleted")` passes, since that is the part a screen reader reads. Pinned in Task 3, with plain toasts (call 18).
 2. **A status region that still holds an old message when a modal opens and closes.** Expected: closing the modal is no announcement, so `expectNoAnnouncement` passes. Pinned in Task 2.
 3. **A focus trap that fetches focus back a moment after Tab** (focus libraries use timers and sentinels). Expected: no `dialog/focus-escapes`. Pinned in Task 5.
 4. **A validation answer that comes after the submit returned**, with a hint already tied to the field. Expected: the helper waits, and the hint does not count as the error text. Pinned in Task 6.
@@ -116,8 +118,8 @@ Each line is an input the spec implies but does not spell out as a test, with th
 2. **A finding fails the scenario at its end, not in the helper.** The scenario goes on, so one run shows every finding, and a `try` around a helper hides nothing.
 3. **`expectAnnouncement` matches the whole text, not a part of it.** "Lagret" does not match "Ikke lagret". When a longer message holds the text, the finding says what was announced, and it is my rule, never WCAG.
 4. **In a region that is not atomic, the added part matches too.** The spec matched the full text only, which fails every second toast in a stack.
-5. **`announce/missing` is narrower than the spec wrote it.** It needs text the action brought to the page that was already open. Text that was there before, or that came with a new document, is `announce/silent`: a page can conform to 4.1.3 and still do that.
-6. **A message that takes the focus passes,** also when the focused element is described or labeled by it, or sits in a dialog that says it.
+5. **`announce/missing` is narrower than the spec wrote it.** It needs text the action brought to the page that was already open, with nothing at all announced. Text that was there before, that came with a new document, that sits in the element with focus, or that was announced in other words is `announce/silent`: a page can conform to 4.1.3 and still do that.
+6. **A message that takes the focus passes,** also when the focused element is described or labeled by it, or focus came into a dialog that says it. A clicked button that changes its own words does not, and neither does a container over 300 characters.
 7. **`focus/on-body` needs an element that had focus.** As the spec reads, `audit()` right after a page load would always fail.
 8. **`expectRouteChange` judges focus only when the page stays the same document,** and the page's heading is its `h1`. A full load passes with a line in the log.
 9. **`auditDialog` also goes round with Shift+Tab.** The spec says Tab. A trap that only works forward is a common bug, and the second round costs milliseconds.
@@ -129,8 +131,35 @@ Each line is an input the spec implies but does not spell out as a test, with th
 15. **The filter check reads the command line.** An option I do not know that takes a value makes the run count as filtered. That fails CI with its name, and never passes in silence.
 16. **The recorder is not in route tests.** They have no use for it, and their timing stays as measured.
 17. **The summary table's first column says "Route or scenario",** and annotations count the two apart.
+18. **A toast that takes focus fails `announce/rich-content`,** as the spec's rule reads. Sonner puts `tabindex="0"` on every toast, so a repo with sonner needs a baseline entry or another toast. None of my repos uses it in a scenario yet. The other answer is to let a focusable toast with only text pass.
+19. **A scenario that skips itself fails CI.** My rule is that every message exists in every language, and a skipped route test fails too. A declared `test.skip("title", ...)` leaves no record, so Ward cannot see it.
 
+## Stress test (23.12.2026)
 
+A fresh reviewer read the plan, the spec and the code, and ran nothing. 18 findings, all of them real. Every fix is in the code blocks below with a test that proves it, and I ran the new specs four times over with no failure. I also broke the finished code in 22 places, one at a time, to see the tests fail. Three breaks went unseen at first; two tests and one fix in the recorder came out of that.
+
+| Finding | What the plan does now | Task |
+|---|---|---|
+| 🔴 `expectFormErrors` crashed on every page a server renders with the errors | the state before the submit is plain text by field id or name, so it holds for a new page and a redrawn field | 6 |
+| 🟠 a field's own label counted as its error text | a label counts only when it changed on the submit | 6 |
+| 🟠 a message in the dialog a user is already in counted as "focus moved to it" | the dialog counts only when focus came in from outside | 3 |
+| 🟠 WCAG label although the status was announced in other words | that is `announce/silent`, my rule | 3 |
+| 🟠 text shown by an ancestor's class, a `data-*` attribute or a style sheet was missed | each region's exposed text is compared part by part, also at every poll | 2 |
+| 🟠 hiding or removing the middle of a region read as a message | the same compare: only parts that came into view count | 2 |
+| 🟠 a wrapper around the dialog (MUI) was taken for the opener | an element that holds the dialog is never the opener | 5 |
+| 🟠 one Escape may close a tooltip and the dialog got the blame | Escape is pressed where focus was when the dialog opened (adapted: a second Escape would let a blocked native dialog pass) | 5 |
+| 🟠 `audit()` measured in the middle of an animation | it waits for the page to settle | 4 |
+| 🟠 `expectRouteChange` passed on an `h1` that had focus all along | focus has to move to it | 4 |
+| 🟠 a region that mounts just before the first click was called late | what was there at the first click or key counts as there | 2 |
+| 🟠 text that came filled with a new page was judged as a message | it is left to `structure/live-regions`, as the spec says | 2 |
+| 🟡 sonner's toasts are focusable, so `announce/rich-content` fails them | `tabindex="-1"` no longer counts; a toast with `tabindex="0"` still fails, call 18 | 3 |
+| 🟡 words joined over a `<br>` or two blocks | a line break is a space; the compare with the page leaves white space out (adapted) | 2 |
+| 🟡 with two modal dialogs, the wrong one could count as the top one | the one opened last does | 2 |
+| 🟡 a scenario that skips itself in one language left CI green | an error in CI and a note on my machine, call 19 | 8 |
+| 🟡 a caught helper error dropped the findings before it | the failure holds both | 7 |
+| 🟡 "replaced by a new node" said of unrelated regions | only for the same task, id or parent | 2 |
+
+**Considered and rejected** by the reviewer, each with its cite: findings that fail at the end and not in the helper (call 2); toasts behind a modal count as hidden (call 12); MUI's Alert and Radix's Toast fail my house rules (spec § What `expectAnnouncement` decides); an entry for a dialog whose opener is gone (spec § Scenarios); unknown command line options count as a filter (call 15).
 
 ## File map
 
@@ -536,7 +565,7 @@ npm run test:a11y -- axe-stale axe-warning paste-toast theme-ignored main-missin
 npm run test:a11y -- suite-retries repeat-each responsive-header responsive-debounced resize-sticks redirect-during-walk modal-at-load modal-small-target modal-remembered skip-link-target-menu modal-resize-sticks
 ```
 
-One after the other, since every variant serves on port 4173. Expected: `11 variants ok`, twice, in about 2.5 minutes each. Each variant still fails for its own reason: its `output` patterns name the defect, and those did not change.
+One after the other, since every variant serves on port 4173. Expected: `11 variants ok`, twice, in two to three minutes each. Each variant still fails for its own reason: its `output` patterns name the defect, and those did not change.
 
 - [ ] **Step 3: Commit**
 
@@ -558,18 +587,19 @@ git commit -m "Run the single-purpose variants on one theme, one language and tw
 - Produces, from `src/inpage.ts`: `helpersSource: string`, the script that installs the page helpers once.
 - Produces, from `src/recorder.ts`:
   - `installRecorder(context: BrowserContext): Promise<void>`, before the first load.
-  - `interface Mark { doc: string; seq: number }`, `setMark(page): Promise<Mark>`, `reloadedSince(page, mark): Promise<boolean>`, `focusNow(page, mark): Promise<FocusNow>` with `target`, `onBody`, `lost`, `onHeading`.
+  - `interface Mark { doc: string; seq: number }`, `setMark(page): Promise<Mark>`, `reloadedSince(page, mark): Promise<boolean>`, `focusNow(page, mark): Promise<FocusNow>` with `target`, `onBody`, `lost`, `onHeading`, `moved`.
   - `watch(page, action: () => unknown, { text?, patience }): Promise<Watched>` with `mark`, `log: Heard[]`, `reloaded`, `shownBefore`, `shown`.
   - `says(one: Announcement, text: string): boolean`, `poll<T>(timeout, ask: () => Promise<T | null>): Promise<T | null>`, `QUIET_MS = 500`, `PATIENCE_MS = 5000`, `POLL_MS = 50`.
   - In the page, `globalThis.__wardA11yRecorder: PageRecorder` with `doc`, `mark`, `since`, `shows`, `focusSays`, `focusNow`, `focusedSince`, `find`, `holds`.
 - Produces, from `e2e/scenario.ts`: `ctx`, `open(page, path)`, `press(page, selector)`, `names(findings)`.
 
-How it works, in four points:
+How it works, in five points:
 
 - **One clock.** The page counts up by one for each batch of changes, each `ariaNotify()` call and each focus event. A helper notes the clock when it starts, so two helpers can be nested and neither clears the other's log.
 - **A batch is one task of the page.** A `MutationObserver` hands over all changes of a task together, so a clear and a write in one tick are one entry.
 - **The nearest region speaks.** A change belongs to the closest live region above it, across shadow roots. `aria-live="off"` in between silences it.
 - **A new document is a new recorder.** The poll loop sees another `doc`, keeps what it has and goes on from the new log's start.
+- **The start is the first click or key.** A region that was there then existed before the action, also when it mounted after the helper started.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -631,6 +661,89 @@ test("text a class change shows inside a region is an entry", async ({ page }) =
     `document.querySelector("#polite").innerHTML = "<b hidden>Vist</b>"`,
   );
   expect(texts(log)).toEqual(["#polite: Vist"]);
+});
+
+test("text an ancestor's class, a data attribute or a style sheet shows is an entry", async ({
+  page,
+}) => {
+  const region = `document.querySelector("#polite").innerHTML = "<b class=msg>Vist</b>"; document.head.insertAdjacentHTML("beforeend", "<style>.msg { display: none } .saved .msg, [data-state=on] .msg { display: inline }</style>")`;
+  for (const show of [
+    `document.body.className = "saved"`,
+    `document.body.dataset.state = "on"`,
+    `document.head.lastElementChild.remove()`,
+  ]) {
+    expect(texts(await heard(page, `${show}; undefined`, region)), show).toEqual(["#polite: Vist"]);
+  }
+});
+
+test("hiding or removing a part in the middle of a region is no entry", async ({ page }) => {
+  const three = `document.querySelector("#polite").innerHTML = "<b>A</b> <b>B</b> <b>C</b>"`;
+  const second = `document.querySelector("#polite b:nth-of-type(2)")`;
+  expect(texts(await heard(page, `${second}.hidden = true`, three))).toEqual([]);
+  const remove = `{ ${second}.remove(); document.querySelector("#polite b").style.top = "1px"; }`;
+  expect(texts(await heard(page, remove, three))).toEqual([]);
+});
+
+test("a region whose wrapper is drawn anew is a replacement", async ({ page }) => {
+  const box = `<section><div role="status"></div></section>`;
+  const log = await heard(
+    page,
+    `document.querySelector("section").outerHTML = '<section id="new"><div role="status">Ny</div></section>'`,
+    `document.body.insertAdjacentHTML("beforeend", '${box}')`,
+  );
+  expect(log.map((one) => [one.target, one.replaced])).toEqual([["#new > div", true]]);
+});
+
+test("a filled region that left does not make a later, unrelated one a replacement", async ({
+  page,
+}) => {
+  const log = await heard(
+    page,
+    `document.querySelector("main").insertAdjacentHTML("beforeend", '<div id="other" role="status">Ny</div>')`,
+    `document.querySelector("#polite").textContent = "Gammel"; setTimeout(() => document.querySelector("#polite").remove(), 0); undefined`,
+  );
+  expect(log.map((one) => [one.target, one.existed, one.replaced])).toEqual([
+    ["#other", false, false],
+  ]);
+});
+
+test("of two open modals, the one opened last is the one that is read", async ({ page }) => {
+  const log = await heard(
+    page,
+    `document.querySelector("#in").textContent = "Slettet"`,
+    `document.body.insertAdjacentHTML("beforeend", '<dialog id="top"><p id="in" role="status"></p></dialog><dialog id="under">Under</dialog>'); document.querySelector("#under").showModal(); document.querySelector("#top").showModal()`,
+  );
+  expect(log.map((one) => [one.target, one.hidden])).toEqual([["#in", false]]);
+});
+
+test("a line break and two blocks part the words, in what is heard and what is seen", async ({
+  page,
+}) => {
+  const log = await heard(
+    page,
+    `document.querySelector("#polite").innerHTML = "Lagret<br>12 treff"`,
+  );
+  expect(log.map((one) => one.text)).toEqual(["Lagret 12 treff"]);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", "<div><p>Sendt</p><p>i dag</p></div>");
+  });
+  expect(await page.evaluate(() => globalThis.__wardA11yRecorder.shows("Sendt i dag"))).toBe(true);
+});
+
+test("a region that mounts before the first click was there when the action began", async ({
+  page,
+}) => {
+  await open(page, "/recorder");
+  await page.evaluate(() => {
+    setTimeout(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<p id="lazy" role="status"></p><button onclick="document.querySelector('#lazy').textContent = 'Klar'">Lagre</button>`,
+      );
+    }, 300);
+  });
+  const { log } = await watch(page, () => page.getByRole("button").click(), { patience: QUIET_MS });
+  expect(log.map((one) => [one.target, one.existed])).toEqual([["#lazy", true]]);
 });
 
 test("open, closed and declared shadow roots are heard, and named by their host", async ({
@@ -700,7 +813,7 @@ test("a region an app mounts while a new page still loads came with that page", 
       contentType: "text/html; charset=utf-8",
       body: `<!doctype html><title>App</title><main><h1>App</h1><img src="/slow.png" alt=""></main><script>
         document.addEventListener("DOMContentLoaded", () => setTimeout(() => {
-          document.body.insertAdjacentHTML("beforeend", '<div id="app" role="status"></div>');
+          document.body.insertAdjacentHTML("beforeend", '<div id="app" role="status"></div><div id="flash" role="status">Velkommen</div>');
         }, 50));</script>`,
     }),
   );
@@ -713,7 +826,9 @@ test("a region an app mounts while a new page still loads came with that page", 
     },
     { patience: QUIET_MS },
   );
-  expect(log.at(-1)).toMatchObject({ target: "#app", text: "Klar", existed: true });
+  // What came filled with the page is no message.
+  expect(texts(log)).toEqual(["#app: Klar"]);
+  expect(log[0]?.existed).toBe(true);
 });
 
 test("aria-live=off inside a region is silent, and an alert in a toast container is one entry", async ({
@@ -981,19 +1096,25 @@ export interface FocusNow {
   lost: boolean;
   // An h1, or a heading with aria-level="1", has focus.
   onHeading: boolean;
+  // Focus moved to where it is now after the mark.
+  moved: boolean;
 }
 
 export interface PageRecorder {
   // Tells one document from the next: a page load starts a new recorder.
   doc: string;
   mark(): number;
-  // What was announced after a mark, and the clock at the page's load event,
-  // or now while the page still loads.
-  since(after: number): { loaded: number; log: Announcement[] };
+  // What was announced after a mark; the clock at the page's load event, or
+  // now while the page still loads; and the clock when a person's first click
+  // or key after the mark came, or null.
+  since(after: number): { loaded: number; began: number | null; log: Announcement[] };
   // Whether a person can see this text on the page now.
   shows(text: string): boolean;
-  // Whether focus moved after the mark to something that says this text.
-  focusSays(after: number, text: string): boolean;
+  // Whether focus after the mark gives a person this text. "says": focus
+  // moved to it, or into a dialog that holds it. "holds": it is in what has
+  // focus, and nothing makes a screen reader read it: the button that was
+  // clicked and changed its own words, or a container as large as a page.
+  focusSays(after: number, text: string): "says" | "holds" | "no";
   focusNow(after: number): FocusNow;
   // The elements that had focus at the mark or got it later, oldest first.
   focusedSince(after: number): Element[];
@@ -1028,6 +1149,10 @@ function pageRecorder(): PageRecorder {
     muted: boolean;
     // The text it had when it was last exposed.
     exposedText: string;
+    // The text nodes and images in it that are not hidden.
+    parts: Set<Node>;
+    id: string;
+    parent: Element | null;
   }
 
   const doc = `${performance.timeOrigin} ${Math.random()}`;
@@ -1037,9 +1162,10 @@ function pageRecorder(): PageRecorder {
   let ready = false;
   const log: Announcement[] = [];
   const regions = new Map<Element, Region>();
-  // Regions that were there empty and left the page, by politeness: the next
-  // one that appears took such a region's place.
-  const vacant = { polite: 0, assertive: 0 };
+  // Regions that left the page and that no new one has taken the place of.
+  let left: { seq: number; politeness: Politeness; id: string; parent: Element | null }[] = [];
+  // Open modal dialogs, the one opened last at the end.
+  let modals: Element[] = [];
 
   // --- The page as it is drawn, across shadow roots ---
 
@@ -1150,7 +1276,7 @@ function pageRecorder(): PageRecorder {
       if (up.matches('[aria-hidden="true"], [inert]')) muted = true;
       if (getComputedStyle(up).display === "none") gone = true;
     }
-    const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
+    const modal = modals.findLast((one) => one.isConnected && one.matches(":modal"));
     return { gone, muted: muted || (modal !== undefined && !holds(modal, el)) };
   }
 
@@ -1165,6 +1291,7 @@ function pageRecorder(): PageRecorder {
     const { display, visibility } = getComputedStyle(node);
     if (display === "none" || (seen && visibility !== "visible")) return "";
     if (node instanceof HTMLImageElement) return ` ${node.alt} `;
+    if (node instanceof HTMLBRElement) return " ";
     const inner = childrenOf(node)
       .map((child) => spoken(child, seen))
       .join("");
@@ -1180,8 +1307,26 @@ function pageRecorder(): PageRecorder {
     );
   }
 
+  // The text nodes and images a screen reader gets from a region, by the same
+  // rules as spoken(). A node that is here now and was not before, and was
+  // not written, was shown.
+  function partsOf(region: Element): Set<Node> {
+    const seen = getComputedStyle(region).visibility === "visible";
+    const out = new Set<Node>();
+    const collect = (node: Node): void => {
+      if (spoken(node, seen).trim() === "") return;
+      // A region inside this one speaks for itself.
+      if (node instanceof Element && liveOf(node) !== null) return;
+      if (node instanceof Element && !(node instanceof HTMLImageElement)) {
+        childrenOf(node).forEach(collect);
+      } else out.add(node);
+    };
+    childrenOf(region).forEach(collect);
+    return out;
+  }
+
   const INTERACTIVE =
-    'a[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
+    'a[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable="true"]';
 
   function record(el: Element, region: Region, added: string, wasHidden: boolean): void {
     const explicit = el.getAttribute("aria-atomic");
@@ -1214,11 +1359,21 @@ function pageRecorder(): PageRecorder {
     const live = liveOf(el);
     if (live === null || live === "off") return null;
     const text = textOf(el);
-    const takesPlace = ready && vacant[live] > 0;
-    if (takesPlace) vacant[live]--;
+    const parent = flatParent(el);
+    // A new node takes the place of one that left in the same task, or one
+    // that had its id or its parent. Any other new region is just new.
+    const place = left.find(
+      (one) =>
+        one.politeness === live &&
+        (one.seq === seq || (el.id !== "" && one.id === el.id) || one.parent === parent),
+    );
+    left = left.filter((one) => one !== place);
     const region: Region = {
       born: ready ? seq : 0,
-      replaced: takesPlace,
+      replaced: place !== undefined,
+      id: el.id,
+      parent,
+      parts: partsOf(el),
       politeness: live,
       startedFilled: !inserted && text !== "",
       inserted: inserted && text !== "",
@@ -1244,13 +1399,17 @@ function pageRecorder(): PageRecorder {
         continue;
       }
       regions.delete(el);
-      if (!el.isConnected && !region.inserted) vacant[region.politeness]++;
+      const { politeness, id, parent } = region;
+      if (!el.isConnected && !region.inserted) left.push({ seq, politeness, id, parent });
+    }
+    for (const { target, attributeName } of records) {
+      if (attributeName !== "open" || !(target instanceof HTMLDialogElement)) continue;
+      modals = modals.filter((one) => one !== target);
+      if (target.open) modals.push(target);
     }
 
     // What was written, as the topmost nodes, by the region that says it.
     const written = new Map<Element, Set<Node>>();
-    // Regions with a class, style or hidden change inside them.
-    const restyled = new Set<Element>();
     const write = (region: Element | null, node: Node): void => {
       if (region) written.set(region, (written.get(region) ?? new Set()).add(node));
     };
@@ -1261,8 +1420,6 @@ function pageRecorder(): PageRecorder {
         const el = change.target as Element;
         const named = change.attributeName === "role" || change.attributeName === "aria-live";
         if (named && !regions.has(el)) register(el, false);
-        const inside = regionOf(el);
-        if (inside) restyled.add(inside);
         continue;
       }
       if (change.type === "characterData") {
@@ -1299,7 +1456,11 @@ function pageRecorder(): PageRecorder {
       Object.assign(region, hiding(el));
       const exposed = !region.gone && !region.muted;
       if (exposed) region.exposedText = region.text;
-      const nodes = [...(written.get(el) ?? [])].filter(
+      region.parts = partsOf(el);
+      const wrote = [...(written.get(el) ?? [])];
+      // Shown by a class, an attribute or a style sheet, wherever it changed.
+      const shown = [...region.parts].filter((node) => !before.parts.has(node));
+      const nodes = [...new Set([...wrote, ...shown])].filter(
         (node, _, all) => !all.some((other) => other !== node && other.contains(node)),
       );
       nodes.sort((a, b) =>
@@ -1316,9 +1477,6 @@ function pageRecorder(): PageRecorder {
         // modal that closes gives back a text that was there before it
         // opened, and that is no message.
         record(el, region, region.text, true);
-      } else if (restyled.has(el) && !before.text.includes(region.text)) {
-        // A class or an attribute showed text that was hidden inside it.
-        record(el, region, region.text, false);
       }
     }
   }
@@ -1362,6 +1520,7 @@ function pageRecorder(): PageRecorder {
     if (ready) return;
     for (const el of everything(document)) {
       adopt(el);
+      if (el.matches("dialog:modal")) modals.push(el);
       register(el, false);
     }
     ready = true;
@@ -1417,14 +1576,40 @@ function pageRecorder(): PageRecorder {
 
   // --- Focus ---
 
-  const focused: { seq: number; el: Element }[] = [];
+  // held: it had focus already when a mark was set. clicked: the pointer put
+  // focus there, on what the person pressed.
+  const focused: { seq: number; el: Element; held: boolean; clicked: boolean }[] = [];
+  // The clock at each click and key press of a person, or of the test.
+  const inputs: number[] = [];
+  let pressed: EventTarget[] = [];
+  for (const type of ["pointerdown", "keydown"]) {
+    addEventListener(
+      type,
+      (event) => {
+        if (!event.isTrusted) return;
+        inputs.push(seq);
+        pressed = type === "pointerdown" ? event.composedPath() : [];
+      },
+      true,
+    );
+  }
+  // The browser moves focus while the button is down. Focus a click handler
+  // moves comes after it is up.
+  addEventListener(
+    "mouseup",
+    () => {
+      pressed = [];
+    },
+    true,
+  );
   // What had focus at each mark, by the mark's clock.
   const marks = new Map<number, Element | null>();
   addEventListener(
     "focus",
     (event) => {
       const [el] = event.composedPath();
-      if (el instanceof Element) focused.push({ seq: ++seq, el });
+      if (!(el instanceof Element)) return;
+      focused.push({ seq: ++seq, el, held: false, clicked: pressed.includes(el) });
     },
     true,
   );
@@ -1438,7 +1623,7 @@ function pageRecorder(): PageRecorder {
     const at = seq;
     const el = focusedNow();
     marks.set(at, el);
-    if (el) focused.push({ seq: ++seq, el });
+    if (el) focused.push({ seq: ++seq, el, held: true, clicked: false });
     return at;
   }
 
@@ -1452,6 +1637,7 @@ function pageRecorder(): PageRecorder {
       onBody: el === null,
       lost: el === null && focusedSince(after).length > 0,
       onHeading: el?.matches('h1:not([role]), [role="heading"][aria-level="1"]') ?? false,
+      moved: focused.some((one) => one.seq > after && !one.held && one.el === el),
     };
   }
 
@@ -1459,18 +1645,22 @@ function pageRecorder(): PageRecorder {
 
   // The smallest elements whose text holds the words, and whether one of them
   // can be seen: rendered, painted, not visually hidden and not off screen.
+  // White space is left out of the compare: two blocks have none between them
+  // in the text of the page, and a person sees a line break.
+  const bare = (text: string): string => text.replace(/\s+/g, "");
   function shows(text: string): boolean {
+    const words = bare(text);
+    const has = (el: Element): boolean => bare(contentOf(el)).includes(words);
     const visible = (el: Element): boolean =>
       el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
       !visuallyHidden(el) &&
       !offScreen(el);
     const search = (el: Element): boolean => {
-      if (!tidy(contentOf(el)).includes(text)) return false;
       const inner = childrenOf(el).filter((node): node is Element => node instanceof Element);
-      if (inner.some(search)) return true;
-      return !inner.some((child) => tidy(contentOf(child)).includes(text)) && visible(el);
+      const holding = inner.filter(has);
+      return holding.length > 0 ? holding.some(search) : visible(el);
     };
-    return document.body !== null && search(document.body);
+    return document.body !== null && has(document.body) && search(document.body);
   }
   // textContent, with what the shadow roots inside hold.
   function contentOf(node: Node): string {
@@ -1479,29 +1669,43 @@ function pageRecorder(): PageRecorder {
     return childrenOf(node).map(contentOf).join("");
   }
 
-  // A message that takes the focus needs no live region: the focused element
-  // says it, or what describes it, or the dialog around it.
-  function focusSays(after: number, text: string): boolean {
+  // More than this many characters is a page or a section, and not a message.
+  const MESSAGE = 300;
+  function focusSays(after: number, text: string): "says" | "holds" | "no" {
     const el = focusedNow();
-    if (!el || el === marks.get(after)) return false;
+    if (!el) return "no";
+    const before = marks.get(after) ?? null;
+    const move = focused.findLast((one) => one.seq > after && !one.held && one.el === el);
+    // A dialog reads its name and text when focus comes into it from outside.
+    const dialog = el.closest('dialog, [role="dialog"], [role="alertdialog"]');
+    const entered = move && dialog && !holds(dialog, before) && !move.clicked;
+    if (entered && textOf(dialog).includes(text)) return "says";
+    // What names or describes an element is read with it, also when hidden.
     const ids = ["aria-labelledby", "aria-describedby", "aria-errormessage"].flatMap((name) =>
       (el.getAttribute(name) ?? "").split(/\s+/),
     );
-    const parts: (Element | null)[] = [
-      el,
-      el.closest('dialog, [role="dialog"], [role="alertdialog"]'),
-      ...ids.filter((id) => id !== "").map((id) => document.getElementById(id)),
+    const named = [
+      el.getAttribute("aria-label") ?? "",
+      ...ids.map((id) => (id === "" ? "" : (document.getElementById(id)?.textContent ?? ""))),
     ];
-    const label = tidy(el.getAttribute("aria-label") ?? "");
-    return (
-      label.includes(text) || parts.some((part) => part && tidy(contentOf(part)).includes(text))
-    );
+    const own = textOf(el);
+    if (![own, ...named.map(tidy)].some((one) => one.includes(text))) return "no";
+    return move && !move.clicked && own.length <= MESSAGE ? "says" : "holds";
   }
 
   return {
     doc,
     mark,
-    since: (after) => ({ loaded: loaded ?? seq, log: log.filter((one) => one.seq > after) }),
+    since: (after) => {
+      // A change no observed attribute shows, such as data-state or a style
+      // sheet, is found by reading the regions again.
+      batch(observer.takeRecords());
+      return {
+        loaded: loaded ?? seq,
+        began: inputs.find((at) => at >= after) ?? null,
+        log: log.filter((one) => one.seq > after),
+      };
+    },
     shows,
     focusSays,
     focusNow,
@@ -1603,9 +1807,7 @@ export async function watch(
 ): Promise<Watched> {
   const mark = await setMark(page);
   const out: Watched = { mark, log: [], reloaded: false, shownBefore: false, shown: false };
-  const read = (
-    after: number,
-  ): Promise<{ doc: string; loaded: number; log: Announcement[]; shows: boolean }> =>
+  const read = (after: number) =>
     page.evaluate(
       ({ from, words }) => {
         const recorder = globalThis.__wardA11yRecorder;
@@ -1629,25 +1831,44 @@ export async function watch(
   );
 
   let doc = mark.doc;
-  // The clock value the watch started at in this document, and the last one read.
-  let start = mark.seq;
+  // The last clock value read, what was heard in this document, and what the
+  // documents before it left behind.
   let cursor = mark.seq;
+  let log: Announcement[] = [];
+  const earlier: Heard[] = [];
+  let began: number | null = null;
+  let start = mark.seq;
+  // A region counts as there before the action when it was there at the first
+  // click or key: a page may still be rendering when the helper starts, and
+  // the click waits for it. In a new document it counts when the page had
+  // loaded, and a region that came filled before that came with the page.
+  const settled = (): Heard[] => [
+    ...earlier,
+    ...log
+      .filter((one) => !(out.reloaded && one.inserted && one.seq <= start))
+      .map((one) => ({ ...one, existed: one.born <= start })),
+  ];
   let matched = Number.POSITIVE_INFINITY;
   for (;;) {
     try {
       const got = await read(cursor);
       if (got.doc !== doc) {
         // The new document's log is read from its start on the next turn.
+        earlier.push(...settled());
+        log = [];
         doc = got.doc;
         out.reloaded = true;
         cursor = 0;
         continue;
       }
-      if (out.reloaded) start = got.loaded;
+      began ??= got.began;
+      start = out.reloaded ? got.loaded : (began ?? mark.seq);
       for (const one of got.log) {
         cursor = Math.max(cursor, one.seq);
-        out.log.push({ ...one, existed: one.born <= start });
-        if (text !== undefined && says(one, text)) matched = Math.min(matched, Date.now());
+        log.push(one);
+      }
+      if (text !== undefined && settled().some((one) => says(one, text))) {
+        matched = Math.min(matched, Date.now());
       }
       out.shown ||= got.shows;
     } catch (error) {
@@ -1658,7 +1879,7 @@ export async function watch(
     }
     if (failure) throw failure.error;
     const until = Number.isFinite(matched) ? Math.max(matched, ended) + QUIET_MS : ended + patience;
-    if (Date.now() >= until) return out;
+    if (Date.now() >= until) return { ...out, log: settled() };
     await sleep(POLL_MS);
   }
 }
@@ -1667,7 +1888,7 @@ export async function watch(
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npx playwright test recorder && npm run lint && npm run typecheck && npm test`
-Expected: `21 passed`, then lint and types clean, unit 215.
+Expected: `28 passed`, then lint and types clean, unit 215.
 
 - [ ] **Step 5: Commit**
 
@@ -1727,7 +1948,7 @@ const outcome = (over: Partial<Outcome> = {}): Outcome => ({
   reloaded: false,
   shown: false,
   shownBefore: false,
-  focusSays: false,
+  focus: "no",
   ...over,
 });
 const rules = (over: Partial<Outcome>, text = "Lagret"): string[] =>
@@ -1738,10 +1959,15 @@ test("announce/missing is the WCAG label only for text the action brought to an 
   assert.deepEqual(rules({ shown: true, shownBefore: true }), ["house announce/silent"]);
   assert.deepEqual(rules({ shown: true, reloaded: true }), ["house announce/silent"]);
   assert.deepEqual(rules({}), ["house announce/silent"]);
+  // Something was read out in other words, or the text is in what has focus:
+  // a page can conform to 4.1.3 and do that.
+  const other = [heard({ text: "Filteret ble lagret" })];
+  assert.deepEqual(rules({ shown: true, log: other }), ["house announce/silent"]);
+  assert.deepEqual(rules({ shown: true, focus: "holds" }), ["house announce/silent"]);
 });
 
 test("a message that takes the focus needs no announcement", () => {
-  assert.deepEqual(rules({ shown: true, focusSays: true }), []);
+  assert.deepEqual(rules({ shown: true, focus: "says" }), []);
 });
 
 test("a message that was announced with more in it is never the WCAG label", () => {
@@ -1859,7 +2085,10 @@ const go = "#go";
 // Each page fails with exactly its rule, on the element the finding names.
 const FAIL: Page[] = [
   { rule: "announce/missing", page: "fail", target: "body" },
+  { rule: "announce/missing", page: "in-dialog", target: "body" },
   { rule: "announce/silent", page: "fail", target: "body" },
+  { rule: "announce/silent", page: "button-text", text: "Kopiert", target: "body" },
+  { rule: "announce/silent", page: "container", target: "body" },
   { rule: "announce/repeated", page: "fail" },
   { rule: "announce/region-late", page: "fail", target: "body > div" },
   { rule: "announce/region-late", page: "filled", target: "body > div" },
@@ -1886,6 +2115,7 @@ for (const { rule, page: name, text = "Lagret", options = soon, target = "#statu
 const PASS: Page[] = [
   { rule: "announce/missing", page: "pass" },
   { rule: "announce/missing", page: "focus" },
+  { rule: "announce/missing", page: "opens-dialog" },
   { rule: "announce/silent", page: "pass" },
   { rule: "announce/repeated", page: "pass" },
   { rule: "announce/region-late", page: "pass" },
@@ -1907,6 +2137,16 @@ for (const { rule, page: name, text = "Lagret", options = soon } of PASS) {
     expect(await expectAnnouncement(page, ctx, text, press(page, go), options)).toEqual([]);
   });
 }
+
+test("a message in the dialog a user is in already is not moved to by Tab", async ({ page }) => {
+  await open(page, "/announce/missing/in-dialog");
+  const byKey = async (): Promise<void> => {
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+  };
+  const found = await expectAnnouncement(page, ctx, "Lagret", byKey, soon);
+  expect(names(found)).toEqual(["announce/missing body"]);
+});
 
 test("a region outside an open modal dialog is hidden", async ({ page }) => {
   await open(page, "/announce/region-hidden/modal");
@@ -2203,6 +2443,49 @@ New file `packages/a11y/fixtures/site/announce/missing/focus.html`:
         const note = document.querySelector("#note");
         note.textContent = "Lagret";
         note.focus();
+      });
+    </script>
+  </body>
+</html>
+````
+
+New file `packages/a11y/fixtures/site/announce/missing/in-dialog.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button type="button">Åpne</button></main>
+    <dialog aria-label="Lagre filter"><input aria-label="Navn"> <button id="go" type="button">Lagre</button><p id="note"></p></dialog>
+    <script>
+      document.querySelector("dialog").showModal();
+      document.querySelector("#go").addEventListener("click", () => {
+        document.querySelector("#note").textContent = "Lagret";
+      });
+    </script>
+  </body>
+</html>
+````
+
+New file `packages/a11y/fixtures/site/announce/missing/opens-dialog.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button">Lagre</button></main>
+    <dialog aria-label="Kvittering"><p>Lagret</p><button type="button">OK</button></dialog>
+    <script>
+      document.querySelector("#go").addEventListener("click", () => {
+        document.querySelector("dialog").showModal();
       });
     </script>
   </body>
@@ -2628,6 +2911,48 @@ New file `packages/a11y/fixtures/site/announce/rich-content/pass.html`:
 </html>
 ````
 
+New file `packages/a11y/fixtures/site/announce/silent/button-text.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button">Kopier</button></main>
+    <script>
+      const go = document.querySelector("#go");
+      go.addEventListener("click", () => {
+        go.textContent = "Kopiert";
+      });
+    </script>
+  </body>
+</html>
+````
+
+New file `packages/a11y/fixtures/site/announce/silent/container.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main tabindex="-1"><h1>Filter</h1><button id="go" type="button">Lagre</button><p id="note"></p><p>Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. Mer tekst om filteret. </p></main>
+    <script>
+      document.querySelector("#go").addEventListener("click", () => {
+        document.querySelector("#note").textContent = "Lagret";
+        document.querySelector("main").focus();
+      });
+    </script>
+  </body>
+</html>
+````
+
 New file `packages/a11y/fixtures/site/announce/silent/fail.html`:
 
 ````html
@@ -2873,8 +3198,8 @@ const quote = (text: string): string => {
 };
 
 export interface Outcome extends Pick<Watched, "log" | "reloaded" | "shown" | "shownBefore"> {
-  // Focus moved to the message, or to something that says it.
-  focusSays: boolean;
+  // Whether focus gives a person the text (PageRecorder.focusSays).
+  focus: "says" | "holds" | "no";
 }
 
 // Pure: what one watched action means for the text the scenario expects.
@@ -3000,7 +3325,7 @@ function regionFindings(
 // shows: text that came with the action, in the same document, with focus
 // elsewhere. Everything else is my own rule that an action is heard.
 function unannounced(outcome: Outcome, text: string, where: string): Finding[] {
-  if (outcome.focusSays) return [];
+  if (outcome.focus === "says") return [];
   const others = [...new Set(outcome.log.map((one) => one.text))].map(quote);
   const near = outcome.log.find((one) => one.text.includes(text));
   if (near) {
@@ -3024,7 +3349,9 @@ function unannounced(outcome: Outcome, text: string, where: string): Finding[] {
       ),
     ];
   }
-  if (outcome.shown && !outcome.shownBefore) {
+  // Something was read out, in other words, so the status may be exposed.
+  const other = outcome.log.some((one) => one.exposed);
+  if (outcome.shown && !outcome.shownBefore && !other && outcome.focus === "no") {
     return [
       finding(
         "announce/missing",
@@ -3034,7 +3361,14 @@ function unannounced(outcome: Outcome, text: string, where: string): Finding[] {
       ),
     ];
   }
-  const seen = outcome.shownBefore ? "was on the page before the action" : "is not on the page";
+  const seen =
+    outcome.focus === "holds"
+      ? "is in the element that has focus, which a screen reader does not read again"
+      : outcome.shownBefore
+        ? "was on the page before the action"
+        : outcome.shown
+          ? "shows on the page"
+          : "is not on the page";
   return [
     finding(
       "announce/silent",
@@ -3073,12 +3407,12 @@ export async function expectAnnouncement(
   if (text === "")
     throw new Error("ward-a11y: a11y.expectAnnouncement() needs the text to expect.");
   const seen = await watch(page, action, { text, patience: options.timeout ?? PATIENCE_MS });
-  const focusSays = await page.evaluate(
+  const focus = await page.evaluate(
     ([after, words]) => globalThis.__wardA11yRecorder.focusSays(after, words),
     [seen.mark.seq, text] as const,
   );
   return [
-    ...announcementFindings({ ...seen, focusSays }, text, ctx.where, options),
+    ...announcementFindings({ ...seen, focus }, text, ctx.where, options),
     ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark)),
   ];
 }
@@ -3195,7 +3529,7 @@ index 163f993..bf39331 100644
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npx playwright test announce && npm run lint && npm run typecheck && npm test`
-Expected: `41 passed`, then lint and types clean, unit 224 (215 + 9).
+Expected: `46 passed`, then lint and types clean, unit 224 (215 + 9).
 
 - [ ] **Step 5: Commit**
 
@@ -3213,7 +3547,7 @@ git commit -m "Judge what an action announces, and focus that ends on the body"
 - Modify: `packages/a11y/src/checks/layout.ts`, `packages/a11y/src/rules.ts`, `packages/a11y/test/layout.test.ts`
 
 **Interfaces:**
-- Consumes: `checkAxe(page, ctx, { include })`, `undersizedTargets(page)`, `focusLost`, `onBody`, `setMark`, `focusNow`, `poll`, `reloadedSince`, `PATIENCE_MS`.
+- Consumes: `checkAxe(page, ctx, { include })`, `undersizedTargets(page)`, `settle(page)`, `focusLost`, `onBody`, `setMark`, `focusNow`, `poll`, `reloadedSince`, `PATIENCE_MS`.
 - Produces: `audit(page, ctx, scope?: string | Locator): Promise<Finding[]>`; `interface WaitOptions { timeout?: number }` and `expectRouteChange(page, ctx, action, options?): Promise<Finding[]>` from `src/checks/routeChange.ts`; the rule `route/focus`.
 - Changes: `undersizedTargets(page, scope?: string)` keeps only targets inside the element the selector finds. `targetFindings(where, sizes: Array<[size: string, Target[]]>)` takes any number of sizes, so `audit()` names the width it measured at.
 
@@ -3290,6 +3624,14 @@ test("route/focus passes when focus lands on the new h1 a moment later", async (
   expect(await expectRouteChange(page, ctx, press(page, "a"), soon)).toEqual([]);
 });
 
+test("route/focus fails when the h1 that had focus is only given a new text", async ({ page }) => {
+  await open(page, "/route/focus/kept");
+  await page.locator("h1").focus();
+  const found = await expectRouteChange(page, ctx, () => page.keyboard.press("Enter"), soon);
+  expect(names(found)).toEqual(["route/focus body > main > h1"]);
+  expect(found[0]?.message).toContain("kept it");
+});
+
 test("a full page load is not judged, and the log says so", async ({ page }) => {
   await open(page, "/route/focus/pass");
   const lines: string[] = [];
@@ -3324,6 +3666,17 @@ test("audit() runs axe and the 44 px targets on the page as it is, or on one ele
   const scoped = await audit(page, ctx, page.locator(target));
   expect(scoped.map((one) => one.target)).toContain(target);
   expect(scoped.every((one) => one.target.startsWith(target))).toBe(true);
+});
+
+test("audit() waits for a panel that fades and grows in", async ({ page }) => {
+  await open(page, "/focus/on-body/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@keyframes in { from { opacity: 0.1; transform: scale(0.2); } } #go { min-width: 44px; min-height: 44px; animation: in 400ms; }</style>",
+    );
+  });
+  expect(await audit(page, ctx)).toEqual([]);
 });
 
 test("audit() reports focus the page lost since it loaded, and not a page nobody touched", async ({
@@ -3363,6 +3716,29 @@ New file `packages/a11y/fixtures/site/route/focus/fail.html`:
       document.querySelector("a").addEventListener("click", (event) => {
         event.preventDefault();
         show("#om");
+      });
+    </script>
+  </body>
+</html>
+````
+
+New file `packages/a11y/fixtures/site/route/focus/kept.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1 tabindex="-1">Forside</h1></main>
+    <script>
+      const h1 = document.querySelector("h1");
+      h1.addEventListener("keydown", () => {
+        history.pushState(null, "", "#om");
+        h1.textContent = "Om";
+        h1.focus();
       });
     </script>
   </body>
@@ -3427,7 +3803,7 @@ import { installPageHelpers } from "../inpage.ts";
 import type { Finding } from "../rules.ts";
 import { checkAxe } from "./axe.ts";
 import { focusLost } from "./focusEnd.ts";
-import { targetFindings, undersizedTargets, VIEWPORT } from "./layout.ts";
+import { settle, targetFindings, undersizedTargets, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
 // The page as it is now, with no reload: the axe pass and my 44 px targets,
@@ -3453,6 +3829,8 @@ export async function audit(
       );
     }
   }
+  // Straight after a click a panel may still fade or grow.
+  await settle(page);
   const targets = await undersizedTargets(page, include);
   const { width } = page.viewportSize() ?? VIEWPORT;
   // seq 0 is before the first focus, so focus lost at any time since the page
@@ -3577,20 +3955,19 @@ export async function expectRouteChange(
     );
     return [];
   }
-  const landed = await poll(timeout, async () =>
-    (await focusNow(page, mark)).onHeading ? true : null,
-  );
+  // An h1 that had focus all along says nothing new: a router may keep the
+  // node and change only its text.
+  const landed = await poll(timeout, async () => {
+    const { onHeading, moved: came } = await focusNow(page, mark);
+    return onHeading && came ? true : null;
+  });
   if (landed) return [];
   const focus = await focusNow(page, mark);
   if (focus.onBody) return [onBody(ctx.where, "after the route change")];
-  return [
-    finding(
-      "route/focus",
-      ctx.where,
-      focus.target,
-      'After the route change, focus is here and not on the new page\'s h1. Give the h1 tabindex="-1" and focus it when the route changes.',
-    ),
-  ];
+  const why = focus.onHeading
+    ? "The h1 had focus before the route change and kept it, so nothing reads the new page's heading. Render a new h1 for each route and focus it."
+    : 'After the route change, focus is here and not on the new page\'s h1. Give the h1 tabindex="-1" and focus it when the route changes.';
+  return [finding("route/focus", ctx.where, focus.target, why)];
 }
 ````
 
@@ -3614,7 +3991,7 @@ index bf39331..0f3a5fb 100644
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npx playwright test steps layout && npm run lint && npm run typecheck && npm test`
-Expected: the 7 new tests and every layout test pass, unit 224.
+Expected: the 9 new tests and every layout test pass, unit 224.
 
 - [ ] **Step 5: Commit**
 
@@ -3635,7 +4012,7 @@ git commit -m "Audit a state as it is, and check where a route change puts focus
 - Consumes: `WaitOptions`, `checkAxe`, `settle`, `WALK_LIMIT`, `nextFrames`, `onBody`, and `setMark`, `focusNow`, `poll`, `reloadedSince` from the recorder.
 - Produces: `auditDialog(page, ctx, open: () => unknown, options?: WaitOptions): Promise<Finding[]>`; the rules `dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`.
 
-The order inside: open, focus in (1 s), axe on the dialog, Tab for a full round, Shift+Tab for a full round, Escape (2 s to close, exit animation included), focus back (1 s). When focus never got in, the two rounds are skipped, since Tab from outside says nothing about the dialog.
+The order inside: open, focus in (1 s), axe on the dialog, Tab for a full round, Shift+Tab for a full round, focus back to where it was on open, Escape (2 s to close, exit animation included), focus back (1 s). When focus never got in, the two rounds are skipped, since Tab from outside says nothing about the dialog.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3652,6 +4029,8 @@ const button = "#open";
 // The rule a page is for, the page, and what auditDialog() finds on it.
 const PAGES: [rule: string, page: string, found: string[]][] = [
   ["dialog/focus-in", "fail", ["dialog/focus-in #dialog"]],
+  // The library focused a box around the dialog, which reads no name.
+  ["dialog/focus-in", "wrapper", ["dialog/focus-in #dialog"]],
   ["dialog/focus-escapes", "fail", ["dialog/focus-escapes #dialog"]],
   ["dialog/focus-escapes", "backward", ["dialog/focus-escapes #dialog"]],
   ["dialog/focus-escapes", "date", ["dialog/focus-escapes #dialog"]],
@@ -3662,6 +4041,7 @@ const PAGES: [rule: string, page: string, found: string[]][] = [
   ["dialog/focus-escapes", "pass", []],
   ["dialog/focus-escapes", "fetched", []],
   ["dialog/focus-escapes", "one-button", []],
+  ["dialog/escape", "tooltip", []],
   ["dialog/escape", "pass", []],
   ["dialog/focus-return", "pass", []],
 ];
@@ -3750,6 +4130,57 @@ New file `packages/a11y/fixtures/site/dialog/escape/pass.html`:
     <script>
       const dialog = document.querySelector("#dialog");
       document.querySelector("#open").addEventListener("click", () => dialog.showModal());
+    </script>
+  </body>
+</html>
+````
+
+New file `packages/a11y/fixtures/site/dialog/escape/tooltip.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+    <style>button { min-width: 44px; min-height: 44px; }</style>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="open" type="button">Åpne</button> <button id="other" type="button">Annet</button></main>
+    <div id="dialog" role="dialog" aria-modal="true" aria-label="Lagre filter" hidden><button id="first" type="button">Lagre</button> <button id="last" type="button">Avbryt</button> <span id="tip" role="tooltip" hidden>Lukker uten å lagre</span></div>
+    <p><a href="#open">Etter dialogen</a></p>
+    <script>
+      const dialog = document.querySelector("#dialog");
+      const opener = document.querySelector("#open");
+      const first = document.querySelector("#first");
+      const last = document.querySelector("#last");
+      opener.addEventListener("click", () => {
+        dialog.hidden = false;
+        first.focus();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || dialog.hidden) return;
+        if (!tip.hidden) {
+          tip.hidden = true;
+          return;
+        }
+        dialog.hidden = true;
+        opener.focus();
+      });
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        const [from, to] = event.shiftKey ? [first, last] : [last, first];
+        if (document.activeElement !== from) return;
+        event.preventDefault();
+        to.focus();
+      });
+      const tip = document.querySelector("#tip");
+      last.addEventListener("focus", () => {
+        tip.hidden = false;
+      });
+      last.addEventListener("blur", () => {
+        tip.hidden = true;
+      });
     </script>
   </body>
 </html>
@@ -4069,6 +4500,46 @@ New file `packages/a11y/fixtures/site/dialog/focus-in/pass.html`:
 </html>
 ````
 
+New file `packages/a11y/fixtures/site/dialog/focus-in/wrapper.html`:
+
+````html
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+    <style>button { min-width: 44px; min-height: 44px; }</style>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="open" type="button">Åpne</button> <button id="other" type="button">Annet</button></main>
+    <div id="box" tabindex="-1"><div id="dialog" role="dialog" aria-modal="true" aria-label="Lagre filter" hidden><button id="first" type="button">Lagre</button> <button id="last" type="button">Avbryt</button></div></div>
+    <p><a href="#open">Etter dialogen</a></p>
+    <script>
+      const dialog = document.querySelector("#dialog");
+      const opener = document.querySelector("#open");
+      const first = document.querySelector("#first");
+      const last = document.querySelector("#last");
+      opener.addEventListener("click", () => {
+        dialog.hidden = false;
+        document.querySelector("#box").focus();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || dialog.hidden) return;
+        dialog.hidden = true;
+        opener.focus();
+      });
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        const [from, to] = event.shiftKey ? [first, last] : [last, first];
+        if (document.activeElement !== from) return;
+        event.preventDefault();
+        to.focus();
+      });
+    </script>
+  </body>
+</html>
+````
+
 New file `packages/a11y/fixtures/site/dialog/focus-return/fail.html`:
 
 ````html
@@ -4331,9 +4802,9 @@ export async function auditDialog(
   out.push(...(await checkAxe(page, ctx, { include: target })));
 
   // Tab from outside would walk the page and say nothing about the dialog.
+  const start = await page.evaluateHandle(() => globalThis.__wardA11y.deepFocus());
   if (entered) {
     for (const key of ["Tab", "Shift+Tab"]) {
-      const start = await page.evaluateHandle(() => globalThis.__wardA11y.deepFocus());
       const out = await cycle(page, dialog, key);
       if (out === null) continue;
       const to = out.place === "body" ? "the page itself" : out.target;
@@ -4341,10 +4812,11 @@ export async function auditDialog(
         "dialog/focus-escapes",
         `${key} moved focus out of the open dialog, to ${to}. Keep it inside until the dialog closes, as <dialog> with showModal() does.`,
       );
-      // Back in, so Escape is pressed where a user would press it.
-      await start.evaluate((el) => (el as HTMLElement | null)?.focus({ preventScroll: true }));
       break;
     }
+    // Escape is pressed where focus was when the dialog opened. On another
+    // control it may close a tooltip or a list that came with the focus.
+    await start.evaluate((el) => (el as HTMLElement | null)?.focus({ preventScroll: true }));
   }
 
   if (!(await isOpen(page, dialog))) {
@@ -4385,7 +4857,12 @@ async function openerOf(
   const handle = await page.evaluateHandle(
     ([box, after]) => {
       const recorder = globalThis.__wardA11yRecorder;
-      return recorder.focusedSince(after).findLast((el) => !recorder.holds(box, el)) ?? null;
+      return (
+        recorder.focusedSince(after).findLast(
+          // Some libraries first focus a wrapper around the dialog.
+          (el) => !recorder.holds(box, el) && !recorder.holds(el, box),
+        ) ?? null
+      );
     },
     [dialog, mark.seq] as const,
   );
@@ -4421,7 +4898,7 @@ index 0f3a5fb..49b196b 100644
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npx playwright test dialog && npm run lint && npm run typecheck && npm test`
-Expected: `19 passed`, unit 224.
+Expected: `21 passed`, unit 224.
 
 - [ ] **Step 5: Commit**
 
@@ -4490,6 +4967,51 @@ test("a hint that was there before the submit is not the error text", async ({ p
   await open(page, "/forms/error-unlinked/fail");
   const [found] = await expectFormErrors(page, ctx, press(page, "#go"), soon);
   expect(found?.message).toContain("the same as before the submit");
+});
+
+// A server that renders the errors answers the submit with a new page.
+const answered = (tie: string) => `<!doctype html><html lang="nb"><title>Kontakt</title><main>
+  <h1>Kontakt</h1><div tabindex="-1" autofocus><a href="#email">Skriv inn e-post</a></div>
+  <form method="post"><label for="email">E-post</label> <input id="email" aria-invalid="true" ${tie}>
+  <p id="error">Skriv inn e-post</p><button>Send</button></form></main>`;
+for (const [tie, expected] of [
+  [`aria-describedby="error"`, []],
+  ["", ["forms/error-unlinked #email"]],
+] as const) {
+  test(`a new page from the server with ${tie || "no tie"} is judged the same way`, async ({
+    page,
+  }) => {
+    await page.route("**/kontakt", (route) => {
+      const post = route.request().method() === "POST";
+      const form = `<!doctype html><main><form method="post"><label for="email">E-post</label> <input id="email"><button id="go">Send</button></form></main>`;
+      return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: post ? answered(tie) : form,
+      });
+    });
+    await open(page, "/kontakt");
+    expect(names(await expectFormErrors(page, ctx, press(page, "#go"), soon))).toEqual(expected);
+  });
+}
+
+test("a label is no error text, for a new field and on a second submit", async ({ page }) => {
+  await open(page, "/forms/error-unmarked/pass");
+  await page.evaluate(() => {
+    // The page draws the field again on submit, with a mark and no tie.
+    document.querySelector("form")?.addEventListener("submit", () => {
+      setTimeout(() => {
+        const field = document.querySelector("#email");
+        const next = field?.cloneNode() as Element;
+        next.removeAttribute("aria-describedby");
+        next.setAttribute("aria-invalid", "true");
+        field?.replaceWith(next);
+      }, 50);
+    });
+  });
+  for (let submit = 1; submit <= 2; submit++) {
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found), `submit ${submit}`).toContain("forms/error-unlinked #email");
+  }
 });
 
 test("a form with nothing wrong in it is an error", async ({ page }) => {
@@ -4832,7 +5354,7 @@ Expected: FAIL on the missing `src/checks/formErrors.ts`.
 New file `packages/a11y/src/checks/formErrors.ts`:
 
 ````ts
-import type { JSHandle, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { focusNow, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
 import { type Finding, finding } from "../rules.ts";
 import { onBody } from "./focusEnd.ts";
@@ -4857,9 +5379,10 @@ interface FormState {
   onSummary: boolean;
 }
 
-// The text each field was tied to before the submit, and whether it was
-// already marked: a hint that was there all along is not an error text.
-type Before = Map<Element, { text: string; marked: boolean }>;
+// What each field was tied to before the submit, by the field's id or name:
+// plain text and no elements, so it holds for a field the page renders anew
+// and for a new page a server answers with.
+type Before = Record<string, { described: string; label: string; marked: boolean }>;
 
 // Runs inside the page, before the submit with `old` null and after it with
 // what the first run collected. One function, because a function that runs in
@@ -4897,22 +5420,27 @@ function readForm([after, old]: readonly [number, Before | null]): {
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
   const shownText = (el: Element | null): string =>
     el?.checkVisibility({ visibilityProperty: true }) ? tidy(el.textContent) : "";
-  const tiedText = (el: Element): string => {
-    const texts = parts(el).flatMap((one) => [
-      ...["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
-        (one.getAttribute(name) ?? "")
-          .split(/\s+/)
-          .filter((id) => id !== "")
-          .map((id) => shownText(document.getElementById(id))),
+  const join = (texts: string[]): string => tidy([...new Set(texts)].join(" "));
+  const described = (el: Element): string =>
+    join(
+      parts(el).flatMap((one) =>
+        ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
+          (one.getAttribute(name) ?? "")
+            .split(/\s+/)
+            .filter((id) => id !== "")
+            .map((id) => shownText(document.getElementById(id))),
+        ),
       ),
-      ...[...((one as Field).labels ?? [])].map(shownText),
-    ]);
-    return tidy([...new Set(texts)].join(" "));
-  };
+    );
+  const label = (el: Element): string =>
+    join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
+  const keyOf = (el: Element): string =>
+    el.id !== "" ? `#${el.id}` : ((el as Field).name ?? "") || selector(el);
 
-  const before: Before = new Map(
-    all.map((el) => [el, { text: tiedText(el), marked: marked(el) }] as const),
-  );
+  const before: Before = {};
+  for (const el of all) {
+    before[keyOf(el)] = { described: described(el), label: label(el), marked: marked(el) };
+  }
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) return { before, state };
 
@@ -4959,13 +5487,17 @@ function readForm([after, old]: readonly [number, Before | null]): {
       links.some((link) => leadsTo(link, first));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    const was = old.get(first);
-    const text = tiedText(first);
-    const fresh = was === undefined || was.marked || text !== was.text;
+    const was = old[keyOf(first)];
+    const text = described(first);
+    // An error text inside the label counts when the label changed. The plain
+    // label of a field ties it to nothing.
+    const fresh =
+      (text !== "" && (was === undefined || was.marked || text !== was.described)) ||
+      (was !== undefined && label(first) !== was.label);
     state.fields.push({
       target: selector(first),
       marked: marked(first),
-      tied: text === "" || (!fresh && was?.text === "") ? "nothing" : fresh ? "error" : "hint",
+      tied: fresh ? "error" : text === "" ? "nothing" : "hint",
       linked: links.some((link) => leadsTo(link, first)),
     });
   }
@@ -4985,17 +5517,12 @@ export async function expectFormErrors(
   { timeout = PATIENCE_MS }: WaitOptions = {},
 ): Promise<Finding[]> {
   const mark = await setMark(page);
-  const first = await page.evaluateHandle(readForm, [mark.seq, null] as const);
-  const old = (await first.getProperty("before")) as JSHandle<Before>;
+  const { before } = await page.evaluate(readForm, [mark.seq, null] as const);
   await submit();
-  // The map holds elements, so it stays in the page and only the state comes
-  // back. A server that renders the errors answers with a new document, where
-  // the elements of the old one mean nothing.
   const read = async (): Promise<FormState> => {
-    const before = (await reloadedSince(page, mark)) ? new Map() : old;
-    const after = before === old ? mark.seq : 0;
-    const now = await page.evaluateHandle(readForm, [after, before] as never);
-    return (await now.getProperty("state")).jsonValue() as Promise<FormState>;
+    // In a new page every focus counts, since the mark was set in the old one.
+    const after = (await reloadedSince(page, mark)) ? 0 : mark.seq;
+    return (await page.evaluate(readForm, [after, before] as const)).state;
   };
 
   const good = await poll(timeout, async () => {
@@ -5130,7 +5657,7 @@ index 49b196b..b28a5d9 100644
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npx playwright test form && npm run lint && npm run typecheck && npm test`
-Expected: the 11 new tests and every test in `forms.spec.ts` pass, unit 224.
+Expected: the 14 new tests and every test in `forms.spec.ts` pass, unit 224.
 
 - [ ] **Step 5: Commit**
 
@@ -5262,7 +5789,7 @@ Patch `packages/a11y/fixtures/variants.mjs`:
 
 ````diff
 diff --git a/packages/a11y/fixtures/variants.mjs b/packages/a11y/fixtures/variants.mjs
-index 381577c..749af02 100644
+index 381577c..5e47580 100644
 --- a/packages/a11y/fixtures/variants.mjs
 +++ b/packages/a11y/fixtures/variants.mjs
 @@ -320,6 +320,68 @@ const suite = (call) =>
@@ -5334,7 +5861,7 @@ index 381577c..749af02 100644
  // One theme, one language and two routes. A variant that proves one thing
  // about one page needs no more, and every route test it leaves out is about
  // four seconds of the node job. The others keep the consumer's own config,
-@@ -956,4 +1018,100 @@ defineSuite((title, body) =>
+@@ -956,4 +1018,103 @@ defineSuite((title, body) =>
      output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
      absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
    },
@@ -5415,6 +5942,7 @@ index 381577c..749af02 100644
 +
 +test("an error the scenario catches", async ({ page, a11y }) => {
 +  await page.goto(a11y.route(home));
++  await a11y.expectNoAnnouncement(() => page.locator("#save").click());
 +  await a11y.auditDialog(() => page.locator("#save").click(), { timeout: 200 }).catch(() => {});
 +});
 +
@@ -5428,6 +5956,8 @@ index 381577c..749af02 100644
 +    output: [
 +      /\b5 failed\b/,
 +      /a11y\.auditDialog\(\) failed: .*no dialog opened.* The scenario caught that error/,
++      // What an earlier step found is still in the list.
++      /house rule {2}announce\/unexpected {2}body > div/,
 +      /a11y\.expectAnnouncement\(\) was still running when the scenario ended/,
 +      /a11y\.expectAnnouncement\(\) has no value for the language "nb"/,
 +      /the scenario title \/ as a title starts with \//,
@@ -5440,7 +5970,7 @@ index 381577c..749af02 100644
 - [ ] **Step 2: Run them to see them fail**
 
 Run in `packages/a11y`: `npm test; npm run test:a11y -- scenario-finding`
-Expected: `test/scenario.test.ts` FAILS on the missing `src/scenario.ts`, and the new test in `test/report.test.ts` on "1 finding on 1 route". The variant run stops at "The consumer's typecheck failed", since the package has no `expectAnnouncement` yet.
+Expected: `test/scenario.test.ts` FAILS on the missing `src/scenario.ts`, and the new test in `test/report.test.ts` on "1 finding on 1 route". The variant FAILS: its scenario passes, because the `try` around the helper swallows the call to a function that is not there yet.
 
 - [ ] **Step 3: Write the collector and wire the fixture**
 
@@ -5815,10 +6345,6 @@ export class Scenario {
       ? `a11y.${name}() was still running when the scenario ended, so what it found is lost. Put await in front of it.`
       : this.#threw &&
         `${this.#threw} The scenario caught that error, so the step was not checked.`;
-    if (passed && problem) {
-      this.#status(testInfo, "failed");
-      return `ward-a11y: ${problem}`;
-    }
     const { entries } = checkBaseline(readBaselineText(this.#at.configDir), utcDay(new Date()));
     const mine = entries.filter((entry) => entry.where === this.#at.where);
     const findings = mergeFindings(this.#findings);
@@ -5834,8 +6360,12 @@ export class Scenario {
       body: JSON.stringify(report),
       contentType: "application/json",
     });
-    this.#status(testInfo, unlisted.length > 0 ? "failed" : testInfo.status);
-    return unlisted.length > 0 ? failureMessage(report, multi) : undefined;
+    const reasons = [
+      ...(passed && problem ? [`ward-a11y: ${problem}`] : []),
+      ...(unlisted.length > 0 ? [failureMessage(report, multi)] : []),
+    ];
+    this.#status(testInfo, reasons.length > 0 ? "failed" : testInfo.status);
+    return reasons.length > 0 ? reasons.join("\n\n") : undefined;
   }
 
   #report(failing: Finding[]): RouteReport {
@@ -5932,6 +6462,7 @@ What the teardown decides after this task:
 | every route ran, and a filter was on the command line | error that names the option | note, checks skipped |
 | an entry for a scenario that finished and did not match it | error | error |
 | an entry for a scenario that did not run, or skipped itself | error, "No scenario with that title ran" | error |
+| a scenario that skipped itself | error | note |
 | a scenario that failed on its own | note, checks skipped, the run is red already | the same |
 | `test.fail()`, a retry, two scenarios with one title | error, filtered or not | error, filtered or not |
 
@@ -6002,10 +6533,10 @@ Patch `packages/a11y/test/whole-run.test.ts`:
 
 ````diff
 diff --git a/packages/a11y/test/whole-run.test.ts b/packages/a11y/test/whole-run.test.ts
-index 88b2185..2bfaee4 100644
+index 88b2185..3513d4a 100644
 --- a/packages/a11y/test/whole-run.test.ts
 +++ b/packages/a11y/test/whole-run.test.ts
-@@ -361,3 +361,83 @@ test("the guard reads every repeat: a swallowed error in one repeat fails the ru
+@@ -361,3 +361,96 @@ test("the guard reads every repeat: a swallowed error in one repeat fails the ru
    assert.match(errors[0] ?? "", /1 route test passed while the route threw or was still running/);
    assert.match(errors[0] ?? "", /The first is \/about in dark-nb\./);
  });
@@ -6044,12 +6575,25 @@ index 88b2185..2bfaee4 100644
 +  );
 +});
 +
++const asleep = scenario({ status: "skipped", finished: false });
++
 +test("an entry for a scenario that was renamed or skipped itself is stale and says so", () => {
-+  for (const runs of [[], [scenario({ status: "skipped", finished: false })]]) {
-+    const { errors } = wholeRun(withScenario(...runs));
++  for (const runs of [[], [asleep]]) {
++    const { errors } = wholeRun({ ...withScenario(...runs), ci: false });
 +    assert.equal(errors.length, 1);
 +    assert.match(errors[0] ?? "", /No scenario with that title ran/);
 +  }
++});
++
++test("a scenario that skips itself fails CI and is a note on my machine", () => {
++  const input = { ...withScenario(asleep), entries: [] };
++  assert.match(
++    wholeRun(input).errors[0] ?? "",
++    /1 scenario skipped itself\. The first is saves a filter in dark-nb\. In CI every scenario runs/,
++  );
++  const local = wholeRun({ ...input, ci: false });
++  assert.deepEqual(local.errors, []);
++  assert.match(local.notes[0] ?? "", /1 scenario skipped itself/);
 +});
 +
 +test("a scenario's rule listed on a route covers nothing and is stale", () => {
@@ -6095,7 +6639,7 @@ Patch `packages/a11y/fixtures/variants.mjs`:
 
 ````diff
 diff --git a/packages/a11y/fixtures/variants.mjs b/packages/a11y/fixtures/variants.mjs
-index 749af02..d2e60fb 100644
+index 5e47580..446d630 100644
 --- a/packages/a11y/fixtures/variants.mjs
 +++ b/packages/a11y/fixtures/variants.mjs
 @@ -1074,6 +1074,30 @@ test("every helper passes", async ({ page, a11y }) => {
@@ -6129,7 +6673,7 @@ index 749af02..d2e60fb 100644
    {
      // What a scenario can get wrong about the package, one test each.
      name: "scenario-errors",
-@@ -1114,4 +1138,22 @@ test("no page yet", async ({ a11y }) => {
+@@ -1117,4 +1141,22 @@ test("no page yet", async ({ a11y }) => {
        /no page is open yet/,
      ],
    },
@@ -6157,7 +6701,7 @@ index 749af02..d2e60fb 100644
 - [ ] **Step 2: Run them to see them fail**
 
 Run in `packages/a11y`: `npm test; npm run test:a11y -- scenario-stale scenario-filtered-ci scenario-test-fail`
-Expected: `test/filter.test.ts` FAILS on the missing `src/filter.ts` and six of the seven new tests in `test/whole-run.test.ts` FAIL. All three variants FAIL: the renamed scenario's entry is reported without "No scenario with that title ran", and the other two runs end with exit code 0.
+Expected: `test/filter.test.ts` FAILS on the missing `src/filter.ts` and seven of the eight new tests in `test/whole-run.test.ts` FAIL. All three variants FAIL: the renamed scenario's entry is reported without "No scenario with that title ran", the filtered run ends with exit code 0, and `test.fail()` is reported as a route test with no word about the shared title.
 
 - [ ] **Step 3: Write the filter reader and the checks**
 
@@ -6262,7 +6806,7 @@ Patch `packages/a11y/src/wholeRun.ts`:
 
 ````diff
 diff --git a/packages/a11y/src/wholeRun.ts b/packages/a11y/src/wholeRun.ts
-index 13a4601..10a5129 100644
+index 13a4601..23c9d2f 100644
 --- a/packages/a11y/src/wholeRun.ts
 +++ b/packages/a11y/src/wholeRun.ts
 @@ -3,7 +3,7 @@ import type { ExpectedRoute } from "./options.ts";
@@ -6341,7 +6885,7 @@ index 13a4601..10a5129 100644
    return errors;
  }
  
-@@ -146,10 +183,12 @@ export function wholeRun(input: WholeRunInput): { errors: string[]; notes: strin
+@@ -146,10 +183,13 @@ export function wholeRun(input: WholeRunInput): { errors: string[]; notes: strin
    return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
  }
  
@@ -6351,11 +6895,12 @@ index 13a4601..10a5129 100644
    notes: string[];
  } {
 +  // A scenario that skipped itself checked nothing, so it did not run.
-+  const records = all.filter((run) => !(isScenario(run) && run.status === "skipped"));
++  const asleep = all.filter((run) => isScenario(run) && run.status === "skipped");
++  const records = all.filter((run) => !asleep.includes(run));
    const started = new Set(records.map((run) => `${run.project}\n${run.where}`));
    const missing = expected.filter((route) => !started.has(`${route.project}\n${route.where}`));
    if (missing.length > 0) {
-@@ -167,9 +206,29 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
+@@ -167,13 +207,39 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
      };
    }
  
@@ -6386,7 +6931,17 @@ index 13a4601..10a5129 100644
      return { errors: [], notes: [note] };
    }
  
-@@ -190,9 +249,13 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
+   const errors: string[] = [];
++  const notes: string[] = [];
++  if (asleep.length > 0) {
++    const what = `${plural(asleep.length, "scenario")} skipped itself. The first is ${firstOf(asleep)}.`;
++    if (ci) errors.push(`${what} In CI every scenario runs in every language.`);
++    else notes.push(`ward-a11y: ${what}`);
++  }
+   const matched = new Set(records.flatMap((run) => run.matched));
+   const unlisted: Finding[] = [];
+   for (const found of duplicateTitles(records)) {
+@@ -190,9 +256,13 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
    // An entry for a rule that never ran on its route is not stale: the route
    // had no main, so its other checks were skipped. Whole-run rules are decided
    // above and stay as they are.
@@ -6402,7 +6957,7 @@ index 13a4601..10a5129 100644
      const runs = records.filter((run) => sameWhere(run.where, entry.where));
      return runs.length > 0 && !runs.some((run) => run.ran.includes(entry.rule));
    };
-@@ -200,8 +263,12 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
+@@ -200,8 +270,12 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
      entries.filter((entry) => !skipped(entry)),
      matched,
    )) {
@@ -6416,12 +6971,19 @@ index 13a4601..10a5129 100644
      );
    }
    if (unlisted.length > 0) {
+@@ -209,5 +283,5 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
+       `To accept a finding for now, paste its entry into a11y-baseline.json and fill in reason, issue and expires:\n${pasteReady(unlisted)}`,
+     );
+   }
+-  return { errors, notes: [] };
++  return { errors, notes };
+ }
 ````
 
 - [ ] **Step 4: Run them to see them pass**
 
 Run in `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:a11y -- scenario-clean scenario-stale scenario-filtered-ci scenario-test-fail filtered-ci filtered-local`
-Expected: unit 237 (227 + 10), `6 variants ok`.
+Expected: unit 238 (227 + 11), `6 variants ok`.
 
 - [ ] **Step 5: Commit**
 
@@ -6443,10 +7005,10 @@ Patch `docs/specs/2026-12-01-a11y-package-design.md`:
 
 ````diff
 diff --git a/docs/specs/2026-12-01-a11y-package-design.md b/docs/specs/2026-12-01-a11y-package-design.md
-index 9d9f390..9426b86 100644
+index 9d9f390..24c4c44 100644
 --- a/docs/specs/2026-12-01-a11y-package-design.md
 +++ b/docs/specs/2026-12-01-a11y-package-design.md
-@@ -581,14 +581,40 @@ it before the scenario's first load, as the route tests do.
+@@ -581,14 +581,43 @@ it before the scenario's first load, as the route tests do.
  
  | Helper | Checks |
  |---|---|
@@ -6458,10 +7020,11 @@ index 9d9f390..9426b86 100644
  | `expectNoAnnouncement(action)` | nothing is announced; a change that is not a status message (content the user expanded, a toggled state) needs no announcement |
 -| `expectRouteChange(action)` | the URL changes and focus lands on the new page's heading, never on a container |
 -| `expectFormErrors(submit)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
+-
+-Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>`.
 +| `expectRouteChange(action, options?)` | the URL changes and focus lands on the new page's `h1`, never on a container |
 +| `expectFormErrors(submit, options?)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
- 
--Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>`.
++
 +`options.timeout` is how long a helper waits for the result, 5 s by default.
 +
 +**A finding fails the scenario at its end.** A helper never throws on a finding. The scenario goes
@@ -6475,7 +7038,8 @@ index 9d9f390..9426b86 100644
 +loaded. Focus that was on `<body>` all along, as on a page that just loaded, is not lost. When a
 +route change, a closed dialog or a refused form leaves focus on `<body>`, that is the one finding.
 +
-+**Route changes.** When the action loads a new document, the browser announces the page and starts
++**Route changes.** Focus has to move: an `h1` that had focus before the change and kept it, as when
++a router reuses the node, fails `route/focus`. When the action loads a new document, the browser announces the page and starts
 +at its top, so only the URL is checked and the log says that focus was not judged. A URL that never
 +changes is an error in the scenario and not a finding, and so is a dialog that never opens or a
 +form with no field in error.
@@ -6484,15 +7048,17 @@ index 9d9f390..9426b86 100644
 +`role="alertdialog"`, the one that was not open before. The opener is the last element outside the
 +dialog that had focus, so the scenario opens it with a click or a key. Focus that goes on to the
 +browser's own controls and comes back into the dialog has not escaped, which is how a native modal
-+behaves. Focus gets 100 ms to be fetched back by a focus library.
++behaves. Focus gets 100 ms to be fetched back by a focus library. Escape is pressed where focus was
++when the dialog opened, since on another control it may close a tooltip first.
 +
 +**Fields with an error** are those with `aria-invalid`, those the browser calls `:invalid` in the
 +form that was submitted, and those the summary links to. A group of radio buttons is one field. A
-+description that says the same as before the submit is a hint and not the error text.
++description that says the same as before the submit is a hint and not the error text, and a label
++counts only when the submit changed it.
  
  The dialog scan is scoped to the dialog because axe's page-level rules fire on the inert background.
  The dialog rules (`dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`)
-@@ -597,7 +623,8 @@ is stricter than the pattern, which lets focus go elsewhere when the opener is g
+@@ -597,7 +626,8 @@ is stricter than the pattern, which lets focus go elsewhere when the opener is g
  continues somewhere else. Such a dialog gets a baseline entry or a scenario of its own.
  
  Every rule in `expectFormErrors` is a house rule: an error with no text tied to its field
@@ -6502,18 +7068,18 @@ index 9d9f390..9426b86 100644
  only that the error is identified and described in text. The tie between field and error is my
  rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
  
-@@ -605,8 +632,8 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
+@@ -605,8 +635,8 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
  
  | Rule | Label | Fails when |
  |---|---|---|
 -| `announce/missing` | WCAG 4.1.3 | the text shows on the page after the action, focus does not move to it, and it is never announced |
 -| `announce/silent` | house rule | the text neither shows on the page nor is announced |
 +| `announce/missing` | WCAG 4.1.3 | the action brings the text to the open page, focus does not move to it, and it is never announced |
-+| `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page, or a longer message that holds it was announced |
++| `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page, it is in the element that has focus, or something else was announced |
  | `announce/repeated` | house rule | it is announced more than once (a clear followed by a write counts as one) |
  | `announce/region-late` | house rule | the region did not exist before the action started |
  | `announce/region-prefilled` | house rule | the region was not empty before its first change |
-@@ -617,7 +644,7 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
+@@ -617,7 +647,7 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
  | `announce/alert-injected` | warning | a `role="alert"` was inserted already filled (most screen readers do read that) |
  | `announce/aria-extras` | warning | the region uses `aria-atomic`, `aria-busy` or `aria-relevant` |
  | `announce/alert-plus-live` | warning | `role="alert"` together with `aria-live` (read twice by VoiceOver on iOS) |
@@ -6522,17 +7088,19 @@ index 9d9f390..9426b86 100644
  
  `expectNoAnnouncement` fails with `announce/unexpected` (house rule).
  
-@@ -625,7 +652,8 @@ WCAG 4.1.3 does not ask a page to create status messages. It asks that a status
+@@ -625,7 +655,10 @@ WCAG 4.1.3 does not ask a page to create status messages. It asks that a status
  shows is also exposed to assistive technology, and it leaves out a message that takes the focus. So
  `announce/missing` carries the WCAG label only when the text is visible and unannounced. An action
  with no visible and no announced result breaks my own rule that every action has an audible
 -result, and that is `announce/silent`.
-+result, and that is `announce/silent`. A message counts as moved to when the focused
-+element says it, when its label, description or error message does, or when the dialog around it does.
++result, and that is `announce/silent`. A message counts as moved to when focus moved
++to an element that says it, or that it names or describes, or into a dialog that holds it. A button
++that was clicked and changed its own words does not count, and neither does a container of more than
++300 characters.
  
  The one-region caps and the 150 characters are my rules, with no WCAG source. `role="alertdialog"` is
  not a live region here, so its buttons do not trip `announce/rich-content`.
-@@ -639,27 +667,36 @@ inline script.
+@@ -639,27 +672,36 @@ inline script.
  `aria-live="polite"` or `"assertive"`. An explicit `aria-live` decides the politeness over the role.
  
  **What it records.** One entry per region per mutation batch: time, politeness, the region's full
@@ -6562,8 +7130,8 @@ index 9d9f390..9426b86 100644
 +  since that is what is read there: the second toast in a stack is only that toast. When the
 +  scenario expects the full text and only a part was added, the finding is the `announce/partial`
 +  warning. Clear, then write once, makes the two equal.
-+- **Attribute changes.** A class or style change inside a region is an announcement only when it
-+  shows text that was hidden. The observer also watches `role` and `aria-live`, to know the
++- **Attribute changes.** A class or style change is an announcement only when it shows text in the
++  region that was hidden, wherever the change was made. The observer also watches `role` and `aria-live`, to know the
 +  politeness at the moment of the change.
 +- **Regions in regions.** A change belongs to the nearest region around it. A filled region put
 +  into a region that was there (a toast with its own `role="alert"` in a live container) is one
@@ -6582,7 +7150,7 @@ index 9d9f390..9426b86 100644
  - **Iframes.** The main frame only in v1. Iframes go in the "not tested" list.
  - **`ariaNotify()`.** The init script wraps it on `Element` and `Document` and records the text and
    priority. `expectAnnouncement` passes on either channel.
-@@ -667,12 +704,14 @@ that leaves the region empty is a clear and is not an announcement.
+@@ -667,12 +709,16 @@ that leaves the region empty is a clear and is not an announcement.
  **Reading it.** The test side polls the page every 50 ms and keeps the log in the test process.
  Reading once right after a click missed a 150 ms async handler 10 times out of 10; polling caught it
  10 of 10 (spike). `expectAnnouncement` waits up to 5 s for the first match, the same as
@@ -6597,11 +7165,13 @@ index 9d9f390..9426b86 100644
 -log; what the new page holds at load is judged by `structure/live-regions`.
 +log at `DOMContentLoaded`, and `ariaNotify()` calls are recorded from the first inline script on. What
 +the new page holds at load is judged by `structure/live-regions`. The recorder is in the page before
-+a `beforeEach` hook loads it. It is not in route tests.
++a `beforeEach` hook loads it. It is not in route tests. A region existed before the action when it
++was there at the first click or key, since a page may still be rendering when the helper starts. In a
++new document it did when the page had loaded.
  
  It checks that the page does what a screen reader needs. It does not check what a screen reader
  says: ordering, interruption and wording still need NVDA and a person.
-@@ -697,7 +736,8 @@ says: ordering, interruption and wording still need NVDA and a person.
+@@ -697,7 +743,8 @@ says: ordering, interruption and wording still need NVDA and a person.
  ```
  
  `where` is a route, or the scenario's test title for a scenario finding. An entry covers its finding
@@ -6611,7 +7181,7 @@ index 9d9f390..9426b86 100644
  
  The run fails on:
  
-@@ -737,7 +777,11 @@ suite file leaves a green run that tested no route.
+@@ -737,7 +784,12 @@ suite file leaves a green run that tested no route.
  
  **In CI an incomplete run fails.** When `CI` is set, a filtered run (`--grep`, `--project`, a
  single file) is an error. On my own machine a filtered run is how I work on one route, and there
@@ -6619,22 +7189,22 @@ index 9d9f390..9426b86 100644
 +the whole-run checks are skipped with a line that says so. The config lists no scenarios, so a
 +filter that drops only scenarios is read off the command line: `--grep`, `--grep-invert`,
 +`--project`, `--shard`, `--last-failed`, `--only-changed`, a test list or a file. An entry for a
-+scenario that skipped itself is stale, since nothing checked it. A scenario marked with
++scenario that skipped itself is stale, since nothing checked it, and in CI a scenario that skipped
++itself fails the run. A scenario marked with
 +`test.fail()` or run again by a retry fails the run, as a route test does.
  
  ## Reporting
  
-@@ -867,7 +911,8 @@ only, and the docs say so.
+@@ -867,7 +919,7 @@ only, and the docs say so.
    only what I remembered to leave out cannot back the claim that the package says what it does
    not test. The keyboard rules' rows say that focus inside a shadow root counts as one stop on its
    host.
 -- "What ward-a11y does not test": iframes; closed declarative shadow roots; inside a shadow root,
-+- "What ward-a11y does not test": iframes; a second page or a popup a scenario opens; a live region
-+  that only a style sheet swap shows or hides; closed declarative shadow roots; inside a shadow root,
++- "What ward-a11y does not test": iframes; a second page or a popup a scenario opens; closed declarative shadow roots; inside a shadow root,
    open or closed, the keyboard walk counts one stop on its host, so the parts of a component are not
    walked one by one (the focus compare and the obscured read act on the element focused inside an
    open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,
-@@ -943,7 +988,6 @@ screenshots the package took itself.
+@@ -943,7 +995,6 @@ screenshots the package took itself.
  
  The plan proves these with a failing test first, before anything is built on them.
  
@@ -6658,7 +7228,7 @@ git commit -m "Bring the spec's scenarios and recorder in line with what was bui
 
 In `packages/a11y`: `npm run lint && npm run typecheck && npm test && npm run test:e2e && npm run test:a11y`
 In the Ward root: `npm run lint && npm test && npm run test:fixtures`
-Expected: unit 237, e2e `414 passed` (315 + 99), `54 variants ok` in about 14 minutes, and the root suites as they were on `main`.
+Expected: unit 238, e2e `433 passed` (315 + 118), `54 variants ok` in about 10 minutes, and the root suites as they were on `main`.
 
 - [ ] **Step 4: Push and measure on Linux**
 
@@ -6669,7 +7239,7 @@ gh workflow run ward.yml --ref feat/a11y-recorder
 
 `ward.yml` runs on a push to `main` only, so the branch needs the second line. Read the run's `ward-a11y / node` job when it is done: its length, and the variant lines.
 
-Expected: green, near 20 minutes. **Over 26 minutes: stop and ask me.** The next step would be to give the variants a job of their own, and that means a new required check in Ward's ruleset, which is mine to change.
+Expected: green, between 20 and 21 minutes. **Over 26 minutes: stop and ask me.** The next step would be to give the variants a job of their own, and that means a new required check in Ward's ruleset, which is mine to change.
 
 - [ ] **Step 5: Write the number down**
 
@@ -6690,3 +7260,5 @@ The pull request comes after the whole-branch review, not in this task.
 - The status table gets their rows. WCAG 4.1.3 is partly automated: the recorder checks the DOM contract and not the speech.
 - Varde is sharded (Plan 3, call 13), and each shard now also counts as a filtered run. Plan 5 needs a way to merge the shards' run records before the whole-run checks. Until then `--shard` fails in CI, as it already did for the missing routes.
 - Still open from Plan 3: the capture loop's speed-ups, in their own pull request with an ubuntu run.
+
+> Stress-tested 2026-12-23 (skill 31fda08): 16 applied, 2 adapted, 0 decided by me. Calls 18 and 19 came out of it and wait for my review.
