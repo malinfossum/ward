@@ -90,6 +90,7 @@ export interface PageHelpers {
   nextInDomOrder(after: number): number | null;
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
+  deepFocus(): Element | null;
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
@@ -705,6 +706,17 @@ function pageHelpers(): PageHelpers {
     return el?.isConnected ? el : null;
   }
 
+  // The element that holds focus, followed down through every open shadow
+  // root. A component without delegatesFocus shows its host as
+  // document.activeElement while a button inside it has focus, and
+  // host.blur() then host.focus() leaves <body> focused (probed 14.12.2026,
+  // stress test B1). A closed root stops at its host.
+  function deepFocus(): Element | null {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
+
   // The last element a focus event reached, kept by a listener on window in
   // the capture phase and named when it arrives: an element that blurs,
   // removes or hides itself as focus reaches it leaves <body> focused, and
@@ -970,6 +982,7 @@ function pageHelpers(): PageHelpers {
     nextInDomOrder,
     lastFocus,
     byId,
+    deepFocus,
     selector,
     rendered,
     visuallyHidden,

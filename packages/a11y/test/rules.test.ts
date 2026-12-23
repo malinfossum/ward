@@ -112,3 +112,14 @@ test("keyboard/skip-link is a house rule that can be listed", () => {
   assert.equal(RULES["keyboard/skip-link"].label, "house");
   assert.equal(canBaseline("keyboard/skip-link"), true);
 });
+
+test("focus/not-visible is WCAG 2.4.7, and faint and caret-only are house rules, all listable", () => {
+  assert.equal(RULES["focus/not-visible"].label, "wcag");
+  assert.equal(RULES["focus/not-visible"].criterion, "2.4.7");
+  for (const rule of ["focus/faint", "focus/caret-only"] as const) {
+    assert.equal(RULES[rule].label, "house", rule);
+  }
+  for (const rule of ["focus/not-visible", "focus/faint", "focus/caret-only"]) {
+    assert.equal(canBaseline(rule), true, rule);
+  }
+});

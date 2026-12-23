@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Caret only, fail</title>
+    <style>
+      input:focus { outline: none; }
+      .error { display: block; color: #f28b82; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Reise</h1>
+      <p><label for="q">Sted</label> <input id="q" type="text" value="kart"></p>
+      <p><label for="mail">E-post</label> <input id="mail" type="email" value="ola@example.no"></p>
+      <p><label for="count">Antall</label> <input id="count" type="number" value="4242"></p>
+      <p><label for="name">Navn</label> <input id="name" type="text" required></p>
+    </main>
+    <script>
+      // Validate on blur, as a form library does once a field is touched.
+      const field = document.querySelector("#name");
+      field.addEventListener("blur", () => {
+        if (field.value === "" && !field.nextElementSibling) {
+          field.insertAdjacentHTML("afterend", '<span class="error">Fyll inn navn</span>');
+        }
+      });
+    </script>
+  </body>
+</html>

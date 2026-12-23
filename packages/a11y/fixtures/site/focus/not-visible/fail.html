@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, fail</title>
+    <style>
+      #save:focus { outline: none; }
+      /* Forced colors get a ring, so the page fails with one rule. */
+      @media (forced-colors: active) {
+        #save:focus-visible { outline: 2px solid; outline-offset: 2px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+    </main>
+  </body>
+</html>

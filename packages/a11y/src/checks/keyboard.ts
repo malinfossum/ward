@@ -9,6 +9,7 @@ import {
   type StopRead,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
+import { compareHook } from "./focus.ts";
 import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -717,10 +718,25 @@ const WALK_RULES = [
   "keyboard/order",
 ];
 
+// The rules of the pixel compare at each stop of the walk at 1280 px.
+const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+
 // The rule ids the keyboard group runs in this theme. The skip-link probe
 // runs in the primary theme only.
 export function keyboardRules(ctx: CheckContext): readonly string[] {
-  return ctx.primary ? [...WALK_RULES, "keyboard/skip-link"] : WALK_RULES;
+  const every = [...WALK_RULES, ...COMPARE_RULES];
+  return ctx.primary ? [...every, "keyboard/skip-link"] : every;
+}
+
+// One finding per rule and element: a stop the walk met twice, before and
+// after a restart, ran its hooks twice. The first finding is kept.
+function oncePerElement(findings: Finding[]): Finding[] {
+  const out = new Map<string, Finding>();
+  for (const found of findings) {
+    const key = `${found.rule} ${found.target}`;
+    if (!out.has(key)) out.set(key, found);
+  }
+  return [...out.values()];
 }
 
 // Writes each jump to the test's log, on one line: the walk moved focus
@@ -737,14 +753,15 @@ function logJumps(walk: Walk, where: string): void {
   }
 }
 
-// The keyboard group: the walk at 1280 px, and in the primary theme the
-// skip-link probe after it, on the page as the walk left it (its first stop
-// is the first after a restart). It runs in every theme.
+// The keyboard group: the walk at 1280 px with the pixel compare at each
+// stop, and in the primary theme the skip-link probe after it, on the page as
+// the walk left it (its first stop is the first after a restart). It runs in
+// every theme.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const { walk, findings } = await walkPage(page, ctx.where);
+  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
   // Any key but Tab may have closed a dialog or moved a widget.
   if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
   logJumps(walk, ctx.where);
   const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx) : [];
-  return [...findings, ...walkFindings(walk, ctx.where), ...skip];
+  return [...oncePerElement(findings), ...walkFindings(walk, ctx.where), ...skip];
 }

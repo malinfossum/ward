@@ -78,6 +78,19 @@ export const RULES = {
   },
   "keyboard/order": { label: "warning", title: "Tab order follows the order on screen" },
   "keyboard/skip-link": { label: "house", title: "The skip link lands on its target" },
+  "focus/not-visible": {
+    label: "wcag",
+    criterion: "2.4.7",
+    title: "Every tab stop shows that it has focus",
+  },
+  "focus/faint": {
+    label: "house",
+    title: "The focus indicator is large enough and close to its element",
+  },
+  "focus/caret-only": {
+    label: "house",
+    title: "A text field shows more than the caret when it has focus",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

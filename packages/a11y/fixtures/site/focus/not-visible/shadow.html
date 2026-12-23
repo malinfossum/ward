@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, a shadow root</title>
+    <style>
+      body { background: #121212; color: #f0f0f0; }
+      x-ring { display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p style="padding: 40px"><x-ring id="ring"></x-ring></p>
+    </main>
+    <script>
+      // The page sees the host as document.activeElement while the button
+      // inside it has focus. host.focus() gives focus to nothing here.
+      customElements.define(
+        "x-ring",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const root = this.attachShadow({ mode: "open" });
+            const style = document.createElement("style");
+            style.textContent =
+              "button:focus { outline: none; } button:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 20px; }";
+            const button = document.createElement("button");
+            button.id = "inner";
+            button.type = "button";
+            button.textContent = "Lagre";
+            root.append(style, button);
+          }
+        },
+      );
+    </script>
+  </body>
+</html>

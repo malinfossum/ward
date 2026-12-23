@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Not visible, at the edge</title>
+    <style>
+      html { overflow-x: clip; }
+      body { margin: 0; }
+      a:focus-visible, button:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+      #corner { position: absolute; top: 0; left: 0; }
+      #row { overflow-x: auto; white-space: nowrap; margin-top: 60px; padding: 8px; }
+      #row a { display: inline-block; width: 160px; }
+      #half { position: absolute; top: 200px; right: -40px; width: 100px; }
+    </style>
+  </head>
+  <body>
+    <a id="corner" href="/">Forside</a>
+    <main>
+      <h1>Kanten</h1>
+      <div id="row"></div>
+      <button id="half" type="button">Halvveis</button>
+    </main>
+    <script>
+      // A row of links wider than the page, which scrolls sideways, and a
+      // button half outside the page, which cannot scroll there.
+      const row = document.querySelector("#row");
+      for (let n = 1; n <= 12; n++) row.insertAdjacentHTML("beforeend", `<a href="/${n}">Lenke ${n}</a>`);
+    </script>
+  </body>
+</html>
