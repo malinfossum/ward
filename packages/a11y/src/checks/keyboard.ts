@@ -943,7 +943,7 @@ async function stillHelped(page: Page): Promise<boolean> {
 // the step after them.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const guard = ctx.budget ? [budgetHook(ctx.where, ctx.budget)] : [];
-  // A compare that lost focus to the page's own blur handler changed the page.
+  // A compare whose blur made the page move focus changed the page.
   const changed = (): void => {
     ctx.changedPage = true;
   };

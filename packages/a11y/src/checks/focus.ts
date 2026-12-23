@@ -200,12 +200,16 @@ function letThrough(key: string): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// The second read's focus, with the page's handlers running. False when the
-// same element does not hold focus one macrotask later: the page removed it
-// or moved focus, and there is nothing to compare. A selection a handler made
-// on focus is collapsed again, so its highlight never counts.
+// The second read's focus, with the page's handlers running. After the blur
+// nothing should hold focus. False when something does (the page moved it, or
+// gave it back before the blurred capture), and when the same element does not
+// hold focus one macrotask after el.focus() (the page removed it or moved
+// focus): the pair is no evidence. A selection a handler made on focus is
+// collapsed again, so its highlight never counts.
 function takeBack(key: string): Promise<boolean> {
   const { el } = Reflect.get(globalThis, key) as Held;
+  const now = globalThis.__wardA11y.deepFocus();
+  if (now !== null && now !== document.body) return Promise.resolve(false);
   if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
   return new Promise((resolve) =>
     setTimeout(() => {
@@ -246,7 +250,7 @@ function release(key: string): void {
 // Guarded, the pair is focused then blurred, and the page's handlers see none
 // of it. Unguarded, they run, and the blurred capture comes first, so what
 // they draw on blur is in both captures and counts as no focus style. Null
-// when an unguarded pair is no evidence because focus did not come back. The
+// when an unguarded pair is no evidence because the page moved focus. The
 // element gets its focus and its selection back afterwards, also when a
 // capture threw.
 async function pairOf(
@@ -308,8 +312,8 @@ export async function changedPixels(
 // at MARGIN, and a count of CHANGED_MIN or more passes the stop with none of
 // the page's handlers run. Under it, the second read lets them run, so a ring
 // a script adds on focus and removes on blur is seen, and its count decides,
-// at WIDE_MARGIN when the first count was 0. Null when focus did not come
-// back.
+// at WIDE_MARGIN when the first count was 0. Null when the page moved focus
+// in the second read.
 async function readStyle(
   page: Page,
   box: Box,
@@ -325,19 +329,20 @@ async function readStyle(
 // Whether any pixel of the viewport differs between a capture with focus and
 // one without, compared exactly: no threshold, byte for byte. Two captures of
 // a page where nothing changed are identical (2,400 pairs on ubuntu-latest).
-// Read as the second read is, with the page's handlers run. Null when focus
-// did not come back.
+// Read as the second read is, with the page's handlers run. Null when the
+// page moved focus.
 async function viewportChanged(page: Page): Promise<boolean | null> {
   const pair = await pairOf(page, false);
   return pair === null ? null : !pair.focused.data.equals(pair.blurred.data);
 }
 
-// A stop the page took focus away from: no finding, one log line, and the
-// callback, which marks the page changed.
+// A stop whose blur the page answered by moving focus, or by removing the
+// element: no finding, one log line, and the callback, which marks the page
+// changed.
 function lost(where: string, target: string, onLost: () => void): Finding[] {
   console.log(
     oneLine(
-      `ward-a11y: on ${where}, the page took focus away from ${target} when it was blurred, so its focus style was not read.`,
+      `ward-a11y: on ${where}, the page moved focus when ${target} was blurred, so its focus style was not read.`,
     ),
   );
   onLost();
@@ -373,7 +378,7 @@ export function hiddenBy(cover: Cover): boolean {
 // compared with the cover left out of the count (stress test B4), and when
 // flagged it is focus/faint, never focus/not-visible: its indicator may lie
 // under the cover, and "nothing shows" would be a WCAG claim the compare
-// cannot make. onLost runs when the page took focus away during a read.
+// cannot make. onLost runs when the page moved focus during a read.
 export function compareHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];

@@ -319,6 +319,7 @@ async function logged(run: () => Promise<void>): Promise<string[]> {
 for (const [name, path, target] of [
   ["removes the focused element", "removes", "#gone"],
   ["moves focus elsewhere", "moves", "#held"],
+  ["moves focus to a neighbor at once", "hands-over", "#held"],
 ] as const) {
   test(`a page that ${name} on blur gets no finding, one log line and a changed page`, async ({
     page,
@@ -338,10 +339,37 @@ for (const [name, path, target] of [
     expect(stops).toEqual([target, "#after"]);
     expect(lost).toBe(1);
     expect(lines).toEqual([
-      `ward-a11y: on /fixture, the page took focus away from ${target} when it was blurred, so its focus style was not read.`,
+      `ward-a11y: on /fixture, the page moved focus when ${target} was blurred, so its focus style was not read.`,
     ]);
   });
 }
+
+// A focus scope (React Aria's) gives focus back in the next frame, ring and
+// all, before the blurred capture is taken.
+test("a dialog that takes focus back gets no finding, one log line per stop and a changed page", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/dialog");
+  let lost = 0;
+  const found: Finding[] = [];
+  let stops: string[] = [];
+  const lines = await logged(async () => {
+    const { walk, findings } = await walkPage(page, "/fixture", [
+      compareHook("/fixture", () => lost++),
+    ]);
+    stops = walk.stops.map((stop) => stop.target);
+    found.push(...findings);
+  });
+  expect(found).toEqual([]);
+  expect(stops).toEqual(["#save", "#cancel", "#save", "#cancel"]);
+  expect(lost).toBe(stops.length);
+  expect(lines).toEqual(
+    stops.map(
+      (target) =>
+        `ward-a11y: on /fixture, the page moved focus when ${target} was blurred, so its focus style was not read.`,
+    ),
+  );
+});
 
 test("the keyboard group marks the page changed when a blur took focus away", async ({ page }) => {
   await open(page, "/focus/not-visible/removes");

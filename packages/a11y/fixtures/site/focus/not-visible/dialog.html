@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, a dialog that takes focus back</title>
+    <style>
+      button:focus { outline: none; }
+      .ring, .ring:focus { outline: 2px solid #1a56db; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <div id="dialog" role="dialog" aria-modal="true" aria-label="Lagre endringer">
+        <p><button id="save" type="button">Lagre</button></p>
+        <p><button id="cancel" type="button">Avbryt</button></p>
+      </div>
+    </main>
+    <script>
+      // A ring a script draws on focus and removes on blur, and a focus scope
+      // that gives the last element its focus back in the next frame when
+      // focus left for nothing and no Tab moved it.
+      const dialog = document.querySelector("#dialog");
+      let tabbing = false;
+      addEventListener("keydown", () => (tabbing = true), true);
+      addEventListener("keyup", () => (tabbing = false), true);
+      dialog.addEventListener("focusin", (event) => {
+        if (event.target.matches(":focus-visible")) event.target.classList.add("ring");
+      });
+      dialog.addEventListener("focusout", (event) => {
+        const last = event.target;
+        last.classList.remove("ring");
+        if (tabbing) return;
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) last.focus();
+        });
+      });
+      document.querySelector("#save").focus();
+    </script>
+  </body>
+</html>

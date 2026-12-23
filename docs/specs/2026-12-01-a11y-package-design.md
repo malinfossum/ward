@@ -379,9 +379,12 @@ real defect):
   `el.focus({ preventScroll: true })`, one macrotask, capture focused. Its count decides. Blurred
   comes first on purpose: an error line that a page draws on blur is then in both captures and is
   not taken for a focus style. A selection that a handler made on focus is collapsed before the
-  focused capture. When focus does not come back to the same element (the page removed it or moved
-  focus), the pair is no evidence: the stop gets no finding, one line in the test's log names the
-  route and the element, and the route is loaded again before the next walk or check.
+  focused capture. After the blur nothing should hold focus. When something does before
+  `el.focus()` (a dialog that gives focus back, a handler that sends it to a neighbor), or when
+  focus does not come back to the same element (the page removed it or moved focus), the pair is no
+  evidence: the stop gets no finding, one line in the test's log names the route and the element,
+  and the route is loaded again before the next walk or check. The known cost: a control with no
+  focus style inside a dialog that gives focus back gets the log line and no finding.
 - A stop is flagged when the deciding count is under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
   indicator 120 on Windows. On `ubuntu-latest` the faintest real indicator changed 98 pixels (a
   link underline), and a text field with the caret hidden changed 0. Forced colors overrides
