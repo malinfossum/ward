@@ -126,7 +126,7 @@ Each line is an input the spec implies but does not spell out as a test, with th
 10. **`auditDialog` runs axe before the keys,** which may open a list or move a slider in the dialog. It needs an opener: a dialog that a script opened with nothing focused is an error.
 11. **Three ids for the form rules.** The spec names `forms/error-unlinked` and describes two more. They are `forms/error-unmarked` and `forms/error-summary`.
 12. **A region outside an open modal dialog counts as hidden,** since the browser makes it inert. A toast behind a dialog is a real and common miss.
-13. **A class change that shows hidden text inside a region is an announcement.** The spec said never. Chromium does announce it, and the other way around I would call visible text unannounced under a WCAG label.
+13. **A class change that shows hidden text inside a region is an announcement.** The spec said never. The text comes into the accessibility tree then, and if I ignored it I would call visible text unannounced under a WCAG label. I have not heard it in NVDA, so it goes on Plan 5's manual checklist.
 14. **Two scenarios with one title fail the run,** and so do a title that starts with `/`, `test.fail()` and a retry. A baseline entry for a scenario that skipped itself is stale.
 15. **The filter check reads the command line.** An option I do not know that takes a value makes the run count as filtered. That fails CI with its name, and never passes in silence.
 16. **The recorder is not in route tests.** They have no use for it, and their timing stays as measured.
