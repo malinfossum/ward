@@ -320,6 +320,23 @@ const suite = (call) =>
 defineSuite((title, body) => ${call}(title, body));
 `;
 
+// One theme, one language and two routes. A variant that proves one thing
+// about one page needs no more, and every route test it leaves out is about
+// four seconds of the node job. The others keep the consumer's own config,
+// with two themes and two languages, since that is what they are about.
+const small = ({ files, remove = [], ...variant }) => ({
+  ...variant,
+  remove: ["site/en", ...remove],
+  files: {
+    "playwright.a11y.config.ts": config({
+      build: "site",
+      themes: ["dark"],
+      languages: { nb: { routes: ["/", "/about"] } },
+    }),
+    ...files,
+  },
+});
+
 export const VARIANTS = [
   { name: "clean", exit: 0, output: [/\b10 passed\b/], summary: [/No findings\./] },
   {
@@ -392,7 +409,7 @@ export const VARIANTS = [
     output: [/\b10 passed\b/],
     summary: [/No new findings\. 1 is listed in the baseline\./],
   },
-  {
+  small({
     // The defect is fixed and the entry stayed: axe's rules count as run, so
     // the entry is stale and not "skipped".
     name: "axe-stale",
@@ -401,8 +418,8 @@ export const VARIANTS = [
     },
     exit: 1,
     output: [/\/about axe\/image-alt body > main > img matches no finding/],
-  },
-  {
+  }),
+  small({
     // A best-practice rule warns and never fails the run.
     name: "axe-warning",
     files: {
@@ -411,10 +428,10 @@ export const VARIANTS = [
       }),
     },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     summary: [/\| \/about \| warning \| axe\/region \| 1 \|/],
-  },
-  {
+  }),
+  small({
     // A password field that blocks paste and shows a toast with a close
     // button. The button is a new tab stop: the route must fail with the
     // finding, never as suite/not-ready, which cannot be listed.
@@ -436,13 +453,13 @@ export const VARIANTS = [
       /house rule {2}forms\/paste-blocked {2}#password/,
     ],
     absent: [/suite\/not-ready/],
-  },
-  {
+  }),
+  small({
     name: "theme-ignored",
     files: { "site/index.html": page({ title: "Forside", head: "" }) },
     exit: 1,
     output: [/<html data-theme> is null/, /localStorage/],
-  },
+  }),
   {
     name: "not-found",
     files: {
@@ -472,7 +489,7 @@ export const VARIANTS = [
     exit: 1,
     output: [/defineA11yConfig\(\) did not make/],
   },
-  {
+  small({
     name: "main-missing",
     files: {
       "site/about/index.html": page({ body: "<div><h1>Om</h1><h3>Hopper over h2</h3></div>" }),
@@ -480,7 +497,7 @@ export const VARIANTS = [
     exit: 1,
     output: [/house rule {2}structure\/main {2}main/],
     absent: [/structure\/heading-order/],
-  },
+  }),
   {
     name: "storage-language",
     remove: ["site/en"],
@@ -505,7 +522,7 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     exit: 0,
     output: [/\b10 passed\b/],
   },
-  {
+  small({
     name: "client-redirect",
     // A client router that sends /about on to / after the load. The route
     // fails with the package's own words, never Playwright's context error.
@@ -517,7 +534,7 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     exit: 1,
     output: [/ward-a11y: \/about ended on \/\. A listed route must stay on its own URL\./],
     absent: [/Execution context was destroyed/],
-  },
+  }),
   {
     name: "scenario-mjs",
     // A scenario in a .mjs file runs like one in .spec.ts: once per language
@@ -533,7 +550,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
     exit: 0,
     output: [/\b12 passed\b/],
   },
-  {
+  small({
     name: "stale-entry",
     files: { "a11y-baseline.json": baseline() },
     env: { GITHUB_ACTIONS: "true" },
@@ -543,7 +560,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
       /\/about structure\/heading-order body > main > h3 matches no finding/,
       /^::error::The baseline entry/m,
     ],
-  },
+  }),
   {
     name: "expired-entry",
     files: { "a11y-baseline.json": baseline({ expires: day(-1) }) },
@@ -601,7 +618,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
     exit: 0,
     output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
   },
-  {
+  small({
     // The closure catches what the route test throws. The seeded defect makes
     // /about in dark-nb throw, and its test still passes.
     name: "suite-swallows",
@@ -622,12 +639,12 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b10 passed\b/,
+      /\b3 passed\b/,
       /1 route test passed while the route threw or was still running/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // Playwright's own test, not the package's: nothing sees the route tests' status.
     name: "suite-plain-test",
     files: {
@@ -638,9 +655,9 @@ defineSuite((title, body) => test(title, body));
 `,
     },
     exit: 1,
-    output: [/\b10 passed\b/, /8 route tests ran outside the package's test/],
-  },
-  {
+    output: [/\b3 passed\b/, /2 route tests ran outside the package's test/],
+  }),
+  small({
     // The failing route is marked as expected to fail, so Playwright counts
     // its failure as a pass.
     name: "suite-test-fail",
@@ -658,12 +675,12 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b10 passed\b/,
+      /\b3 passed\b/,
       /1 route test ran marked as expected to fail/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // The route's error turns into a skip, and a skip fails nothing.
     name: "suite-skip-on-error",
     files: {
@@ -683,7 +700,7 @@ defineSuite((title, body) =>
       /1 route test skipped itself after it started/,
       /The first is \/about in dark-nb\./,
     ],
-  },
+  }),
   {
     // The body is called and never awaited: every test is over before its
     // route has loaded, so it passes with its record still unfinished.
@@ -730,9 +747,9 @@ test("every route", async ({ page }, testInfo) => {
     exit: 1,
     output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
   },
-  {
+  small({
     // A retry stands in for a route that fails now and then: /about fails on
-    // the first try only, in both nb projects, and passes on the second.
+    // the first try only and passes on the second.
     name: "suite-retries",
     files: {
       "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
@@ -749,21 +766,21 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b2 flaky\b/,
-      /2 route tests ran again after a failure/,
+      /\b1 flaky\b/,
+      /1 route test ran again after a failure/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // Every route test twice, as --repeat-each 2 runs it. Each repeat keeps
     // its own record, and the whole-run checks read a route once.
     name: "repeat-each",
     args: ["--repeat-each", "2"],
     env: { CI: "1" },
     exit: 0,
-    output: [/\b20 passed\b/],
+    output: [/\b6 passed\b/],
     absent: [/structure\/title-duplicate/, /whole-run checks/, /route tests? passed while/],
-  },
+  }),
   {
     // Two repeats of one route, one after the other in one worker: the
     // first throws and the suite file swallows it, the second passes. With
@@ -819,21 +836,21 @@ defineSuite((title, body) =>
     ],
     absent: [/ENOENT/, /\d+ passed/],
   },
-  {
+  small({
     name: "responsive-header",
     files: { "site/index.html": RESPONSIVE },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/],
-  },
-  {
+  }),
+  small({
     name: "responsive-debounced",
     files: { "site/index.html": RESPONSIVE_DEBOUNCED },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
-  },
-  {
+  }),
+  small({
     name: "resize-sticks",
     files: { "site/index.html": RESIZE_STICKS },
     exit: 1,
@@ -841,8 +858,8 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 3 tab stops before the keyboard check resized it to 320 px and 1 after it put the size back/,
     ],
     absent: [/when its checks started/, /before the layout check/],
-  },
-  {
+  }),
+  small({
     name: "redirect-during-walk",
     files: { "site/about/index.html": REDIRECT_ON_KEY },
     exit: 1,
@@ -850,15 +867,15 @@ defineSuite((title, body) =>
       /ward-a11y: \/about ended on \/ while the keyboard check ran\. A listed route must stay on its own URL\./,
     ],
     absent: [/Execution context was destroyed/],
-  },
-  {
+  }),
+  small({
     name: "modal-at-load",
     files: { "site/about/index.html": MODAL_AT_LOAD },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "modal-small-target",
     files: { "site/about/index.html": MODAL_SMALL_TARGET },
     exit: 1,
@@ -867,22 +884,22 @@ defineSuite((title, body) =>
       /house rule {2}focus\/forced-colors {2}#small/,
     ],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "modal-remembered",
     files: { "site/about/index.html": MODAL_REMEMBERED },
     exit: 1,
     output: [/house rule {2}layout\/target-44 {2}#close/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "skip-link-target-menu",
     files: { "site/about/index.html": SKIP_TARGET_MENU },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     // 5 tab stops at load: the header's three links and the dialog's two
     // buttons. After the resize the header holds one button: 3.
     name: "modal-resize-sticks",
@@ -892,7 +909,7 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 5 tab stops before the keyboard check resized it to 320 px and 3 after it put the size back/,
     ],
     absent: [/when its checks started/, /before the layout check/, /keyboard\/trap/],
-  },
+  }),
   {
     // The WCAG 2.4.7 failure through the whole path: the finding, the label
     // and the entry ready to paste. In the primary theme the same button
