@@ -45,16 +45,17 @@ const spotOf = (page: Page, dialog: JSHandle<Element>): Promise<Spot> =>
   page.evaluate(async (box) => {
     await new Promise((done) => setTimeout(done, 0));
     const helpers = globalThis.__wardA11y;
+    const recorder = globalThis.__wardA11yRecorder;
     const stop = helpers.readStop();
     // readStop() names the host of a shadow root, and each control in one is a
     // stop of its own here.
-    const focus = helpers.deepFocus();
-    const inside = globalThis.__wardA11yRecorder.holds(box, focus);
+    const focus = recorder.focus();
+    const inside = recorder.holds(box, focus);
     const outside = stop.kind !== "body";
     return {
       place: inside ? "inside" : outside ? "outside" : stop.hasFocus ? "body" : "left",
       id: focus ? helpers.idOf(focus) : 0,
-      target: stop.target,
+      target: focus ? recorder.nameOf(focus) : stop.target,
       frame: focus?.localName === "iframe" || focus?.localName === "frame",
       prevented: helpers.keyPrevented(),
     };
@@ -129,7 +130,7 @@ async function openedDialog(
         const fresh = recorder
           .find(css)
           .filter((el) => !old.has(el) && el.checkVisibility({ visibilityProperty: true }));
-        const focus = globalThis.__wardA11y.deepFocus();
+        const focus = recorder.focus();
         return fresh.findLast((el) => recorder.holds(el, focus)) ?? fresh.at(-1) ?? null;
       },
       [before, DIALOGS] as const,
@@ -201,7 +202,7 @@ export async function auditDialog(
   out.push(...(await checkAxe(page, ctx, { include: target })));
 
   // Tab from outside would walk the page and say nothing about the dialog.
-  const start = await page.evaluateHandle(() => globalThis.__wardA11y.deepFocus());
+  const start = await page.evaluateHandle(() => globalThis.__wardA11yRecorder.focus());
   let escaped = false;
   if (entered) {
     for (const key of ["Tab", "Shift+Tab"]) {
@@ -235,7 +236,7 @@ export async function auditDialog(
   }
   await nextFrames(page);
   const onOpener = (): Promise<true | null> =>
-    page.evaluate((el) => (globalThis.__wardA11y.deepFocus() === el ? true : null), opener.el);
+    page.evaluate((el) => (globalThis.__wardA11yRecorder.focus() === el ? true : null), opener.el);
   if ((await poll(FOCUS_MS, onOpener)) && (await lasts(page, onOpener))) return out;
   const { onBody: lost, target: at } = await focusNow(page, mark);
   if (lost) {

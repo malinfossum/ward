@@ -35,7 +35,7 @@ function readForm([after, old]: readonly [number, Before | null]): {
   before: Before;
   state: FormState;
 } {
-  const { selector, deepFocus, rendered } = globalThis.__wardA11y;
+  const { rendered } = globalThis.__wardA11y;
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const all = recorder.find("input, select, textarea, [aria-invalid]");
@@ -95,7 +95,7 @@ function readForm([after, old]: readonly [number, Before | null]): {
   const keyOf = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
     const { name = "", form = null } = el as Partial<Field>;
-    if (name === "") return selector(el);
+    if (name === "") return recorder.nameOf(el);
     const twins = all.filter((other) => {
       const { name: its, form: theirs = null } = other as Partial<Field>;
       return its === name && theirs === form;
@@ -152,7 +152,7 @@ function readForm([after, old]: readonly [number, Before | null]): {
     );
     return inside.size === 1 && !marked(target);
   };
-  const focus = deepFocus();
+  const focus = recorder.focus();
   // The summary is the nearest block around the focus that links to a field.
   // With focus on one of its links, the search starts at the list around it.
   const summaryLinks = (): Element[] => {
@@ -189,7 +189,7 @@ function readForm([after, old]: readonly [number, Before | null]): {
       (text !== "" && (was === undefined || was.marked || words(text) !== words(was.described))) ||
       (was !== undefined && words(label(el)) !== words(was.label));
     state.fields.push({
-      target: selector(first),
+      target: recorder.nameOf(first),
       marked: marked(el),
       tied: fresh ? "error" : text === "" ? "nothing" : "hint",
       linked: links.some((link) => leadsTo(link, el)),

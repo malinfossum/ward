@@ -153,9 +153,7 @@ test("open, closed and declared shadow roots are heard, and named by their host"
   expect(log.every((one) => one.existed)).toBe(true);
 });
 
-test("focus that moves inside one shadow root is a move, on the host when the root is closed", async ({
-  page,
-}) => {
+test("focus that moves inside one shadow root is a move, open or closed", async ({ page }) => {
   await open(page, "/recorder");
   const moved = await page.evaluate(() => {
     return (["open", "closed"] as const).map((mode) => {
@@ -175,7 +173,7 @@ test("focus that moves inside one shadow root is a move, on the host when the ro
   });
   expect(moved).toEqual([
     ["#open >>> button:nth-of-type(2)", true, 2],
-    ["#closed", true, 2],
+    ["#closed >>> button:nth-of-type(2)", true, 2],
   ]);
 });
 

@@ -708,7 +708,8 @@ clear and is not an announcement.
 - **Shadow DOM.** The init script wraps `attachShadow`, so every shadow root made by script gets an
   observer, open or closed. Open declarative roots are found by a walk at `DOMContentLoaded` and in HTML that
   is added later. Closed declarative roots are not seen. Every root also gets a focus listener, since
-  the window hears no focus that moves between two elements of one root.
+  the window hears no focus that moves between two elements of one root. Focus is followed into closed
+  roots too, so a dialog or a form in one is checked. axe does not read what a closed root holds.
 - **Iframes.** The main frame only in v1. Iframes go in the "not tested" list.
 - **`ariaNotify()`.** The init script wraps it on `Element` and `Document` and records the text and
   priority. `expectAnnouncement` passes on either channel.
@@ -927,7 +928,7 @@ only, and the docs say so.
   only what I remembered to leave out cannot back the claim that the package says what it does
   not test. The keyboard rules' rows say that focus inside a shadow root counts as one stop on its
   host.
-- "What ward-a11y does not test": iframes; a second page or a popup a scenario opens; closed declarative shadow roots; inside a shadow root,
+- "What ward-a11y does not test": iframes; a second page or a popup a scenario opens; closed declarative shadow roots; what axe would find in a closed shadow root; inside a shadow root,
   open or closed, the keyboard walk counts one stop on its host, so the parts of a component are not
   walked one by one (the focus compare and the obscured read act on the element focused inside an
   open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,

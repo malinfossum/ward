@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { expectAnnouncement, expectNoAnnouncement } from "../src/checks/announce.ts";
 import { auditDialog } from "../src/checks/dialog.ts";
 import { expectFormErrors } from "../src/checks/formErrors.ts";
@@ -63,6 +63,16 @@ test("announce: a text that describes an element inside a shadow root is read wi
       const root = at("#host").attachShadow({ mode: "open" });
       root.innerHTML = '<p id="note">Lagret</p><button aria-describedby="note">Lukk</button>';
       root.querySelector("button").focus();`)}`,
+  );
+  expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
+});
+
+test("announce: a dialog that opens on a component inside it reads its text", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<dialog><p>Lagret</p><div id="host"></div></dialog>${onGo(`
+      at("#host").attachShadow({ mode: "open" }).innerHTML = "<button>OK</button>";
+      at("dialog").showModal(); at("#host").shadowRoot.querySelector("button").focus();`)}`,
   );
   expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
 });
@@ -271,26 +281,31 @@ for (const [what, body, expected] of FORMS) {
   });
 }
 
-test("form: a form inside a shadow root is read by the ids in that root", async ({ page }) => {
-  await show(page, `<h1>Skjema</h1><div id="host"></div>`);
-  await page.evaluate(
-    (html) => {
-      const root = document.querySelector("#host")?.attachShadow({ mode: "open" });
-      if (!root) return;
-      root.innerHTML = html;
-      const at = (css: string) => root.querySelector(css) as HTMLElement;
-      at("#go").addEventListener("click", (event) => {
-        event.preventDefault();
-        at("#zip").setAttribute("aria-invalid", "true");
-        at("#zip-error").textContent = "Feil verdi";
-        at("#summary").hidden = false;
-        at("#summary").focus();
-      });
-    },
-    `<form>${summary("zip")}${field("zip")}${button}</form>`,
-  );
-  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
-});
+for (const mode of ["open", "closed"] as const) {
+  test(`form: a form inside a shadow root (${mode}) is read by the ids in that root`, async ({
+    page,
+  }) => {
+    await show(page, `<h1>Skjema</h1><div id="host"></div>`);
+    await page.evaluate(
+      ([html, kind]) => {
+        const root = document.querySelector("#host")?.attachShadow({ mode: kind });
+        if (!root) return;
+        root.innerHTML = html;
+        Reflect.set(globalThis, "go", root.querySelector("#go"));
+        const at = (css: string) => root.querySelector(css) as HTMLElement;
+        at("#go").addEventListener("click", (event) => {
+          event.preventDefault();
+          at("#zip").setAttribute("aria-invalid", "true");
+          at("#zip-error").textContent = "Feil verdi";
+          at("#summary").hidden = false;
+          at("#summary").focus();
+        });
+      },
+      [`<form>${summary("zip")}${field("zip")}${button}</form>`, mode] as const,
+    );
+    expect(await expectFormErrors(page, ctx, go(page), soon)).toEqual([]);
+  });
+}
 
 test("form: a summary that is drawn again after it got focus leaves focus on the body", async ({
   page,
@@ -303,7 +318,7 @@ test("form: a summary that is drawn again after it got focus leaves focus on the
   expect(names(found)).toEqual(["focus/on-body body"]);
 });
 
-// --- What the review of the whole branch found ---
+// --- Two page loads, and one ---
 
 test("announce: a message before two page loads in a row is announced once", async ({ page }) => {
   await show(
@@ -340,6 +355,8 @@ test("announce: a text only the old page showed is not said to be on the new one
   expect(found?.message).toContain("it is not on the page");
 });
 
+// --- Regions in regions ---
+
 const NESTED = `<div id="outer" aria-live="polite"><div id="inner" role="status">Lagret</div></div>`;
 test("announce: a toast that comes in with its container is one announcement", async ({ page }) => {
   await show(
@@ -364,19 +381,57 @@ test("announce: a hidden container that shows with its toast is one announcement
   ]);
 });
 
-test("announce: a container and its toast each say their own words", async ({ page }) => {
+for (const live of [`aria-live="polite"`, `role="status"`]) {
+  const both = `<div id="outer" ${live}>Varsel <div id="inner" role="status">Lagret</div></div>`;
+  for (const [how, body, script, rules] of [
+    [
+      "comes in",
+      "",
+      `document.body.insertAdjacentHTML("beforeend", '${both}');`,
+      ["announce/region-late #outer"],
+    ],
+    [
+      "shows",
+      `<div id="wrap" hidden>${both}</div>`,
+      `at("#wrap").hidden = false;`,
+      ["announce/region-hidden #outer", "announce/region-prefilled #outer"],
+    ],
+  ] as const) {
+    test(`announce: a container with ${live} that ${how} says its own words`, async ({ page }) => {
+      await show(page, `<h1>Filter</h1>${button}${body}${onGo(script)}`);
+      const found = await expectAnnouncement(page, ctx, "Varsel", press(page, "#go"), soon);
+      expect(names(found)).toEqual(rules);
+    });
+  }
+}
+
+test("announce: a toast container that left does not make the next region a replacement", async ({
+  page,
+}) => {
   await show(
     page,
-    `<h1>Filter</h1>${button}${onGo(`document.body.insertAdjacentHTML("beforeend",
-      '<div id="outer" aria-live="polite">Varsel <div id="inner" role="status">Lagret</div></div>');`)}`,
+    `<h1>Filter</h1>${button}${onGo(`
+      document.body.insertAdjacentHTML("beforeend", '<div id="next" role="status">Slettet</div>');`)}`,
   );
-  const found = await expectAnnouncement(page, ctx, "Varsel", press(page, "#go"), soon);
-  expect(names(found)).toEqual(["announce/region-late #outer"]);
+  await page.evaluate(async (html) => {
+    document.body.insertAdjacentHTML("beforeend", html);
+    await new Promise((done) => setTimeout(done, 50));
+    document.querySelector("#outer")?.remove();
+    await new Promise((done) => setTimeout(done, 50));
+  }, NESTED);
+  const found = await expectAnnouncement(page, ctx, "Slettet", press(page, "#go"), soon);
+  expect(names(found)).toEqual(["announce/region-late #next"]);
 });
+
+// --- An element that becomes a region ---
 
 for (const [order, script] of [
   ["before", `note.setAttribute("role", "status"); note.textContent = "Lagret";`],
   ["after", `note.textContent = "Lagret"; note.setAttribute("role", "status");`],
+  [
+    "after an element with",
+    `note.innerHTML = "<b>Lagret</b>"; note.setAttribute("role", "status");`,
+  ],
   ["before a change in", `note.setAttribute("role", "status"); note.firstChild.data = "Lagret";`],
 ] as const) {
   test(`announce: a role set ${order} the text in one task found no text there`, async ({
@@ -401,14 +456,62 @@ test("announce: a role set on a text that was there finds it filled", async ({ p
   expect(names(found)).toContain("announce/region-prefilled #note");
 });
 
-for (const [what, style, expected] of [
-  ["shows", "", "wcag announce/missing"],
-  ["sits in a hidden box", "visibility: hidden", "house announce/silent"],
+for (const script of [
+  `note.setAttribute("role", "status"); note.textContent = "Lagret";`,
+  `note.setAttribute("role", "status"); note.firstChild.data = "Lagret";`,
+]) {
+  test(`announce: a role set on another text finds it filled: ${script}`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<p id="note">Hei</p>${onGo(`const note = at("#note"); ${script}`)}`,
+    );
+    const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+    expect(names(found)).toEqual(["announce/region-late #note", "announce/region-prefilled #note"]);
+  });
+}
+
+test("announce: an element that is emptied as it becomes a region starts empty", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}<p id="note">Hei</p>${onGo(`
+      const note = at("#note"); note.setAttribute("role", "status"); note.textContent = "";
+      setTimeout(() => { note.textContent = "Lagret"; }, 100);`)}`,
+  );
+  const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
+  expect(names(found)).toEqual(["announce/region-late #note"]);
+});
+
+test("announce: an alert that gets its role after it is added still came in filled", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Filter</h1>${button}${onGo(`
+      const note = document.createElement("p"); note.id = "note"; note.textContent = "Lagret";
+      document.body.append(note); note.setAttribute("role", "alert");`)}`,
+  );
+  const act = press(page, "#go");
+  const found = await expectAnnouncement(page, ctx, "Lagret", act, { ...soon, assertive: true });
+  expect(names(found)).toEqual(["announce/alert-injected #note"]);
+});
+
+// --- Text in a slot ---
+
+const SR_ONLY =
+  "position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)";
+for (const [what, around, style, expected] of [
+  ["shows", "", "", "wcag announce/missing"],
+  ["sits in a hidden box", "", "visibility: hidden", "house announce/silent"],
+  ["sits in an sr-only box", "", SR_ONLY, "house announce/silent"],
+  ["has its host in an sr-only box", SR_ONLY, "", "house announce/silent"],
+  ["has its host off screen", "position: absolute; left: -9999px", "", "house announce/silent"],
 ] as const) {
   test(`announce: a text in a slot that ${what} is judged by what is drawn`, async ({ page }) => {
     await show(
       page,
-      `<h1>Filter</h1>${button}<div id="host"></div>${onGo(`at("#host").append("Lagret");`)}
+      `<h1>Filter</h1>${button}<div style="${around}"><div id="host"></div></div>${onGo(`at("#host").append("Lagret");`)}
       <script>document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML =
         '<div style="${style}"><slot></slot></div>';</script>`,
     );
@@ -416,6 +519,8 @@ for (const [what, style, expected] of [
     expect(`${found?.label} ${found?.rule}`).toBe(expected);
   });
 }
+
+// --- Focus inside one shadow root ---
 
 // An app that lives in one shadow root: focus never leaves the root.
 const app = (mode: string, html: string, script: string): string =>
@@ -425,28 +530,41 @@ const app = (mode: string, html: string, script: string): string =>
     const at = (css) => root.querySelector(css);
     ${script}</script>`;
 
-test("route: an h1 that gets focus inside the shadow root of the app is a move", async ({
-  page,
-}) => {
-  await show(
+for (const mode of ["open", "closed"]) {
+  test(`route: an h1 that gets focus inside the ${mode} shadow root of the app is a move`, async ({
     page,
-    app(
-      "open",
-      `<nav><button id="go">Om</button></nav><main><h1>Hjem</h1></main>`,
-      `at("#go").addEventListener("click", () => {
-        history.pushState(null, "", "/om");
-        at("main").innerHTML = '<h1 tabindex="-1">Om</h1>';
-        at("h1").focus();
-      });`,
-    ),
-  );
-  expect(await expectRouteChange(page, ctx, press(page, "#go"), soon)).toEqual([]);
-});
+  }) => {
+    await show(
+      page,
+      app(
+        mode,
+        `<nav><button id="go">Om</button></nav><main><h1>Hjem</h1></main>`,
+        `at("#go").addEventListener("click", () => {
+          history.pushState(null, "", "/om");
+          at("main").innerHTML = '<h1 tabindex="-1">Om</h1>';
+          at("h1").focus();
+        });
+        globalThis.go = at("#go");`,
+      ),
+    );
+    expect(await expectRouteChange(page, ctx, go(page), soon)).toEqual([]);
+  });
+}
+
+// A locator does not reach into a closed root, so the mouse goes to the box.
+const go = (page: Page) => async (): Promise<void> => {
+  const { x, y } = await page.evaluate(() => {
+    const button: HTMLElement = Reflect.get(globalThis, "go");
+    const box = button.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await page.mouse.click(x, y);
+};
 
 const twelve = Array.from({ length: 12 }, (_, n) => `<button>Valg ${n}</button>`).join("");
-const inRoot = (keys: string): string =>
+const inRoot = (keys: string, mode = "open"): string =>
   app(
-    "open",
+    mode,
     `<h1>Filter</h1><button id="other">Annet</button><button id="go">Åpne</button>
      <div id="box" role="dialog" aria-modal="true" aria-label="Valg" hidden>${twelve}</div>`,
     `const box = at("#box");
@@ -454,34 +572,42 @@ const inRoot = (keys: string): string =>
      box.addEventListener("keydown", (key) => {
        if (key.key === "Escape") { box.hidden = true; at("#go").focus(); }
        ${keys}
-     });`,
+     });
+     at("#other").focus();
+     globalThis.go = at("#go");`,
   );
 
-test("dialog: twelve controls in one shadow root are twelve stops, and focus gets out", async ({
-  page,
-}) => {
-  await show(page, `${inRoot("")}<button id="after">Etter</button>`);
-  const act = async () => {
-    await page.locator("#other").focus();
-    await page.locator("#go").click();
-  };
-  const found = await auditDialog(page, ctx, act, soon);
-  expect(names(found)).toEqual(["dialog/focus-escapes #app"]);
-});
-
-test("dialog: one in a shadow root that keeps focus and gives it back passes", async ({ page }) => {
-  await show(
+const KEEP = `const all = [...box.querySelectorAll("button")];
+  const [end, next] = key.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]];
+  if (key.key === "Tab" && root.activeElement === end) { key.preventDefault(); next.focus(); }`;
+for (const mode of ["open", "closed"]) {
+  test(`dialog: twelve controls in one ${mode} root are twelve stops, and focus gets out`, async ({
     page,
-    inRoot(`const all = [...box.querySelectorAll("button")];
-      const [end, next] = key.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]];
-      if (key.key === "Tab" && root.activeElement === end) { key.preventDefault(); next.focus(); }`),
-  );
-  const act = async () => {
-    await page.locator("#other").focus();
-    await page.locator("#go").click();
-  };
-  expect(await auditDialog(page, ctx, act, soon)).toEqual([]);
-});
+  }) => {
+    await show(page, `${inRoot("", mode)}<button id="after">Etter</button>`);
+    const found = await auditDialog(page, ctx, go(page), soon);
+    expect(names(found)).toEqual(["dialog/focus-escapes #app"]);
+    expect(found[0]?.message).toContain("Tab moved focus out of the open dialog, to #after.");
+  });
+
+  test(`dialog: one in a ${mode} root that keeps focus and gives it back passes`, async ({
+    page,
+  }) => {
+    await show(page, inRoot(KEEP, mode));
+    expect(await auditDialog(page, ctx, go(page), soon)).toEqual([]);
+  });
+
+  test(`dialog: focus that gets out in the same ${mode} root is named by its own path`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      inRoot(`if (key.key === "Tab") { key.preventDefault(); at("#other").focus(); }`, mode),
+    );
+    const [found] = await auditDialog(page, ctx, go(page), soon);
+    expect(found?.message).toContain("to #app >>> #other.");
+  });
+}
 
 test("dialog: one that closes when focus leaves it is one that let focus out", async ({ page }) => {
   await show(

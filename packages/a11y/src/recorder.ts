@@ -72,6 +72,9 @@ export interface PageRecorder {
   // as a page. "part": what has focus only mentions it, as "not saved" does
   // "saved".
   focusSays(after: number, text: string): FocusSays;
+  // The element that holds focus, followed into every shadow root a script
+  // attached, closed ones too. Null when it is on <body>.
+  focus(): Element | null;
   focusNow(after: number): FocusNow;
   // The elements that had focus at the mark or got it later, oldest first.
   focusedSince(after: number): Element[];
@@ -91,7 +94,7 @@ declare global {
 // it must not use anything from outside its own braces, except the page
 // helpers, which the same init script installs first.
 function pageRecorder(): PageRecorder {
-  const { selector, deepFocus, visuallyHidden, offScreen, hostOf } = globalThis.__wardA11y;
+  const { selector, visuallyHidden, offScreen, hostOf } = globalThis.__wardA11y;
   type Politeness = "polite" | "assertive";
   interface Region {
     born: number;
@@ -100,6 +103,8 @@ function pageRecorder(): PageRecorder {
     // It had text when it came with the page or became a region.
     startedFilled: boolean;
     // It came into the page as a filled node.
+    filled: boolean;
+    // The same, and the text is its own.
     inserted: boolean;
     announced: number;
     text: string;
@@ -302,7 +307,15 @@ function pageRecorder(): PageRecorder {
   const INTERACTIVE =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable="true"]';
 
-  function record(el: Element, region: Region, added: string, wasHidden: boolean): void {
+  // text is what the region says: all of it, or its own words when a region
+  // inside it says the rest.
+  function record(
+    el: Element,
+    region: Region,
+    added: string,
+    wasHidden: boolean,
+    text = region.text,
+  ): void {
     const explicit = el.getAttribute("aria-atomic");
     const role = roleOf(el);
     log.push({
@@ -310,7 +323,7 @@ function pageRecorder(): PageRecorder {
       channel: "region",
       politeness: region.politeness,
       target: nameOf(el),
-      text: region.text,
+      text,
       added,
       born: region.born,
       prefilled: region.startedFilled && region.announced === 0,
@@ -329,17 +342,28 @@ function pageRecorder(): PageRecorder {
     region.announced++;
   }
 
-  // Whether a region held text before a batch: a part that nothing in it wrote.
-  function heldText(region: Element, records: MutationRecord[]): boolean {
+  // Whether a node, or something it sits in, is one of these.
+  function under(node: Node, set: Set<Node>): boolean {
+    for (let up: Node | null = node; up; up = flatParent(up)) if (set.has(up)) return true;
+    return false;
+  }
+
+  // Whether an element held text before a batch: a part the batch did not
+  // write, or one it took out or wrote over.
+  function heldText(el: Element, records: MutationRecord[]): boolean {
     const wrote = new Set<Node>();
-    for (const { type, target, addedNodes } of records) {
-      if (type === "characterData") wrote.add(target);
+    for (const { type, target, oldValue, addedNodes, removedNodes } of records) {
+      const mine = under(target, new Set([el]));
+      if (type === "characterData") {
+        if (mine && !under(target, wrote) && (oldValue ?? "").trim() !== "") return true;
+        wrote.add(target);
+      }
+      for (const node of removedNodes) {
+        if (mine && !wrote.has(node) && spoken(node, false).trim() !== "") return true;
+      }
       for (const node of addedNodes) wrote.add(node);
     }
-    return [...partsOf(region)].some((part) => {
-      for (let up: Node | null = part; up; up = flatParent(up)) if (wrote.has(up)) return false;
-      return true;
-    });
+    return [...partsOf(el)].some((part) => !under(part, wrote));
   }
 
   // records: the batch that made an element of the page a region.
@@ -364,7 +388,8 @@ function pageRecorder(): PageRecorder {
       parent,
       parts: partsOf(el),
       politeness: live,
-      startedFilled: !inserted && (records ? heldText(el, records) : text !== ""),
+      startedFilled: !inserted && text !== "" && (!records || heldText(el, records)),
+      filled: inserted && text !== "",
       inserted: inserted && own !== "",
       announced: 0,
       text,
@@ -389,7 +414,7 @@ function pageRecorder(): PageRecorder {
       }
       regions.delete(el);
       const { politeness, id, parent } = region;
-      if (!el.isConnected && !region.inserted) left.push({ seq, politeness, id, parent });
+      if (!el.isConnected && !region.filled) left.push({ seq, politeness, id, parent });
     }
     for (const { target, attributeName } of records) {
       if (attributeName !== "open" || !(target instanceof HTMLDialogElement)) continue;
@@ -403,14 +428,17 @@ function pageRecorder(): PageRecorder {
       if (region) written.set(region, (written.get(region) ?? new Set()).add(node));
     };
     const fresh = new Set<Element>();
+    // An element of the page that became a region comes first, so a text
+    // written before the role in the same task is a change in it. One that
+    // came in with this batch is found below, with its text.
+    const came = new Set(records.flatMap((change) => [...change.addedNodes]));
+    for (const { target, attributeName } of records) {
+      if (attributeName !== "role" && attributeName !== "aria-live") continue;
+      if (!(target instanceof Element) || !target.isConnected) continue;
+      if (!regions.has(target) && !under(target, came)) register(target, false, records);
+    }
     for (const change of records) {
-      if (!change.target.isConnected) continue;
-      if (change.type === "attributes") {
-        const el = change.target as Element;
-        const named = change.attributeName === "role" || change.attributeName === "aria-live";
-        if (named && !regions.has(el)) register(el, false, records);
-        continue;
-      }
+      if (!change.target.isConnected || change.type === "attributes") continue;
       if (change.type === "characterData") {
         write(regionOf(change.target), change.target);
         continue;
@@ -433,7 +461,10 @@ function pageRecorder(): PageRecorder {
           if (!region) continue;
           fresh.add(el);
           if (known) region.inserted = false;
-          else if (region.inserted) record(el, region, textOf(el, true), false);
+          else if (region.inserted) {
+            const own = textOf(el, true);
+            record(el, region, own, false, own);
+          }
         }
       }
     }
@@ -469,19 +500,19 @@ function pageRecorder(): PageRecorder {
         // It was filled while hidden, or it always was, and shows now. A
         // modal that closes gives back a text that was there before it
         // opened, and that is no message.
-        record(el, region, own, true);
+        record(el, region, own, true, own);
       }
     }
   }
 
   const observer = new MutationObserver(batch);
   const watch = (root: Document | ShadowRoot): void => {
-    // The window hears no focus that moves between two elements of one root.
-    if (root instanceof ShadowRoot) root.addEventListener("focus", onFocus, true);
+    if (root instanceof ShadowRoot) hear(root);
     observer.observe(root, {
       subtree: true,
       childList: true,
       characterData: true,
+      characterDataOldValue: true,
       attributes: true,
       attributeFilter: [
         "role",
@@ -578,17 +609,34 @@ function pageRecorder(): PageRecorder {
   // The clock at each click and key press of a person, or of the test.
   const inputs: number[] = [];
   let pressed: EventTarget[] = [];
-  for (const type of ["pointerdown", "keydown"]) {
-    addEventListener(
-      type,
-      (event) => {
-        if (!event.isTrusted) return;
-        inputs.push(seq);
-        pressed = type === "pointerdown" ? event.composedPath() : [];
-      },
-      true,
-    );
+  // One event passes the window first and then every root on its way. A
+  // closed root tells only its own listener what is inside, and a focus that
+  // moves between two elements of one root never reaches the window.
+  let lastInput: Event | null = null;
+  let lastFocus: Event | null = null;
+  function onInput(event: Event): void {
+    if (!event.isTrusted) return;
+    if (event !== lastInput) {
+      inputs.push(seq);
+      pressed = [];
+    }
+    lastInput = event;
+    if (event.type === "pointerdown") pressed.push(...event.composedPath());
   }
+  function onFocus(event: Event): void {
+    const [el] = event.composedPath();
+    if (!(el instanceof Element)) return;
+    if (event === lastFocus) focused.pop();
+    else seq++;
+    lastFocus = event;
+    focused.push({ seq, el, held: false, clicked: pressed.includes(el) });
+  }
+  function hear(from: Window | ShadowRoot): void {
+    from.addEventListener("pointerdown", onInput, true);
+    from.addEventListener("focus", onFocus, true);
+  }
+  hear(window);
+  addEventListener("keydown", onInput, true);
   // The browser moves focus while the button is down. Focus a click handler
   // moves comes after it is up.
   addEventListener(
@@ -602,25 +650,9 @@ function pageRecorder(): PageRecorder {
   const marks = new Map<number, Element | null>();
   // The elements on the page at each mark.
   const present = new Map<number, WeakSet<Element>>();
-  // One event passes the window and every root on its way.
-  let lastFocus: Event | null = null;
-  function onFocus(event: Event): void {
-    if (event === lastFocus) return;
-    lastFocus = event;
-    const [target] = event.composedPath();
-    if (!(target instanceof Element)) return;
-    let el = target;
-    // Focus in a closed root is on its host, as deepFocus() reads it.
-    for (let up: Element | null = target; up; ) {
-      const root: Node = up.getRootNode();
-      up = root instanceof ShadowRoot ? root.host : null;
-      if (up && !up.shadowRoot) el = up;
-    }
-    focused.push({ seq: ++seq, el, held: false, clicked: pressed.includes(el) });
-  }
-  addEventListener("focus", onFocus, true);
   const focusedNow = (): Element | null => {
-    const el = deepFocus();
+    let el = document.activeElement;
+    for (let inner = el; inner; inner = rootOf(inner)?.activeElement ?? null) el = inner;
     return el === document.body || el === document.documentElement ? null : el;
   };
 
@@ -724,7 +756,12 @@ function pageRecorder(): PageRecorder {
     const before = marks.get(after) ?? null;
     const move = focused.findLast((one) => one.seq > after && !one.held && one.el === el);
     // A dialog reads its name and text when focus comes into it from outside.
-    const dialog = el.closest('dialog, [role="dialog"], [role="alertdialog"]');
+    const dialogOf = (one: Element): Element | null => {
+      if (one.matches('dialog, [role="dialog"], [role="alertdialog"]')) return one;
+      const up = flatParent(one);
+      return up && dialogOf(up);
+    };
+    const dialog = dialogOf(el);
     const entered = move && dialog && !holds(dialog, before) && !move.clicked;
     // What names or describes an element is read with it, also when hidden.
     const namesOf = (one: Element): string[] => {
@@ -762,6 +799,7 @@ function pageRecorder(): PageRecorder {
     },
     shows,
     focusSays,
+    focus: focusedNow,
     focusNow,
     focusedSince,
     find: (css) => everything(document).filter((el) => el.matches(css)),
