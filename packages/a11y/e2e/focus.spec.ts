@@ -250,7 +250,7 @@ test("a field that draws an error line on blur is still caret-only, though the s
 test("the first read keeps blur and focus from the page: a field that shows focus never runs its blur handler", async ({
   page,
 }) => {
-  await open(page, "/focus/second-read/guarded");
+  await open(page, "/focus/not-visible/guarded");
   const blurs: unknown[] = [];
   await walkPage(page, "/fixture", [
     async (one, stop) => {
@@ -265,16 +265,16 @@ test("the first read keeps blur and focus from the page: a field that shows focu
 test("a ring a script adds on focus and removes on blur is a focus style, with and without forced colors", async ({
   page,
 }) => {
-  await open(page, "/focus/second-read/delegated");
+  await open(page, "/focus/not-visible/delegated");
   expect(await compared(page)).toEqual([]);
-  await open(page, "/focus/second-read/delegated");
+  await open(page, "/focus/not-visible/delegated");
   expect(await comparedForced(page)).toEqual([]);
 });
 
 test("listeners on focus and blur that draw nothing leave the button focus/not-visible", async ({
   page,
 }) => {
-  await open(page, "/focus/second-read/invisible");
+  await open(page, "/focus/not-visible/invisible");
   expect(await compared(page)).toEqual(["focus/not-visible #js"]);
 });
 
@@ -298,7 +298,7 @@ for (const [name, path, target] of [
   test(`a page that ${name} on blur gets no finding, one log line and a changed page`, async ({
     page,
   }) => {
-    await open(page, `/focus/second-read/${path}`);
+    await open(page, `/focus/not-visible/${path}`);
     let lost = 0;
     const found: Finding[] = [];
     let stops: string[] = [];
@@ -319,7 +319,7 @@ for (const [name, path, target] of [
 }
 
 test("the keyboard group marks the page changed when a blur took focus away", async ({ page }) => {
-  await open(page, "/focus/second-read/removes");
+  await open(page, "/focus/not-visible/removes");
   const context: CheckContext = { ...ctx(), primary: false };
   await logged(async () => {
     expect(await checkKeyboard(page, context)).toEqual([]);
@@ -330,7 +330,7 @@ test("the keyboard group marks the page changed when a blur took focus away", as
 test("a field that selects its own text on focus and has no focus style is caret-only", async ({
   page,
 }) => {
-  await open(page, "/focus/second-read/selects");
+  await open(page, "/focus/not-visible/selects");
   expect(await compared(page)).toEqual(["focus/caret-only #code", "focus/caret-only #mail"]);
 });
 
