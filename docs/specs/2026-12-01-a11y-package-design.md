@@ -294,8 +294,8 @@ presses Escape, and starts over if that closed it. With no native modal open, a 
 stop 0 and has not started over yet does so once, with no key pressed: an `aria-modal` that traps
 nothing, last in the source, would otherwise end the walk with the page never met. Escape or an
 arrow key may change the page on
-purpose (a dialog closes, a widget moves), so when the walk pressed anything but Tab, the route test
-loads the route again before the next walk and the next group, and they see the page as it loads:
+purpose (a dialog closes, a widget moves), so when the walk pressed anything but Tab or started
+over, the route test loads the route again before the next walk and the next group, and they see the page as it loads:
 the forced-colors walk compares the dialog's buttons, and layout measures them. The keyboard group
 counts the tab stops around its own resize to 320 px, on a page no walk changed in between, so a
 menu that stays in its narrow form is still named.
