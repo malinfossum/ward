@@ -17,4 +17,14 @@ export interface CheckContext {
   // walk when the last one set changedPage, so every walk starts on the
   // page as it loads.
   reload?: () => Promise<void>;
+  // Set by the keyboard group in the primary theme: the tab stops right
+  // before and right after its resize to 320 px, on a page no walk changed on
+  // purpose in between. The route test names that resize with them, also
+  // when the group changed the page and the route is loaded again after it
+  // (stress test B7).
+  resized?: { before: number; after: number };
+  // Set by the route test when it has a timeout: when it started
+  // (Date.now()) and the timeout in ms. The keyboard group stops with a cause
+  // before that runs out (stress test B2).
+  budget?: { started: number; timeout: number };
 }

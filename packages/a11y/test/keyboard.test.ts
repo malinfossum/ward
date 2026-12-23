@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  budgetHook,
   keyboardRules,
+  mergeWidths,
   outOfOrder,
   type Stop,
   stepOf,
+  TIME_MARGIN,
   type Walk,
   type WalkEvent,
   walkFindings,
 } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import type { Box } from "../src/inpage.ts";
+import { finding, RunError } from "../src/rules.ts";
 
 const box = (x: number, y: number, width = 100, height = 20): Box => ({ x, y, width, height });
 
@@ -291,4 +295,39 @@ test("order skips stop 0, fixed stops, stops with no box, and the stop after a r
     one.index === 0 ? { ...one, previousBox: left } : one,
   );
   assert.equal(walkFindings(walkOf(zero), "/").filter((found) => found.target === "#s0").length, 0);
+});
+
+test("one finding per rule and element across both widths, naming the widths it failed at", () => {
+  const trap = (message: string) => finding("keyboard/trap", "/", "#editor", message);
+  const order = finding("keyboard/order", "/", "#s2", "Out of order.");
+  const cover = finding("focus/obscured", "/", "#save", "Covered.");
+  const merged = mergeWidths([trap("Stuck."), order], [trap("Stuck at 320."), cover]);
+  assert.deepEqual(
+    merged.map((found) => [found.rule, found.target, found.message]),
+    [
+      ["keyboard/trap", "#editor", "Stuck. (at 1280 px and at 320 px)"],
+      ["keyboard/order", "#s2", "Out of order."],
+      ["focus/obscured", "#save", "Covered. (at 320 px)"],
+    ],
+  );
+});
+
+// Stress test B2: a long page ends with a cause, not Playwright's timeout.
+test("the time budget lets a walk go on until the test's timeout less the margin, then stops it with a cause", async () => {
+  const budget = { started: 1000, timeout: 120_000 };
+  const last = budget.started + budget.timeout - TIME_MARGIN;
+  // The hook reads no page, so none is passed.
+  assert.deepEqual(await budgetHook("/a", budget, () => last)(null as never, stop(40)), []);
+  await assert.rejects(
+    budgetHook("/a", budget, () => last + 1)(null as never, stop(40)),
+    (error) => {
+      assert.ok(error instanceof RunError);
+      assert.equal(error.rule, "suite/walk-limit");
+      assert.match(
+        error.message,
+        /^suite\/walk-limit: \/a: the keyboard check had walked 40 stops in this pass after 105\.0 s/,
+      );
+      return true;
+    },
+  );
 });

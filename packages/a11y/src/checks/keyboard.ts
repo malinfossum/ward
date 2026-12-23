@@ -10,7 +10,7 @@ import {
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
 import { compareHook, forcedColorsHook, hiddenBy, SAMPLES, withForcedColors } from "./focus.ts";
-import { settle, VIEWPORT } from "./layout.ts";
+import { atViewport, NARROW, settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
 // The most key presses one walk makes before it stops with suite/walk-limit.
@@ -381,7 +381,8 @@ async function walkFrom(
 
 // Walks the page with the Tab key from where focus is now, or from the top
 // when nothing has focus. Puts back the scroll position it found and leaves
-// no element focused. Throws suite/walk-limit after WALK_LIMIT presses.
+// no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
+// does not settle: the keyboard group settles once after its last pass.
 export async function walkPage(
   page: Page,
   where: string,
@@ -410,7 +411,6 @@ export async function walkPage(
         },
         { left: x, top: y },
       );
-      await settle(page);
     },
   );
   return { walk, findings };
@@ -610,7 +610,8 @@ async function stillOn(page: Page, path: string): Promise<boolean> {
 // page changed: when the tab stops differ after the restore, the probe sets
 // ctx.changedPage and the route test loads the route again.
 // A hash router that reads every hash as a route still sees the #id once,
-// on Enter: a known limit.
+// on Enter: a known limit. It does not settle: the forced-colors walk comes
+// next, after a reload when the page changed, and settles first.
 export async function skipLinkFindings(
   page: Page,
   walk: Walk,
@@ -713,7 +714,6 @@ export async function skipLinkFindings(
         (document.activeElement as HTMLElement | null)?.blur();
         scrollTo(x, y);
       }, before);
-      await settle(page);
     },
   );
   if (landed.left) {
@@ -815,6 +815,65 @@ function logJumps(walk: Walk, where: string): void {
   }
 }
 
+// One finding per rule and element across the walks at 1280 px and at 320
+// px. An element that fails a rule at both widths is one finding whose
+// message names both; one that fails it at 320 px alone names that width.
+export function mergeWidths(wide: Finding[], narrow: Finding[]): Finding[] {
+  return mergePasses(wide, narrow, "(at 1280 px and at 320 px)", "(at 320 px)");
+}
+
+// The time the walks leave for the rest of the route test: layout, forms,
+// the last count and the report. Plan 2's slowest route test took 9.1 s on
+// ubuntu-latest.
+export const TIME_MARGIN = 15_000;
+
+// Stops the keyboard group with a cause before the route test runs out of
+// time (stress test B2). Before the other hooks of each stop it compares the
+// time since the route test started with its timeout less TIME_MARGIN, and
+// past it throws suite/walk-limit naming the route, the stops this walk
+// reached and the seconds spent. A run error cannot be listed in the
+// baseline, as a timeout cannot, but it says why.
+export function budgetHook(
+  where: string,
+  budget: { started: number; timeout: number },
+  now: () => number = Date.now,
+): StopHook {
+  return async (_page, stop) => {
+    const spent = now() - budget.started;
+    if (spent <= budget.timeout - TIME_MARGIN) return [];
+    throw new RunError(
+      "suite/walk-limit",
+      oneLine(
+        `${where}: the keyboard check had walked ${plural(stop.index, "stop")} in this pass after ${(spent / 1000).toFixed(1)} s, which leaves less than ${TIME_MARGIN / 1000} s of the ${budget.timeout / 1000} s test timeout for the checks after it, so it stopped here. A stop that shows no focus takes two or three more pairs of captures than one that does: give links and buttons a :focus-visible outline, or split a page this long.`,
+      ),
+    );
+  };
+}
+
+// The tab stops of the page now.
+async function stopsNow(page: Page): Promise<number> {
+  return (await readPage(page, pageState)).stops;
+}
+
+// The tab stops right before and right after the resize to 320 px, from
+// before, counted before the walk there, and the count now. When that walk
+// changed the page on purpose (an escape key closed a dialog), the two mix
+// its change with the resize's, so the route is loaded again and resized to
+// 320 px and back once more with no walk (stress test B7). A test that calls
+// the group directly sets no reload, and the resize runs on the page as it is.
+async function resizeCounts(
+  page: Page,
+  ctx: CheckContext,
+  narrow: Walk,
+  before: number,
+): Promise<{ before: number; after: number }> {
+  if (!changedBy(narrow)) return { before, after: await stopsNow(page) };
+  await ctx.reload?.();
+  const again = await stopsNow(page);
+  await atViewport(page, NARROW, async () => undefined);
+  return { before: again, after: await stopsNow(page) };
+}
+
 // Whether a walk pressed a key other than Tab: an escape key, a jump or a
 // restart may have closed a dialog or moved a widget.
 function changedBy(walk: Walk): boolean {
@@ -851,28 +910,53 @@ async function stillHelped(page: Page): Promise<boolean> {
 
 // The keyboard group. In every theme: the walk at 1280 px with the pixel
 // compare and the obscured read at each stop. In the primary theme, after
-// it: the skip-link probe, and a second walk at 1280 px in forced colors with
-// the forced-colors compare, on the route loaded again when the page
-// changed, whose own walk findings repeat the first walk's and are left out.
+// it: the skip-link probe; a second walk at 1280 px in forced colors with the
+// forced-colors compare, whose own walk findings repeat the first walk's and
+// are left out; and a walk at 320 px with every walk rule and the obscured
+// read, but no pixel compare, whose resize the group counts around itself
+// for the route test. Each walk after the first starts on the route loaded
+// again when the page changed on purpose, and with a budget every walk
+// stops with a cause before the test runs out of time. The page is back at
+// the size it had when this returns. It settles once per change of the
+// page, not once per pass: withForcedColors() settles after it turns forced
+// colors on and off, and atViewport() after each resize, so the walks and
+// the skip-link probe put back focus and the scroll and leave the settle to
+// the step after them.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
+  const guard = ctx.budget ? [budgetHook(ctx.where, ctx.budget)] : [];
   const { walk, findings } = await walkPage(page, ctx.where, [
+    ...guard,
     compareHook(ctx.where),
     obscuredHook(ctx.where),
   ]);
   markChanged(walk, ctx);
   logJumps(walk, ctx.where);
   const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
-  if (!ctx.primary) return wide;
+  if (!ctx.primary) {
+    // The one settle after the walk put back focus and the scroll.
+    await settle(page);
+    return wide;
+  }
   const skip = await skipLinkFindings(page, walk, ctx);
   if (!(await stillHelped(page))) return [...wide, ...skip];
   await freshPage(ctx);
   const forced = await withForcedColors(page, () =>
-    walkPage(page, ctx.where, [forcedColorsHook(ctx.where)]),
+    walkPage(page, ctx.where, [...guard, forcedColorsHook(ctx.where)]),
   );
   markChanged(forced.walk, ctx);
-  return mergePasses(
-    [...wide, ...skip],
-    oncePerElement(forced.findings),
-    "(with and without forced colors)",
+  await freshPage(ctx);
+  const before = await stopsNow(page);
+  const narrow = await atViewport(page, NARROW, () =>
+    walkPage(page, ctx.where, [...guard, obscuredHook(ctx.where)]),
+  );
+  markChanged(narrow.walk, ctx);
+  ctx.resized = await resizeCounts(page, ctx, narrow.walk, before);
+  return mergeWidths(
+    mergePasses(
+      [...wide, ...skip],
+      oncePerElement(forced.findings),
+      "(with and without forced colors)",
+    ),
+    [...oncePerElement(narrow.findings), ...walkFindings(narrow.walk, ctx.where)],
   );
 }

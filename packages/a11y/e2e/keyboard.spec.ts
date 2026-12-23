@@ -755,3 +755,35 @@ test("a skip link that a base element sends to another path is a finding, and th
   expect(findings[0]?.message).toMatch(/A <base href> element/);
   await assertOnRoute(page, "/keyboard/skip-link/base", "keyboard");
 });
+
+test("a trap at 1280 px and at 320 px is one finding that names both widths", async ({ page }) => {
+  await open(page, "/keyboard/trap/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/trap", "#editor"],
+  ]);
+  expect(findings[0]?.message).toMatch(/ \(at 1280 px and at 320 px\)$/);
+});
+
+test("fixed content that covers a stop at 320 px only is a finding that names that width", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/pass");
+  // A bar that shows on narrow screens only, over the top of the page.
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>#bar { display: none; position: fixed; inset: 0 0 auto 0; height: 200px; background: #000; } @media (max-width: 767px) { #bar { display: block; } }</style>",
+    );
+    document.body.insertAdjacentHTML("beforeend", '<div id="bar">Meny</div>');
+  });
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/obscured", "#save"],
+    ["focus/obscured", "#guide"],
+  ]);
+  for (const found of findings) expect(found.message).toMatch(/ \(at 320 px\)$/);
+  // The walk at 320 px runs in the primary theme only, and the size is back.
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+  expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
+});

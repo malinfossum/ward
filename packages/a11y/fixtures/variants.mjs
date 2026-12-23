@@ -108,9 +108,9 @@ const RESPONSIVE_DEBOUNCED = page({
 });
 
 // A header that swaps its links for a menu button the first time the screen
-// is narrow and never swaps back. The layout checks resize the page and put
-// the size back, and the route ends with fewer tab stops than it started
-// with. That is the resize, not a page that was still loading.
+// is narrow and never swaps back. The keyboard walk at 320 px is the first
+// resize, and the route ends with fewer tab stops than it started with. That
+// is the keyboard group's resize, not a page that was still loading.
 const RESIZE_STICKS = page({
   title: "Forside",
   head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
@@ -119,6 +119,41 @@ const RESIZE_STICKS = page({
     <script>
       matchMedia("(max-width: 767px)").addEventListener("change", (event) => {
         if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
+      });
+    </script>`,
+});
+
+// The cookie dialog of MODAL_AT_LOAD over the header of RESIZE_STICKS
+// (stress test B7). Every walk closes the dialog with Escape, so the route is
+// loaded again after each one, and the keyboard group's own count around its
+// resize must still name the header that stays in its narrow form.
+const MODAL_RESIZE_STICKS = page({
+  title: "Forside",
+  head: `${THEME}<style>header a, header button { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+  body: `<header id="top"><a href="/">Forside</a> <a href="/about">Om</a> <a href="/en/">English</a></header>
+    <div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
+      <p id="consent-title">Vi bruker informasjonskapsler.</p>
+      <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
+      <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
+    </div>
+    <main><h1>Forside</h1><p>Tekst.</p></main>
+    <script>
+      matchMedia("(max-width: 767px)").addEventListener("change", (event) => {
+        if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
+      });
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          consent.remove();
+          return;
+        }
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        const at = choices.indexOf(document.activeElement);
+        const step = event.shiftKey ? -1 : 1;
+        choices[(at + step + choices.length) % choices.length].focus();
       });
     </script>`,
 });
@@ -776,9 +811,9 @@ defineSuite((title, body) =>
     files: { "site/index.html": RESIZE_STICKS },
     exit: 1,
     output: [
-      /suite\/not-ready: \/ had 3 tab stops before the package resized it to 320 and 640 px and 1 after it put the size back/,
+      /suite\/not-ready: \/ had 3 tab stops before the keyboard check resized it to 320 px and 1 after it put the size back/,
     ],
-    absent: [/Add a ready selector/],
+    absent: [/when its checks started/, /before the layout check/],
   },
   {
     name: "redirect-during-walk",
@@ -819,5 +854,16 @@ defineSuite((title, body) =>
     exit: 0,
     output: [/\b10 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
+  },
+  {
+    // 5 tab stops at load: the header's three links and the dialog's two
+    // buttons. After the resize the header holds one button: 3.
+    name: "modal-resize-sticks",
+    files: { "site/index.html": MODAL_RESIZE_STICKS },
+    exit: 1,
+    output: [
+      /suite\/not-ready: \/ had 5 tab stops before the keyboard check resized it to 320 px and 3 after it put the size back/,
+    ],
+    absent: [/when its checks started/, /before the layout check/, /keyboard\/trap/],
   },
 ];

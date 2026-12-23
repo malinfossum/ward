@@ -465,15 +465,21 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
   const spaced = await withTextSpacing(page, read);
   const wideTargets = await page.evaluate(measureTargets);
   const wideOverlaps = await page.evaluate(findOverlaps);
-  const narrow = await atViewport(page, NARROW, async () => ({
-    facts: await page.evaluate(() => {
-      const helpers = globalThis.__wardA11y;
-      return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
-    }),
-    targets: await page.evaluate(measureTargets),
-    overlaps: await page.evaluate(findOverlaps),
-  }));
-  const zoomed = await atViewport(page, ZOOM, read);
+  // From 320 px straight to 640 x 360 and back to the size the page had, so
+  // the page settles at 1280 px once and not between the two reads.
+  const { narrow, zoomed } = await atViewport(page, NARROW, async () => {
+    const narrow = {
+      facts: await page.evaluate(() => {
+        const helpers = globalThis.__wardA11y;
+        return { clips: helpers.clippedNow(), ...helpers.overflowRoots() };
+      }),
+      targets: await page.evaluate(measureTargets),
+      overlaps: await page.evaluate(findOverlaps),
+    };
+    await page.setViewportSize(ZOOM);
+    await settle(page);
+    return { narrow, zoomed: await read() };
+  });
   return [
     ...reflowFindings(ctx.where, narrow.facts),
     ...spacingFindings(ctx.where, spaced),

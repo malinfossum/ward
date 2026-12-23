@@ -5,7 +5,7 @@ import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
 import { checkForms } from "./checks/forms.ts";
 import { checkKeyboard, keyboardRules } from "./checks/keyboard.ts";
-import { checkLayout } from "./checks/layout.ts";
+import { checkLayout, NARROW, ZOOM } from "./checks/layout.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
@@ -32,10 +32,12 @@ export interface Check {
   // its tab stops for the last time before the first such group, so a defect
   // the group reports never turns into a run error that cannot be listed.
   changesPage?: boolean;
-  // True for a group that resizes the page and puts the size back. The route
-  // test counts its tab stops right before it, so a page that does not come
-  // back from the resize is told apart from a page that was still loading.
-  resizes?: boolean;
+  // The widths a group resizes the page to and puts the size back from, in
+  // the primary theme (the only theme where either group resizes). The route
+  // test counts its tab stops right before and after it, so a page that does
+  // not come back from a resize is told apart from a page that was still
+  // loading.
+  resizes?: readonly number[];
   run(page: Page, ctx: CheckContext): Promise<Finding[]>;
 }
 
@@ -124,8 +126,19 @@ const CHECKS: Check[] = [
     rules: AXE_RULES.map((id) => `axe/${id}`),
     run: (page, ctx) => checkAxe(page, ctx),
   },
-  { name: "keyboard", everyTheme: true, rules: keyboardRules, run: checkKeyboard },
-  { name: "layout", everyTheme: false, resizes: true, run: checkLayout },
+  {
+    name: "keyboard",
+    everyTheme: true,
+    resizes: [NARROW.width],
+    rules: keyboardRules,
+    run: checkKeyboard,
+  },
+  {
+    name: "layout",
+    everyTheme: false,
+    resizes: [NARROW.width, ZOOM.width],
+    run: checkLayout,
+  },
   { name: "forms", everyTheme: false, changesPage: true, run: checkForms },
 ];
 
@@ -207,31 +220,42 @@ export async function waitUntilReady(
   return (await readPage(page, pageState)).stops;
 }
 
+// The tab stops right before and right after a group that resized the page
+// and put the size back, with the widths it resized to.
+export interface Resize {
+  group: string;
+  widths: readonly number[];
+  before: number;
+  after: number;
+}
+
 // One Varde route showed 23 tab stops when it hydrated and 118 once its data
 // arrived, and two reads during that fetch both said 23. So the stops are
-// counted once more when the checks are done. resize holds the counts right
-// before and right after the layout checks resized the page and put it back:
-// when the start still held before and the count moved across them, the
-// change came with the resize, and a ready selector would not help. A change
-// that first shows after them keeps the ready advice.
+// counted once more when the checks are done. resizes holds the counts
+// around each group that resized the page, in the order they ran. The first
+// one whose count moved across it is named when the count still held at its
+// start: the change came with that resize, or with content that was still
+// loading and landed while it ran, and the message names both. A change that
+// first shows outside every resize keeps the ready advice alone.
 export async function assertStillReady(
   page: Page,
   stops: number,
   route: string,
   hasReady = false,
-  resize?: { before: number; after: number },
+  resizes: readonly Resize[] = [],
 ): Promise<void> {
   const now = (await readPage(page, pageState)).stops;
   if (now === stops) return;
-  if (resize !== undefined && resize.before === stops && resize.after !== resize.before) {
-    throw new RunError(
-      "suite/not-ready",
-      `${oneLine(route)} had ${stops} tab stops before the package resized it to 320 and 640 px and ${resize.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form.`,
-    );
-  }
   const advice = hasReady
     ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
     : "Add a ready selector for this route in playwright.a11y.config.ts.";
+  const moved = resizes.find((one) => one.after !== one.before);
+  if (moved !== undefined && moved.before === stops) {
+    throw new RunError(
+      "suite/not-ready",
+      `${oneLine(route)} had ${stops} tab stops before the ${moved.group} check resized it to ${moved.widths.join(" and ")} px and ${moved.after} after it put the size back, so the page did not return to its tab stops. Check what the page changes on a resize and does not change back, such as a menu that stays in its narrow form. If content that was still loading landed meanwhile instead: ${advice}`,
+    );
+  }
   throw new RunError(
     "suite/not-ready",
     `${oneLine(route)} had ${stops} tab stops when its checks started and ${now} when they ended, so they ran on a page that was still loading. ${advice}`,
@@ -271,6 +295,8 @@ async function checkRoute(
   guarded: boolean,
 ): Promise<void> {
   const options = getRunOptions();
+  // When the route test started, for the keyboard group's time budget.
+  const started = Date.now();
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
   const { configDir, project, where, repeat } = at;
@@ -366,7 +392,17 @@ async function checkRoute(
     stops = await load();
     ctx.changedPage = false;
   };
-  const ctx: CheckContext = { where, lang, theme: meta.theme, primary: meta.primary, reload };
+  const ctx: CheckContext = {
+    where,
+    lang,
+    theme: meta.theme,
+    primary: meta.primary,
+    reload,
+    // The test's timeout less what the fixtures took before this line is
+    // what the checks have; TIME_MARGIN covers both that and the groups
+    // after the keyboard group.
+    ...(testInfo.timeout > 0 ? { budget: { started, timeout: testInfo.timeout } } : {}),
+  };
   const findings = await checkMain(page, ctx);
   const ran = ["structure/main"];
   const hasReady = readyFor(options, route) !== undefined;
@@ -374,15 +410,17 @@ async function checkRoute(
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
   let counted = false;
-  let resize: { before: number; after: number } | undefined;
+  const resized: Resize[] = [];
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       if (check.changesPage && !counted) {
-        await assertStillReady(page, stops, route, hasReady, resize);
+        await assertStillReady(page, stops, route, hasReady, resized);
         counted = true;
       }
-      const before = check.resizes ? (await readPage(page, pageState)).stops : undefined;
+      const widths = meta.primary ? (check.resizes ?? []) : [];
+      const before = widths.length > 0 ? (await readPage(page, pageState)).stops : undefined;
+      ctx.resized = undefined;
       // A client redirect that lands while a group reads the page breaks the
       // read. The route then fails on its URL, in my words, naming the group.
       const found = await runCheck(check, page, ctx, shown).catch(async (error: unknown) => {
@@ -391,13 +429,23 @@ async function checkRoute(
       });
       await assertOnRoute(page, where, check.name);
       findings.push(...found);
-      if (before !== undefined) resize = { before, after: (await readPage(page, pageState)).stops };
+      // The tab stops around a group that resized the page. The keyboard
+      // group counts around its own resize and hands the pair over, since
+      // its walks may change the page on purpose (stress test B7); for
+      // layout the counts around the whole group are the pair. The pair is
+      // kept also when the group changed the page and the route is loaded
+      // again below: a page that does not come back from the resize must
+      // still be named.
+      if (before !== undefined) {
+        const pair = ctx.resized ?? { before, after: (await readPage(page, pageState)).stops };
+        resized.push({ group: check.name, widths, ...pair });
+      }
       if (ctx.changedPage) await reload();
       ran.push(...rulesFor(check, ctx));
     }
   }
   const title = await readPage(page, () => document.title);
-  if (!counted) await assertStillReady(page, stops, route, hasReady, resize);
+  if (!counted) await assertStillReady(page, stops, route, hasReady, resized);
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }
