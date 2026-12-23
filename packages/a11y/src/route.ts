@@ -142,6 +142,9 @@ const CHECKS: Check[] = [
 
 const READY_TIMEOUT = 15_000;
 const READY_GAP = 500;
+// How old the last load is, in ms, when its tab stops are counted for the
+// last time. Content that lands later than this passes unseen.
+const LAST_COUNT_AGE = 5000;
 
 function notFoundError(route: string, selector: string): RunError {
   return new RunError(
@@ -350,7 +353,7 @@ async function checkRoute(
   // URL in its theme, installs the page helpers and returns its tab stops.
   // The storage and the animation recorder above are init scripts, so they
   // run again on every load. The route test loads the route here, and again
-  // after a walk or a group that changed the page.
+  // before every keyboard walk and after a group that changed the page.
   const load = async (): Promise<number> => {
     const response = await page.goto(route);
     const status = response?.status();
@@ -415,8 +418,10 @@ async function checkRoute(
   // script does that on the route itself: it would run again when the page
   // sends itself on, and wipe what the first document saved.
   const reload = async (): Promise<void> => {
-    await assertOnRoute(page, where, running);
-    if (!ctx.changedPage) await assertStillReady(page, stops, route, hasReady, resized);
+    if (!ctx.changedPage) {
+      await assertOnRoute(page, where, running);
+      await assertStillReady(page, stops, route, hasReady, resized);
+    }
     await page.goto("about:blank");
     await page.context().setStorageState(stored);
     await openEmpty(page);
@@ -444,12 +449,20 @@ async function checkRoute(
   // The last count of tab stops comes before the first group that may leave
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
+  // Each load lives for one walk or a few groups, too short to show content
+  // that lands late, so in the primary theme the last one is left open until
+  // it is LAST_COUNT_AGE old. The other themes show the same content.
+  const lastCount = async (): Promise<void> => {
+    const age = await readPage(page, () => performance.now());
+    if (meta.primary && age < LAST_COUNT_AGE) await page.waitForTimeout(LAST_COUNT_AGE - age);
+    await assertStillReady(page, stops, route, hasReady, resized);
+  };
   let counted = false;
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
       if (check.changesPage && !counted) {
-        await assertStillReady(page, stops, route, hasReady, resized);
+        await lastCount();
         counted = true;
       }
       const widths = meta.primary ? (check.resizes ?? []) : [];
@@ -480,7 +493,7 @@ async function checkRoute(
     }
   }
   const title = await readPage(page, () => document.title);
-  if (!counted) await assertStillReady(page, stops, route, hasReady, resized);
+  if (!counted) await lastCount();
   if (routeOfUrl(page.url()) !== where) {
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }

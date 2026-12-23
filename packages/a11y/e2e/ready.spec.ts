@@ -302,6 +302,28 @@ test("a router that leaves the URL during a walk fails the route, though the rou
   expect(String(failure)).toContain("ended on /om while the keyboard check ran.");
 });
 
+test("a dialog whose Escape changes the path is a change the walk made, and the route is loaded again", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  await page.addInitScript(() => {
+    addEventListener("keydown", (event) => {
+      if (event.key === "Escape") history.pushState(null, "", "/om");
+    });
+  });
+  const failure = await routeRun(page, testInfo, "/keyboard/trap/pass");
+  expect(String(failure)).not.toContain("ended on");
+  expect(page.url()).toContain("/keyboard/trap/pass");
+});
+
+test("content that lands 4 s after the load is suite/not-ready, though no walk takes that long", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const failure = await routeRun(page, testInfo, "/keyboard/focus-dropped/late?after=4000");
+  expect((failure as RunError).rule).toBe("suite/not-ready");
+});
+
 // Chromium gives an editor with no tabindex a tabIndex of -1, and Tab reaches it.
 test("an editor with no tabindex counts as a tab stop, and one with tabindex -1 does not", async ({
   page,
@@ -314,8 +336,11 @@ test("an editor with no tabindex counts as a tab stop, and one with tabindex -1 
     }, html);
   await add('<div contenteditable="true">Hei</div>');
   expect(await stopsNow(page)).toBe(stops + 1);
+  // A tabindex that is no number counts as none.
+  await add('<div contenteditable="true" tabindex="">Hei</div>');
+  expect(await stopsNow(page)).toBe(stops + 2);
   await add('<div contenteditable="true" tabindex="-1">Hei</div>');
-  expect(await stopsNow(page)).toBe(stops + 1);
+  expect(await stopsNow(page)).toBe(stops + 2);
 });
 
 // The route test hands its timeout to the keyboard group, which stops with a

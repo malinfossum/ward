@@ -271,20 +271,23 @@ async function walkFrom(
   // element again, on every jump. So is one that sends focus back into the
   // set or to another stop the walk has met, such as the sentinel after a
   // widget. One that lets go of focus as it arrives is a dropped focus, as it
-  // is under Tab, and the jump goes on to the next. The elements are listed
-  // before the first try, since a page may replace one when it gets focus,
-  // and nothing follows an element that is gone. The guard runs before each
+  // is under Tab, and the jump goes on to the next. What follows is read again
+  // after each try, since a page may render it again when an element gets
+  // focus. Nothing follows an element that was itself replaced, and then the
+  // jump goes on with the elements read before it. The guard runs before each
   // try, since a page can hold thousands of elements that refuse focus. False
   // when there is none.
   const jump = async (set: Stop[]): Promise<boolean> => {
     const ids = set.map((stop) => stop.id);
     const from = set.at(-1);
     if (from === undefined) return false;
-    const following = await page.evaluate(
-      (id) => globalThis.__wardA11y.followingInDom(id),
-      from.id,
-    );
-    for (const to of following) {
+    const after = (one: number): Promise<number[] | null> =>
+      page.evaluate((id) => globalThis.__wardA11y.followingInDom(id), one);
+    let following = (await after(from.id)) ?? [];
+    for (;;) {
+      const [to, ...rest] = following;
+      if (to === undefined) return false;
+      following = rest;
       if (ids.includes(to)) continue;
       if (guard) findings.push(...(await guard(page, from)));
       const tried = await page.evaluate(
@@ -303,6 +306,7 @@ async function walkFrom(
         },
         { id: to, before: from.id },
       );
+      following = (await after(to)) ?? rest;
       if (tried === null) continue;
       const { stop: read, focused } = tried;
       if (read.kind === "body") {
@@ -316,7 +320,6 @@ async function walkFrom(
       await add(read);
       return true;
     }
-    return false;
   };
 
   // Stuck or cycling is not yet a trap: WCAG 2.1.2 lets a component keep
@@ -662,7 +665,7 @@ async function stillOn(page: Page, path: string): Promise<boolean> {
 // ctx.changedPage and the route test loads the route again.
 // A hash router that reads every hash as a route still sees the #id once,
 // on Enter: a known limit. It does not settle: the forced-colors walk comes
-// next, after a reload when the page changed, and settles first.
+// next, after a reload, and settles first.
 export async function skipLinkFindings(
   page: Page,
   walk: Walk,
@@ -1047,10 +1050,23 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
   // changed its tab stops, the page also has to show that they stand still
   // without it. A test that calls the group directly sets no reload, and its
   // walks go on from the page as it is.
+  // A load may take all the time the guard at each stop leaves for the checks
+  // after this group, so the time the last one took must be there first.
   let proven = false;
+  let took = 0;
   const fresh = async (last?: CountedWalk): Promise<void> => {
     if (!ctx.reload) return;
+    const began = Date.now();
+    if (ctx.budget && began + took > ctx.budget.started + ctx.budget.timeout - TIME_MARGIN) {
+      throw new RunError(
+        "suite/walk-limit",
+        oneLine(
+          `${ctx.where} took ${(took / 1000).toFixed(1)} s to load, and the ${ctx.budget.timeout / 1000} s test timeout leaves no time to load it again for the next keyboard walk. Split a page this long, or find out what makes it slow to load.`,
+        ),
+      );
+    }
     await ctx.reload();
+    took = Date.now() - began;
     if (!last || proven || steered(last.walk) || !changedBy(last)) return;
     await assertLoaded(page, ctx, first.before, last);
     proven = true;

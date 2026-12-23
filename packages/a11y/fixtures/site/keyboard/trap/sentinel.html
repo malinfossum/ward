@@ -21,10 +21,15 @@
     <script>
       // The span after the widget sends focus back to its first button.
       // Shift+Tab leaves the widget. With ?replaces a new span takes its place
-      // each time, as when a framework renders the widget again.
+      // each time, as when a framework renders the widget again. With ?renders
+      // the link after it is a new one each time.
       const watch = (sentinel) =>
         sentinel.addEventListener("focus", () => {
           document.querySelector("#first").focus();
+          if (location.search === "?renders") {
+            const after = document.querySelector("#after");
+            after.replaceWith(after.cloneNode(true));
+          }
           if (location.search !== "?replaces") return;
           const next = sentinel.cloneNode();
           sentinel.replaceWith(next);

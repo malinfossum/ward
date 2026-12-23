@@ -105,7 +105,7 @@ export interface Cover {
 export interface PageHelpers {
   readStop(previous?: number): StopRead;
   keyPrevented(): boolean;
-  followingInDom(after: number): number[];
+  followingInDom(after: number): number[] | null;
   coverOf(): Cover;
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
@@ -1041,10 +1041,10 @@ function pageHelpers(): PageHelpers {
   // The serial ids of the elements after the element with the serial id
   // `after`, in document order and not inside it, that Tab could reach:
   // rendered, enabled, not inert and not taken out of the order. The jump
-  // finds out which one takes focus.
-  function followingInDom(after: number): number[] {
+  // finds out which one takes focus. Null when that element is gone.
+  function followingInDom(after: number): number[] | null {
     const from = byId(after);
-    if (!from) return [];
+    if (!from) return null;
     return [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
       .filter(
         (el) =>
@@ -1231,9 +1231,11 @@ export function pageState(): { hasMain: boolean; stops: number } {
     'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]',
   );
   for (const el of candidates) {
-    // tabIndex counts only where the attribute sets it, as in passedBy() in
-    // the page helpers: Chromium gives an editor with no tabindex a -1.
-    if ((el.hasAttribute("tabindex") && el.tabIndex < 0) || el.matches(":disabled")) continue;
+    // tabIndex counts only where the attribute holds a number, as in
+    // passedBy() in the page helpers: Chromium gives an editor with no
+    // tabindex a -1.
+    const given = /^\s*[-+]?\d/.test(el.getAttribute("tabindex") ?? "");
+    if ((given && el.tabIndex < 0) || el.matches(":disabled")) continue;
     if (el.checkVisibility({ visibilityProperty: true })) stops++;
   }
   return { hasMain, stops };

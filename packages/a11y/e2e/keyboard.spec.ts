@@ -260,6 +260,27 @@ test("a change the test timeout leaves no time to prove stops the group with a c
   );
 });
 
+test("a load the test timeout leaves no time for stops the group with a cause", async ({
+  page,
+}) => {
+  const at = "/keyboard/focus-dropped/pass";
+  await open(page, at);
+  const { context, loads } = reloading(page, at, 2500);
+  const { reload } = context;
+  const budget = { started: Date.now(), timeout: 60_000 };
+  context.budget = budget;
+  // The first load took 2.5 s. The first walk has 2.6 s and ends before that,
+  // and what is left is too short for one more load.
+  context.reload = async () => {
+    await reload?.();
+    budget.started = Date.now() - (budget.timeout - TIME_MARGIN - 2600);
+  };
+  await expect(checkKeyboard(page, context)).rejects.toThrow(
+    /suite\/walk-limit: \/fixture took \d\.\d s to load, and the 60 s test timeout leaves no time to load it again/,
+  );
+  expect(loads()).toBe(1);
+});
+
 // Stress test A7: the button blurs itself in its focus handler, so the read
 // after Tab sees <body>. The finding names the button, not the link before.
 test("an element that blurs itself as Tab reaches it gets the focus-dropped finding", async ({
@@ -607,12 +628,17 @@ test("a jump that a sentinel sends back into the component goes on past it", asy
   expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
 });
 
-test("a jump goes on past a sentinel that is replaced as it sends focus back", async ({ page }) => {
-  await open(page, "/keyboard/trap/sentinel?replaces");
-  const { stops, walk } = await walkOn(page);
-  expect(stops).toEqual(["1 #before", "2 #first", "3 #last", "4 #after"]);
-  expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
-});
+for (const [what, query] of [
+  ["is replaced", "replaces"],
+  ["has what follows it rendered again", "renders"],
+]) {
+  test(`a jump goes on past a sentinel that ${what} as it sends focus back`, async ({ page }) => {
+    await open(page, `/keyboard/trap/sentinel?${query}`);
+    const { stops, walk } = await walkOn(page);
+    expect(stops).toEqual(["1 #before", "2 #first", "3 #last", "4 #after"]);
+    expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
+  });
+}
 
 test("an element that lets go of focus on a jump is a dropped focus and no stop, and the jump goes on", async ({
   page,

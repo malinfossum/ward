@@ -302,8 +302,11 @@ nothing, last in the source, would otherwise end the walk with the page never me
 **Every walk starts on a new load.** The route is loaded again before each walk, always, so no walk
 sees what the groups or the walk before it did: the forced-colors walk compares the buttons of a
 dialog the first walk closed. Before a page is left, its URL and its tab stops must be what they
-were when it loaded, unless a group changed it, so a new load never hides a redirect or late
-content. The storage goes back to what the first load started with: cookies, `localStorage` and
+were when it loaded, unless a group changed it, so a new load does not hide a redirect or late
+content. In the primary theme the last load is left open until it is 5 s old before its tab stops
+are counted for the last time, since no load lives longer than a walk or a few groups. Known limit:
+content that lands later than that passes unseen on a page the walks are done with sooner, and such
+a route needs a `ready` selector. The storage goes back to what the first load started with: cookies, `localStorage` and
 IndexedDB, and `sessionStorage` through an empty document of the same origin before the route
 opens. No script does that on the route itself, where it would run again when a page sends its
 first visit back to itself.
