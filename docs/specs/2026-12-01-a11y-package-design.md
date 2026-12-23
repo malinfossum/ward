@@ -288,7 +288,12 @@ The jump is written to the test's log.
 of a set holding stop 0 starts the walk over from the top of the page, and so does Escape that
 drops focus to `<body>` (with `hasFocus()` true) from a set inside an open modal. That is a
 restart, not `keyboard/focus-dropped`. Escape that drops focus from any other set is
-`keyboard/focus-dropped` on the set's first stop. Escape or an arrow key may change the page on
+`keyboard/focus-dropped` on the set's first stop. Tab can also leave the page from inside the
+modal. With a native modal (`showModal()`) still open, the page behind it is inert, so the walk
+presses Escape, and starts over if that closed it. With no native modal open, a walk that began at
+stop 0 and has not started over yet does so once, with no key pressed: an `aria-modal` that traps
+nothing, last in the source, would otherwise end the walk with the page never met. Escape or an
+arrow key may change the page on
 purpose (a dialog closes, a widget moves), so when the walk pressed anything but Tab, the route test
 loads the route again before the next walk and the next group, and they see the page as it loads:
 the forced-colors walk compares the dialog's buttons, and layout measures them. The keyboard group
@@ -317,11 +322,11 @@ is inside is not checked (see "does not test"), and a frame that never lets go e
 | `keyboard/invisible-stop` | house rule | the focused element renders no box |
 | `keyboard/hidden-attribute` | house rule | the focused element or an ancestor has `hidden`, overridden by an author `display` rule |
 | `keyboard/skip-link` | house rule | the first stop links to an in-page target that is missing, or the Tab after Enter lands on a stop before the target |
-| `focus/not-visible` | WCAG 2.4.7 | no pixel of the viewport differs between the focused and the blurred capture (not a text field) |
-| `focus/faint` | house rule | something changes, but under the pixel threshold or only farther than 32 px from the element |
+| `focus/not-visible` | WCAG 2.4.7 | no pixel of the viewport differs between the blurred and the focused capture, with the page's own handlers run (not a text field) |
+| `focus/faint` | house rule | something changes, but under the pixel threshold or only farther than 32 px from the element, or a stop covered in part, under the threshold |
 | `focus/caret-only` | house rule | a text field (an input that takes text, a `textarea` or a `contenteditable` element) shows no change besides the caret |
-| `focus/forced-colors` | house rule | no visible change in forced colors, the element's own border left out |
-| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content with an opaque background covers every sample point of the focused element |
+| `focus/forced-colors` | house rule | no visible change in forced colors, the element's own border left out when it draws no outline |
+| `focus/obscured` | WCAG 2.4.11 | fixed or sticky content with a background color with alpha 1 covers every sample point of the focused element |
 | `focus/partly-obscured` | house rule | it covers some sample points, or covers all of them with a see-through layer (my bar is 2.4.12) |
 | `keyboard/order` | warning | a stop sits clearly above or before the previous one on screen, as defined under "Order" below |
 
@@ -340,9 +345,9 @@ Why three of these are house rules and not WCAG:
 **The skip-link probe** runs once, after the walk at 1280 px in the primary theme, and only when the
 first stop is a link whose `href` is `#id` and an element with that id exists. It presses Enter,
 then Tab, then puts the hash back with `history.replaceState` and the scroll position back, so a
-hash router never sees a navigation. A skip link whose Enter loads another document (a `<base
-href>` turns `#main` into a link to another path) fails `keyboard/skip-link`, and the route fails
-on its URL. `replaceState` does not reset `:target`, so when the tab stops differ after the probe
+hash router never sees a navigation. A skip link that a `<base href>` points at another path fails
+`keyboard/skip-link` before Enter is pressed. One whose handler loads another document on Enter
+fails the route on its URL. `replaceState` does not reset `:target`, so when the tab stops differ after the probe
 (a `#nav` link that opens a `:target` menu), the route test loads the route again before the next
 check.
 
@@ -355,8 +360,9 @@ jump, a restart or an escape key are skipped.
 **The focus compare** (spike: 732 tab stops on Varde, three runs, the same 4 flags each time, all one
 real defect):
 
-- Press Tab, capture, `el.blur()`, capture, `el.focus({ preventScroll: true })`. Scroll position was
-  unchanged on all 732 stops.
+- A stop is read up to two times. The first read: press Tab, capture, `el.blur()`, capture,
+  `el.focus({ preventScroll: true })`. Scroll position was unchanged on all 732 stops. A count of 30
+  changed pixels or more passes the stop, and the page's own handlers never ran.
 - Captures are `page.screenshot({ clip })` around the element with a margin. `locator.screenshot()`
   saw 0 pixels of a 2 px outline.
 - Settings that removed false results: animations disabled, caret hidden, the mouse never moved, the
@@ -364,20 +370,29 @@ real defect):
   or `number` field has a selection nothing can collapse, so its content box, inside the border and
   the padding, is left out of the count.
 - The blur and the focus act on the element that holds focus, followed into open shadow roots: on a
-  component without `delegatesFocus`, `host.focus()` gives focus to nothing. While a pair of
-  captures runs, a capture listener on `window` keeps `blur`, `focusout`, `focus` and `focusin` from
-  the page, so a check that draws an error line on blur is not taken for a focus style.
-- A stop is flagged under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
+  component without `delegatesFocus`, `host.focus()` gives focus to nothing. During the first read,
+  a capture listener on `window` keeps `blur`, `focusout`, `focus` and `focusin` from the page, so
+  nothing a handler draws counts there.
+- The second read runs only when the first count is under 30, and lets the page's handlers run,
+  since a ring that a script adds on focus and removes on blur (the way React delegates `onFocus`
+  and `onBlur`) stays on through the first one. Its order is: blur, one macrotask, capture blurred,
+  `el.focus({ preventScroll: true })`, one macrotask, capture focused. Its count decides. Blurred
+  comes first on purpose: an error line that a page draws on blur is then in both captures and is
+  not taken for a focus style. A selection that a handler made on focus is collapsed before the
+  focused capture. When focus does not come back to the same element (the page removed it or moved
+  focus), the pair is no evidence: the stop gets no finding, one line in the test's log names the
+  route and the element, and the route is loaded again before the next walk or check.
+- A stop is flagged when the deciding count is under 30 changed pixels. Caret noise measured 16 to 19 and the faintest real
   indicator 120 on Windows. On `ubuntu-latest` the faintest real indicator changed 98 pixels (a
   link underline), and a text field with the caret hidden changed 0. Forced colors overrides
-  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px and
-  widens to 32 px when the count is 0, for rings with a large offset.
+  `caret-color`, so there a text field changes 15 to 19 pixels, all caret. The margin is 8 px. The
+  second read takes 32 px when the first count was 0, for rings with a large offset.
 - Nothing is compared against a stored image. Both captures come from the same run on the same
   machine, so font rendering on the CI runner cannot break it.
 - A ring under roughly 1.3:1 contrast reads as no change at the compare threshold and fails as
   `focus/faint`. Underline-only passes.
-- A flagged stop gets one more pair of captures, of the whole viewport, compared exactly with no
-  threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
+- A flagged stop gets one more pair of captures, of the whole viewport, in the second read's order
+  and compared exactly with no threshold. No differing pixel anywhere is `focus/not-visible`, the WCAG 2.4.7 failure. Any
   difference makes it `focus/faint`. The build fails either way. The second compare only decides
   which label is true. It can: on `ubuntu-latest`, 2,400 capture pairs of pages where nothing
   changed (600 of them whole-viewport on Varde) were identical pixel for pixel. A faint ring that
@@ -408,7 +423,11 @@ loaded again when the first walk changed the page; the obscured read does not ru
 with `elementFromPoint`. Testing the center alone fails elements that are partly covered, which AA
 allows. `elementFromPoint` returns a transparent layer the same as a solid one, and WCAG 2.4.11 is
 about content that hides the element, so the WCAG label needs a background color with alpha 1 on
-the covering element or one of its ancestors up to the fixed or sticky box. A background image
+the covering element or one of its ancestors up to the fixed or sticky box, on an element whose own
+box holds the point. A pseudo-element hit-tests as its owner, so a fade drawn below a sticky header
+would otherwise count the header's color. Open shadow roots are followed, both to what is on top at
+a point and up from it, so a banner that a web component draws inside its own root counts. A closed
+root is not seen. A background image
 alone does not earn it: a fade such as `linear-gradient(transparent, #fff)` lets most of the
 element show, so all nine points under an image are `focus/partly-obscured`. On `ubuntu-latest` a
 button under a solid fixed bar read 9 of 9 samples covered with an opaque cover, and under a
@@ -817,7 +836,10 @@ only, and the docs say so.
   since the forced-colors walk reports its compare alone and leaves the walk rules to the first walk;
   controls that work only
   with a pointer; whether focus order is logical; focus moved by a handler that waits longer than a
-  `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; color as the only
+  `setTimeout(0)`; non-text contrast, the contrast of the focus ring included; a field with no
+  focus style of its own that draws an error on blur and clears it on focus, which passes the focus
+  compare; content that covers a focused element while ignoring the pointer
+  (`pointer-events: none`), or from inside a closed shadow root; color as the only
   signal; whether alt text says the right thing; drag without a single-pointer alternative;
   single-key shortcuts; selected states in forced colors; repeated entry; time limits; the language
   switch while the page is open (`structure/lang` reads the attribute at load); routes in the
@@ -843,7 +865,9 @@ Checked on npm 30.11.2026 and again 03.12.2026, when the plan pinned them.
 | `pixelmatch` | 8.0.0 |
 | `pngjs` | 7.0.0 |
 
-The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Windows.
+The spikes ran on Playwright 1.65.1 with Chromium 159 headless, Node 26, on Windows. The numbers
+measured on `ubuntu-latest` come from run 49273628962, on Playwright 1.65.2, and from the package's
+own runs after it.
 
 `pngjs` 7.0.0 is from 20.02.2023 and still the latest version, which is past my three-year mark
 for a dependency. I accept it: `pixelmatch` 8.0.0 depends on it anyway, and it only decodes
