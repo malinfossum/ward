@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><p id="note"></p><button id="go" type="button">Lagre</button></main>
+    <script>
+      if (location.search !== "") document.querySelector("#note").textContent = "Lagret";
+      document.querySelector("#go").addEventListener("click", () => {
+        location.search = "?lagret";
+      });
+    </script>
+  </body>
+</html>

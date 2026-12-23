@@ -101,6 +101,49 @@ export const RULES = {
     label: "house",
     title: "No focused element is partly covered by fixed or sticky content",
   },
+  "focus/on-body": { label: "house", title: "Focus is on an element when a scenario step ends" },
+  "announce/missing": {
+    label: "wcag",
+    criterion: "4.1.3",
+    title: "A status message the page shows is announced",
+  },
+  "announce/silent": { label: "house", title: "Every action has an audible result" },
+  "announce/unexpected": {
+    label: "house",
+    title: "Nothing is announced that is no status message",
+  },
+  "announce/repeated": { label: "house", title: "A message is announced once" },
+  "announce/region-late": { label: "house", title: "A live region is there before it is used" },
+  "announce/region-prefilled": {
+    label: "house",
+    title: "A live region is empty before its first message",
+  },
+  "announce/region-hidden": {
+    label: "house",
+    title: "A live region is exposed, and the same node, when its message comes",
+  },
+  "announce/rich-content": { label: "house", title: "A live region holds text only" },
+  "announce/too-long": { label: "house", title: "A message is at most 150 characters" },
+  "announce/assertive": {
+    label: "house",
+    title: "Only a message that must interrupt is assertive",
+  },
+  "announce/alert-injected": {
+    label: "warning",
+    title: "An alert comes into the page with its text already in it",
+  },
+  "announce/aria-extras": {
+    label: "warning",
+    title: "A live region uses aria-atomic, aria-busy or aria-relevant",
+  },
+  "announce/alert-plus-live": {
+    label: "warning",
+    title: 'role="alert" and aria-live sit on one element',
+  },
+  "announce/partial": {
+    label: "warning",
+    title: "A screen reader may read only the part of the message that changed",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;
@@ -167,3 +210,12 @@ export function oneLine(text: string): string {
 // Rules that need every route, so they are decided after the run and not by
 // one route test.
 export const WHOLE_RUN_RULES: readonly string[] = ["structure/title-duplicate"];
+
+// Rules only a scenario's helpers report. A route test never runs them, so a
+// baseline entry that lists one on a route covers nothing.
+export const SCENARIO_RULES: readonly string[] = Object.keys(RULES).filter(
+  (rule) =>
+    /^(?:announce|dialog|route)\//.test(rule) ||
+    rule.startsWith("forms/error-") ||
+    rule === "focus/on-body",
+);

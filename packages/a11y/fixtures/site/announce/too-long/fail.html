@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button">Lagre</button></main>
+    <div id="status" role="status"></div>
+    <script>
+      const status = document.querySelector("#status");
+      document.querySelector("#go").addEventListener("click", () => {
+        status.textContent = "a".repeat(151);
+      });
+    </script>
+  </body>
+</html>

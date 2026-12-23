@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button" aria-expanded="false">Vis mer</button><p id="more" hidden>Mer tekst.</p></main>
+    <div id="status" role="status"></div>
+    <script>
+      const go = document.querySelector("#go");
+      const status = document.querySelector("#status");
+      addEventListener("load", () => {
+        setTimeout(() => {
+          status.textContent = "Lastet";
+        }, 0);
+      });
+      // A class on a filled region is no announcement, and neither is clearing it.
+      go.addEventListener("click", () => {
+        go.setAttribute("aria-expanded", "true");
+        document.querySelector("#more").hidden = false;
+        status.className = "seen";
+        setTimeout(() => {
+          status.textContent = "";
+        }, 50);
+      });
+    </script>
+  </body>
+</html>

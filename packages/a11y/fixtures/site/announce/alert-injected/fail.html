@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button">Lagre</button></main>
+    <script>
+      document.querySelector("#go").addEventListener("click", () => {
+        document.body.insertAdjacentHTML("beforeend", '<div id="alert" role="alert">Lagret</div>');
+      });
+    </script>
+  </body>
+</html>
