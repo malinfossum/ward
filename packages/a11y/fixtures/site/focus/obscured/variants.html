@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, the kinds of cover</title>
+    <style>
+      body { margin: 0; }
+      #sticky { position: sticky; top: 0; height: 100px; z-index: 2; }
+      #fixed { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; z-index: 2; }
+      .cover { height: 100%; box-sizing: border-box; padding: 12px 24px; color: #111; }
+      main { position: relative; height: 3000px; }
+      #under-sticky { position: absolute; top: 340px; left: 200px; }
+      #under-fixed { position: absolute; top: 950px; left: 200px; }
+      /* The kinds of cover, as the spike measured them. */
+      [data-v="solid"] .cover { background-color: #d0d4dc; }
+      [data-v="see-through"] .cover { background-color: rgba(208, 212, 220, 0.5); }
+      [data-v="image"] .cover { background-image: linear-gradient(#d0d4dc, #d0d4dc); }
+      /* A fade over the bottom of the page: an image that lets most of it show. */
+      [data-v="fade"] .cover { background-image: linear-gradient(transparent, #d0d4dc); }
+      [data-v="blur"] .cover { backdrop-filter: blur(8px); }
+      [data-v="faded"] .cover { background-color: #d0d4dc; opacity: 0.6; }
+      [data-v="ancestor"] #sticky, [data-v="ancestor"] #fixed { background-color: #d0d4dc; }
+    </style>
+  </head>
+  <body>
+    <header id="sticky"><div class="cover">Toppen</div></header>
+    <main>
+      <h1>Dekning</h1>
+      <button id="under-sticky" type="button">Under toppen</button>
+      <button id="under-fixed" type="button">Under banneret</button>
+    </main>
+    <div id="fixed" role="region" aria-label="Informasjonskapsler"><div class="cover">Banner</div></div>
+  </body>
+</html>

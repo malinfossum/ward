@@ -7,7 +7,7 @@ import {
   insideBand,
   withForcedColors,
 } from "../src/checks/focus.ts";
-import { checkKeyboard, walkPage } from "../src/checks/keyboard.ts";
+import { checkKeyboard, obscuredHook, walkPage } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
 import type { Finding } from "../src/rules.ts";
@@ -38,7 +38,14 @@ async function compared(page: Page): Promise<string[]> {
   return findings.map((found: Finding) => `${found.rule} ${found.target}`);
 }
 
-const RULES_HERE = ["focus/not-visible", "focus/faint", "focus/caret-only", "focus/forced-colors"];
+const RULES_HERE = [
+  "focus/not-visible",
+  "focus/faint",
+  "focus/caret-only",
+  "focus/forced-colors",
+  "focus/obscured",
+  "focus/partly-obscured",
+];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -405,4 +412,153 @@ test("a capture in forced colors throws when the sentinel shows they did not hol
     return changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
   }).catch((error: Error) => error.message);
   expect(failure).toMatch(/forced colors did not hold for a capture/);
+});
+
+test("a link under a solid cookie banner is WCAG 2.4.11, named with the banner, and the compare leaves it alone", async ({
+  page,
+}) => {
+  await open(page, "/focus/obscured/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.criterion, found.target])).toEqual(
+    [["focus/obscured", "wcag", "2.4.11", "#first"]],
+  );
+  expect(findings[0]?.message).toMatch(
+    /^This link is hidden behind #cookies, which is fixed or sticky, when it has focus: all 9 points/,
+  );
+});
+
+test("a link under a see-through banner is the house rule", async ({ page }) => {
+  await open(page, "/focus/partly-obscured/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["focus/partly-obscured", "house", "#first"],
+  ]);
+  expect(findings[0]?.message).toContain(
+    "all 9 points of it are under a layer with no solid background color",
+  );
+});
+
+test("a solid bar over half a button is partly-obscured, with the points it covers", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    const rect = document.querySelector("#save")?.getBoundingClientRect();
+    if (!rect) return;
+    const bar = document.createElement("div");
+    bar.id = "bar";
+    bar.style.cssText = `position: fixed; left: 0; right: 0; top: 0; height: ${rect.top + rect.height / 2 + 1}px; background: #000`;
+    document.body.append(bar);
+  });
+  const { findings } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/partly-obscured", "#save"],
+  ]);
+  expect(findings[0]?.message).toContain("6 of 9 points of it are covered");
+});
+
+// Stress test B5: an image alone never earns the WCAG label, since a fade
+// lets most of the element show.
+test("the opaque rule: a background color with alpha 1 up to the fixed or sticky box, with nothing faded, and never an image alone", async ({
+  page,
+}) => {
+  const kinds = ["solid", "see-through", "image", "fade", "blur", "faded", "ancestor", "clear"];
+  const read: string[] = [];
+  for (const kind of kinds) {
+    for (const target of ["#under-sticky", "#under-fixed"]) {
+      await open(page, "/focus/obscured/variants");
+      const cover = await page.evaluate(
+        ({ kind, target }) => {
+          document.body.dataset.v = kind;
+          scrollTo(0, 400);
+          document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+          return globalThis.__wardA11y.coverOf();
+        },
+        { kind, target },
+      );
+      read.push(`${kind} ${target} ${cover.covered} ${cover.opaque}`);
+    }
+  }
+  expect(read).toEqual([
+    "solid #under-sticky 9 true",
+    "solid #under-fixed 9 true",
+    "see-through #under-sticky 9 false",
+    "see-through #under-fixed 9 false",
+    "image #under-sticky 9 false",
+    "image #under-fixed 9 false",
+    "fade #under-sticky 9 false",
+    "fade #under-fixed 9 false",
+    "blur #under-sticky 9 false",
+    "blur #under-fixed 9 false",
+    "faded #under-sticky 9 false",
+    "faded #under-fixed 9 false",
+    "ancestor #under-sticky 9 true",
+    "ancestor #under-fixed 9 true",
+    "clear #under-sticky 9 false",
+    "clear #under-fixed 9 false",
+  ]);
+});
+
+test("a forward walk never leaves a stop under a sticky header: Chromium scrolls the next stop up from below", async ({
+  page,
+}) => {
+  await open(page, "/focus/obscured/pass");
+  await page.evaluate(() => {
+    document.querySelector("#cookies")?.remove();
+    document.body.insertAdjacentHTML(
+      "afterbegin",
+      '<header style="position: sticky; top: 0; height: 100px; background: #d0d4dc">Toppen</header>',
+    );
+    const main = document.querySelector("main");
+    for (let n = 1; n <= 30; n++) {
+      main?.insertAdjacentHTML(
+        "beforeend",
+        `<p style="margin: 0; height: 60px"><a href="/${n}">Lenke ${n}</a></p>`,
+      );
+    }
+  });
+  const { walk, findings } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(walk.stops.length).toBe(32);
+  expect(findings).toEqual([]);
+});
+
+// Stress test B1: the points are the inner button's, and the hit test leaves
+// out the host, which elementFromPoint returns for a point inside the root.
+test("a component whose focus sits inside an open shadow root is obscured under the banner, after the compare", async ({
+  page,
+}) => {
+  await open(page, "/focus/obscured/shadow");
+  const { findings } = await walkPage(page, "/fixture", [
+    compareHook("/fixture"),
+    obscuredHook("/fixture"),
+  ]);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/obscured", "#ring"],
+  ]);
+});
+
+// Stress test B4: a partly covered stop is compared with the cover left out,
+// so a missing indicator stays a finding nobody can list away as a cover.
+test("a button partly under a fixed chat button is compared outside it: focus/faint naming the cover, never not-visible", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/fail");
+  // A 60 x 60 chat button fixed over the top left corner of #save.
+  await page.evaluate(() => {
+    const rect = document.querySelector("#save")?.getBoundingClientRect();
+    if (!rect) return;
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<button id="chat" type="button" aria-label="Chat" style="position: fixed; left: ${rect.left - 30}px; top: ${rect.top - 30}px; width: 60px; height: 60px">?</button>`,
+    );
+  });
+  const { findings } = await walkPage(page, "/fixture", [
+    compareHook("/fixture"),
+    obscuredHook("/fixture"),
+  ]);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/faint", "#save"],
+    ["focus/partly-obscured", "#save"],
+  ]);
+  expect(findings[0]?.message).toMatch(/^When this button takes focus, .* outside #chat/);
 });

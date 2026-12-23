@@ -92,6 +92,15 @@ export const RULES = {
     title: "A text field shows more than the caret when it has focus",
   },
   "focus/forced-colors": { label: "house", title: "Focus stays visible in forced colors" },
+  "focus/obscured": {
+    label: "wcag",
+    criterion: "2.4.11",
+    title: "No focused element is hidden behind fixed or sticky content",
+  },
+  "focus/partly-obscured": {
+    label: "house",
+    title: "No focused element is partly covered by fixed or sticky content",
+  },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

@@ -84,10 +84,25 @@ export interface Focused {
   role: string;
 }
 
+// What fixed or sticky content covers of the focused element, read at nine
+// sample points.
+export interface Cover {
+  // How many of the nine points it covers.
+  covered: number;
+  // Every covered point is under content that hides what is beneath it.
+  opaque: boolean;
+  // selector() of the first fixed or sticky box that covers a point.
+  by: string | null;
+  // The boxes of the fixed or sticky boxes that cover a point, in whole
+  // pixels rounded outward: the compare leaves them out of its count.
+  areas: Box[];
+}
+
 export interface PageHelpers {
   readStop(previous?: number): StopRead;
   keyPrevented(): boolean;
   nextInDomOrder(after: number): number | null;
+  coverOf(): Cover;
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
@@ -976,10 +991,92 @@ function pageHelpers(): PageHelpers {
     return null;
   }
 
+  // How much a computed color lets through: the alpha after a slash, the
+  // fourth part of rgba(), 0 for transparent, and 1 for anything else.
+  function alphaOf(color: string): number {
+    if (color === "transparent") return 0;
+    const slash = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+    if (slash) return Number(slash[1]) / (slash[2] ? 100 : 1);
+    const parts = color.match(/^rgba\(([^)]*)\)$/)?.[1]?.split(",") ?? [];
+    return parts.length === 4 ? Number(parts[3]) : 1;
+  }
+
+  // The fixed or sticky box an element sits in: itself or its nearest
+  // ancestor with that position. Null when there is none.
+  function pinnedBox(el: Element): Element | null {
+    for (let up: Element | null = el; up; up = up.parentElement) {
+      const { position } = getComputedStyle(up);
+      if (position === "fixed" || position === "sticky") return up;
+    }
+    return null;
+  }
+
+  // Whether the content from a covering element up to its fixed or sticky
+  // box hides what is under it: a background color with alpha 1 on the way,
+  // and an opacity of 1 all along. A see-through color, a backdrop blur and
+  // a faded layer let the element show through (spike M4: 14 of 14 predicted
+  // on ubuntu-latest). A background image alone does not count: a fade such
+  // as linear-gradient(transparent, #fff) lets most of the element show, so
+  // the WCAG label would be a guess (stress test B5).
+  function hides(hit: Element, box: Element): boolean {
+    let solid = false;
+    for (let up: Element | null = hit; up; up = up.parentElement) {
+      const style = getComputedStyle(up);
+      if (Number(style.opacity) < 1) return false;
+      if (alphaOf(style.backgroundColor) === 1) solid = true;
+      if (up === box) break;
+    }
+    return solid;
+  }
+
+  // The nine sample points of the focused element (its corners 1 px in, the
+  // midpoints of its edges, its center) read with elementFromPoint. A point
+  // is covered when what is on top there is fixed or sticky content outside
+  // the element's own fixed or sticky box: a header, a banner, a chat button.
+  // The points are the element deepFocus() finds; the hit test sees the page
+  // as the document does, where a point inside a shadow root hits its host,
+  // so document.activeElement is what must not count as a cover (stress test
+  // B1). Content that ignores the pointer (pointer-events: none) is not seen:
+  // a known limit.
+  function coverOf(): Cover {
+    const none: Cover = { covered: 0, opaque: false, by: null, areas: [] };
+    const top = document.activeElement;
+    const el = deepFocus();
+    if (!top || !el || top === document.body) return none;
+    const box = boxOf(el);
+    if (!box) return none;
+    const xs = [box.x + 1, box.x + box.width / 2, box.x + box.width - 1];
+    const ys = [box.y + 1, box.y + box.height / 2, box.y + box.height - 1];
+    let covered = 0;
+    let opaque = true;
+    const pins: Element[] = [];
+    for (const y of ys) {
+      for (const x of xs) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit === top || top.contains(hit) || hit === placed(top)) continue;
+        const pin = pinnedBox(hit);
+        if (!pin || pin.contains(top)) continue;
+        covered++;
+        if (!pins.includes(pin)) pins.push(pin);
+        if (!hides(hit, pin)) opaque = false;
+      }
+    }
+    const first = pins[0];
+    if (covered === 0 || first === undefined) return none;
+    const areas = pins.map((pin) => {
+      const rect = pin.getBoundingClientRect();
+      const x = Math.floor(rect.left);
+      const y = Math.floor(rect.top);
+      return { x, y, width: Math.ceil(rect.right) - x, height: Math.ceil(rect.bottom) - y };
+    });
+    return { covered, opaque, by: selector(first), areas };
+  }
+
   return {
     readStop,
     keyPrevented,
     nextInDomOrder,
+    coverOf,
     lastFocus,
     byId,
     deepFocus,

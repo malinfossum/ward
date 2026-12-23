@@ -9,7 +9,7 @@ import {
   type StopRead,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
-import { compareHook, forcedColorsHook, withForcedColors } from "./focus.ts";
+import { compareHook, forcedColorsHook, hiddenBy, SAMPLES, withForcedColors } from "./focus.ts";
 import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -529,6 +529,43 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
   return [...out.values()];
 }
 
+// Fixed or sticky content over the focused element, read at nine points.
+// All nine under a background color with alpha 1 is WCAG 2.4.11. Some of
+// them, or all nine under a layer with no solid background color, is my
+// house rule: 2.4.11 only asks that part of the element shows, and 2.4.12 is
+// my bar.
+export function obscuredHook(where: string): StopHook {
+  return async (page, stop) => {
+    if (stop.kind !== "element" || stop.box === null) return [];
+    const cover = await page.evaluate(() => globalThis.__wardA11y.coverOf());
+    if (cover.covered === 0) return [];
+    const by = cover.by ?? "fixed content";
+    const fix = `Set scroll-padding on the page as tall as ${by}, so the browser scrolls focus clear of it, or keep ${by} out of the way.`;
+    if (hiddenBy(cover)) {
+      return [
+        finding(
+          "focus/obscured",
+          where,
+          stop.target,
+          `This ${stop.role} is hidden behind ${by}, which is fixed or sticky, when it has focus: all ${SAMPLES} points of it are under a solid background, so nobody can see where focus is. ${fix}`,
+        ),
+      ];
+    }
+    const how =
+      cover.covered === SAMPLES
+        ? `all ${SAMPLES} points of it are under a layer with no solid background color, which may let it show through`
+        : `${cover.covered} of ${SAMPLES} points of it are covered`;
+    return [
+      finding(
+        "focus/partly-obscured",
+        where,
+        stop.target,
+        `This ${stop.role} is partly covered by ${by}, which is fixed or sticky, when it has focus: ${how}. ${fix}`,
+      ),
+    ];
+  };
+}
+
 // The first stop Tab reached from the top of the page: the first after the
 // walk last started over, or the first after the focus at load.
 function firstTabStop(walk: Walk): Stop | undefined {
@@ -718,13 +755,14 @@ const WALK_RULES = [
   "keyboard/order",
 ];
 
-// The rules of the pixel compare at each stop of the walk at 1280 px.
+// The rules of the pixel compare and the obscured read at each stop.
 const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+const OBSCURED_RULES = ["focus/obscured", "focus/partly-obscured"];
 
 // The rule ids the keyboard group runs in this theme. The skip-link probe
 // runs in the primary theme only.
 export function keyboardRules(ctx: CheckContext): readonly string[] {
-  const every = [...WALK_RULES, ...COMPARE_RULES];
+  const every = [...WALK_RULES, ...COMPARE_RULES, ...OBSCURED_RULES];
   return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
 }
 
@@ -812,12 +850,15 @@ async function stillHelped(page: Page): Promise<boolean> {
 }
 
 // The keyboard group. In every theme: the walk at 1280 px with the pixel
-// compare at each stop. In the primary theme, after it: the skip-link probe,
-// and a second walk at 1280 px in forced colors with the forced-colors
-// compare, on the route loaded again when the page changed, whose own walk
-// findings repeat the first walk's and are left out.
+// compare and the obscured read at each stop. In the primary theme, after
+// it: the skip-link probe, and a second walk at 1280 px in forced colors with
+// the forced-colors compare, on the route loaded again when the page
+// changed, whose own walk findings repeat the first walk's and are left out.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
+  const { walk, findings } = await walkPage(page, ctx.where, [
+    compareHook(ctx.where),
+    obscuredHook(ctx.where),
+  ]);
   markChanged(walk, ctx);
   logJumps(walk, ctx.where);
   const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];

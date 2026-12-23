@@ -128,3 +128,11 @@ test("focus/forced-colors is a house rule that can be listed", () => {
   assert.equal(RULES["focus/forced-colors"].label, "house");
   assert.equal(canBaseline("focus/forced-colors"), true);
 });
+
+test("focus/obscured is WCAG 2.4.11 and focus/partly-obscured a house rule, both listable", () => {
+  assert.equal(RULES["focus/obscured"].label, "wcag");
+  assert.equal(RULES["focus/obscured"].criterion, "2.4.11");
+  assert.equal(RULES["focus/partly-obscured"].label, "house");
+  assert.equal(canBaseline("focus/obscured"), true);
+  assert.equal(canBaseline("focus/partly-obscured"), true);
+});

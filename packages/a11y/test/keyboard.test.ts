@@ -125,7 +125,7 @@ test("a walk with no events and plain stops has no findings", () => {
   assert.deepEqual(walkFindings(walkOf(chained([stop(1), stop(2), stop(3)])), "/"), []);
 });
 
-test("the keyboard group runs the walk and the compare in every theme and the skip link and forced colors in the primary one", () => {
+test("the keyboard group runs the walk, the compare and the obscured read in every theme and the skip link and forced colors in the primary one", () => {
   const every = [
     "keyboard/focus-dropped",
     "keyboard/trap",
@@ -136,6 +136,8 @@ test("the keyboard group runs the walk and the compare in every theme and the sk
     "focus/not-visible",
     "focus/faint",
     "focus/caret-only",
+    "focus/obscured",
+    "focus/partly-obscured",
   ];
   assert.deepEqual(keyboardRules(ctx(false)), every);
   assert.deepEqual(keyboardRules(ctx(true)), [

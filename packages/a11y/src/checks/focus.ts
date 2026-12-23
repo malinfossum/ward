@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import { type Box, restoreAfter } from "../inpage.ts";
+import { type Box, type Cover, restoreAfter } from "../inpage.ts";
 import { finding, plural } from "../rules.ts";
 import type { StopHook } from "./keyboard.ts";
 import { type Size, settle, VIEWPORT } from "./layout.ts";
@@ -265,16 +265,38 @@ function nearby(count: number, margin: number): string {
   return `only ${plural(count, "pixel")} within ${margin} px of it ${count === 1 ? "changes" : "change"}`;
 }
 
+// The sample points of the obscured read.
+export const SAMPLES = 9;
+
+// What fixed or sticky content covers of the focused element now.
+async function coverNow(page: Page): Promise<Cover> {
+  return page.evaluate(() => globalThis.__wardA11y.coverOf());
+}
+
+// Whether the cover hides the element: all nine points under content that
+// hides what is beneath, which focus/obscured reports as WCAG 2.4.11.
+export function hiddenBy(cover: Cover): boolean {
+  return cover.covered === SAMPLES && cover.opaque;
+}
+
 // The pixel compare at each stop: focused against blurred, in a clip around
 // the element, widened when nothing changed. Under CHANGED_MIN, a text field
 // is focus/caret-only, and anything else is focus/faint when some pixel of
-// the viewport changes and focus/not-visible when none does.
+// the viewport changes and focus/not-visible when none does. A stop covered
+// at all nine points is left to the obscured rules: with the cover left out,
+// nothing of it is left to compare. A stop covered in part is compared with the cover
+// left out of the count (stress test B4), and when flagged it is
+// focus/faint, never focus/not-visible: its indicator may lie under the
+// cover, and "nothing shows" would be a WCAG claim the compare cannot make.
 export function compareHook(where: string): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
-    const near = await changedPixels(page, stop.box, MARGIN);
+    const cover = await coverNow(page);
+    if (cover.covered === SAMPLES) return [];
+    const holes = cover.areas.map((outer) => ({ outer }));
+    const near = await changedPixels(page, stop.box, MARGIN, holes);
     const margin = near === 0 ? WIDE_MARGIN : MARGIN;
-    const count = near === 0 ? await changedPixels(page, stop.box, WIDE_MARGIN) : near;
+    const count = near === 0 ? await changedPixels(page, stop.box, WIDE_MARGIN, holes) : near;
     if (count >= CHANGED_MIN) return [];
     if (stop.textField) {
       return [
@@ -283,6 +305,17 @@ export function compareHook(where: string): StopHook {
           where,
           stop.target,
           `With the caret hidden, ${nearby(count, margin)} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline.`,
+        ),
+      ];
+    }
+    if (cover.covered > 0) {
+      const by = cover.by ?? "fixed content";
+      return [
+        finding(
+          "focus/faint",
+          where,
+          stop.target,
+          `When this ${stop.role} takes focus, ${nearby(count, margin)} outside ${by}, which is fixed or sticky and covers part of it, so its focus indicator is too faint, too far away or under ${by}. Use an outline of at least 2 px in a color that stands out, close to the element, and keep ${by} clear of focus.`,
         ),
       ];
     }
@@ -368,11 +401,16 @@ async function edgesOf(page: Page): Promise<{
 export function forcedColorsHook(where: string): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
+    const cover = await coverNow(page);
+    // Covered at all nine points: nothing is left to compare.
+    if (cover.covered === SAMPLES) return [];
     const edges = await edgesOf(page);
     // Inside a shadow root the clip and the band follow the focused element.
     const box = edges.box ?? stop.box;
     const band = { outer: box, inner: insideBand(box, edges.widths) };
-    const holes: Hole[] = edges.outline ? [] : [band];
+    // Fixed or sticky content over part of it is left out too.
+    const holes: Hole[] = cover.areas.map((outer) => ({ outer }));
+    if (!edges.outline) holes.push(band);
     const near = await changedPixels(page, box, MARGIN, holes);
     const margin = near === 0 ? WIDE_MARGIN : MARGIN;
     const count = near === 0 ? await changedPixels(page, box, WIDE_MARGIN, holes) : near;
