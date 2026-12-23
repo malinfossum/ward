@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Forced colors, pass</title>
+    <style>
+      /* Outlines and underlines keep their shape in forced colors. #plain has
+         Chromium's own ring, drawn over its border. */
+      #save:focus-visible, #q:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+      #guide { text-decoration: none; }
+      #guide:focus-visible { outline: none; text-decoration: underline; }
+      /* The common pattern: forced colors drop the box-shadow and paint the
+         transparent outline in a system color. */
+      #ring:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: 0 0 0 4px #0b57d0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lagre</h1>
+      <p><button id="save" type="button">Lagre</button></p>
+      <p><button id="plain" type="button">Avbryt</button></p>
+      <p><label for="q">Søk</label> <input id="q" type="search"></p>
+      <p><a id="guide" href="/guide">Les veiledningen</a></p>
+      <p><button id="ring" type="button">Del</button></p>
+    </main>
+  </body>
+</html>

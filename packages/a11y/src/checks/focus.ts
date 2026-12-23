@@ -4,7 +4,7 @@ import { PNG } from "pngjs";
 import { type Box, restoreAfter } from "../inpage.ts";
 import { finding, plural } from "../rules.ts";
 import type { StopHook } from "./keyboard.ts";
-import { type Size, VIEWPORT } from "./layout.ts";
+import { type Size, settle, VIEWPORT } from "./layout.ts";
 
 // A stop is flagged under this many changed pixels around it. On
 // ubuntu-latest the faintest real indicator changed 98 (a link underline),
@@ -36,6 +36,19 @@ export function clipAround(box: Box, margin: number, viewport: Size): Box | null
   return { x, y, width: right - x, height: bottom - y };
 }
 
+// The box inside an element's own border band: its border box with the
+// edges rounded, less each border width, rounded, and at least 1 px where the
+// border is thinner. widths are top, right, bottom and left. The band itself
+// is the hole { outer: box, inner: insideBand(box, widths) }.
+export function insideBand(box: Box, widths: [number, number, number, number]): Box {
+  const [top, right, bottom, left] = widths.map((width) => Math.max(1, Math.round(width)));
+  const x = Math.round(box.x) + (left ?? 1);
+  const y = Math.round(box.y) + (top ?? 1);
+  const width = Math.round(box.x + box.width) - (right ?? 1) - x;
+  const height = Math.round(box.y + box.height) - (bottom ?? 1) - y;
+  return { x, y, width: Math.max(0, width), height: Math.max(0, height) };
+}
+
 // One byte per pixel of the clip, 1 in a hole and 0 elsewhere: pixelmatch 8
 // skips every pixel its ignoreMask does not hold 0 for. Outer edges are
 // rounded and an inner box is whole pixels already, so a hole is exact to
@@ -62,9 +75,52 @@ export function maskOf(clip: Box, holes: readonly Hole[]): Uint8Array {
   return mask;
 }
 
+// The pages whose captures are in forced colors: withForcedColors() adds a
+// page while it runs.
+const FORCED = new WeakSet<Page>();
+
+// The sentinel: an element with an author color that forced colors replace
+// with a system color.
+const SENTINEL = "__ward-a11y-sentinel";
+
+// Whether forced colors hold on the page now, read off the sentinel's
+// computed color. matchMedia is no proof: after a tall fullPage screenshot it
+// still reports forced colors while the page paints the author colors again.
+// forced-color-adjust is inherited, so the sentinel sets its own: on a page
+// that opts its root out it would keep its author color, and every capture
+// would throw (stress test B6).
+export async function forcedColorsHeld(page: Page): Promise<boolean> {
+  return page.evaluate((id) => {
+    let sentinel = document.getElementById(id);
+    if (!sentinel) {
+      sentinel = document.createElement("div");
+      sentinel.id = id;
+      sentinel.setAttribute("aria-hidden", "true");
+      sentinel.style.setProperty("position", "fixed");
+      sentinel.style.setProperty("left", "-500px");
+      sentinel.style.setProperty("top", "0");
+      sentinel.style.setProperty("forced-color-adjust", "auto");
+      sentinel.style.setProperty("color", "rgb(1, 2, 3)");
+      sentinel.textContent = "x";
+      document.documentElement.append(sentinel);
+    }
+    return getComputedStyle(sentinel).color !== "rgb(1, 2, 3)";
+  }, SENTINEL);
+}
+
 // One capture of the clip, or of the viewport when there is no clip. Never
 // fullPage. Animations are stopped and the caret is hidden for the capture.
+// In forced colors, emulateMedia goes again before every capture, and the
+// capture is taken only when the sentinel shows forced colors hold.
 async function capture(page: Page, clip?: Box): Promise<Pixels> {
+  if (FORCED.has(page)) {
+    await page.emulateMedia({ forcedColors: "active" });
+    if (!(await forcedColorsHeld(page))) {
+      throw new Error(
+        "ward-a11y: forced colors did not hold for a capture: the sentinel kept its author color after emulateMedia.",
+      );
+    }
+  }
   const shot = await page.screenshot({
     ...(clip ? { clip } : {}),
     animations: "disabled",
@@ -246,6 +302,97 @@ export function compareHook(where: string): StopHook {
         where,
         stop.target,
         `This ${stop.role} changes nothing on the page when it takes focus, so nobody can see where focus is. Give it a :focus-visible style, such as an outline.`,
+      ),
+    ];
+  };
+}
+
+// Runs with forced colors emulated, the way a high contrast theme shows the
+// page, and puts them back off afterwards, also when run threw. The sentinel
+// is taken out of the page again.
+export async function withForcedColors<T>(page: Page, run: () => Promise<T>): Promise<T> {
+  await page.emulateMedia({ forcedColors: "active" });
+  FORCED.add(page);
+  return restoreAfter(
+    async () => {
+      await settle(page);
+      return run();
+    },
+    async () => {
+      FORCED.delete(page);
+      await page.evaluate((id) => document.getElementById(id)?.remove(), SENTINEL);
+      await page.emulateMedia({ forcedColors: "none" });
+      await settle(page);
+    },
+  );
+}
+
+// The border widths (top, right, bottom and left) of the element that holds
+// focus, followed down through open shadow roots, whether it draws an
+// outline while it has focus, and its border box when it sits inside a
+// shadow root, where the stop's box is its host's (stress test B1).
+async function edgesOf(page: Page): Promise<{
+  widths: [number, number, number, number];
+  outline: boolean;
+  box: Box | null;
+}> {
+  return page.evaluate(() => {
+    const el = globalThis.__wardA11y.deepFocus();
+    if (!el) return { widths: [0, 0, 0, 0], outline: false, box: null };
+    const style = getComputedStyle(el);
+    const width = (value: string): number => Number.parseFloat(value) || 0;
+    const rect = el.getBoundingClientRect();
+    return {
+      widths: [
+        width(style.borderTopWidth),
+        width(style.borderRightWidth),
+        width(style.borderBottomWidth),
+        width(style.borderLeftWidth),
+      ],
+      outline: style.outlineStyle !== "none" && width(style.outlineWidth) > 0,
+      box:
+        el === document.activeElement
+          ? null
+          : { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    };
+  });
+}
+
+// The compare again, in forced colors, with the element's own border band
+// left out: a control repaints its border when a focus style changes its
+// background, and that is no indicator. An element that draws an outline
+// keeps its band: Chromium paints its own ring on a button right over the
+// border, and that ring shows. Forced colors override caret-color, so a text
+// field under CHANGED_MIN is focus/caret-only here too, never
+// focus/forced-colors.
+export function forcedColorsHook(where: string): StopHook {
+  return async (page, stop) => {
+    if (stop.kind !== "element" || stop.box === null) return [];
+    const edges = await edgesOf(page);
+    // Inside a shadow root the clip and the band follow the focused element.
+    const box = edges.box ?? stop.box;
+    const band = { outer: box, inner: insideBand(box, edges.widths) };
+    const holes: Hole[] = edges.outline ? [] : [band];
+    const near = await changedPixels(page, box, MARGIN, holes);
+    const margin = near === 0 ? WIDE_MARGIN : MARGIN;
+    const count = near === 0 ? await changedPixels(page, box, WIDE_MARGIN, holes) : near;
+    if (count >= CHANGED_MIN) return [];
+    if (stop.textField) {
+      return [
+        finding(
+          "focus/caret-only",
+          where,
+          stop.target,
+          `In forced colors, ${nearby(count, margin)} outside its border when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
+        ),
+      ];
+    }
+    return [
+      finding(
+        "focus/forced-colors",
+        where,
+        stop.target,
+        `In forced colors, ${nearby(count, margin)} outside its own border when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
       ),
     ];
   };

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHANGED_MIN, clipAround, MARGIN, maskOf, WIDE_MARGIN } from "../src/checks/focus.ts";
+import {
+  CHANGED_MIN,
+  clipAround,
+  insideBand,
+  MARGIN,
+  maskOf,
+  WIDE_MARGIN,
+} from "../src/checks/focus.ts";
 
 const VIEW = { width: 1280, height: 720 };
 
@@ -48,4 +55,37 @@ test("a mask is 1 inside a hole and 0 elsewhere, cut to the clip", () => {
     maskOf(clip, []).every((byte) => byte === 0),
     true,
   );
+});
+
+test("the box inside the border band takes each border off, and 1 px where there is none", () => {
+  // A button with a 2 px border, and a link with none.
+  assert.deepEqual(insideBand({ x: 10, y: 20, width: 80, height: 30 }, [2, 2, 2, 2]), {
+    x: 12,
+    y: 22,
+    width: 76,
+    height: 26,
+  });
+  assert.deepEqual(insideBand({ x: 10.4, y: 20.6, width: 50, height: 18 }, [0, 0, 0, 0]), {
+    x: 11,
+    y: 22,
+    width: 48,
+    height: 16,
+  });
+});
+
+test("the mask is exactly the border band: not the inside, and not one pixel outside", () => {
+  const box = { x: 2, y: 2, width: 4, height: 4 };
+  const clip = { x: 0, y: 0, width: 8, height: 8 };
+  const mask = maskOf(clip, [{ outer: box, inner: insideBand(box, [1, 1, 1, 1]) }]);
+  const rows = [...Array(8).keys()].map((row) => [...mask.subarray(row * 8, row * 8 + 8)].join(""));
+  assert.deepEqual(rows, [
+    "00000000",
+    "00000000",
+    "00111100",
+    "00100100",
+    "00100100",
+    "00111100",
+    "00000000",
+    "00000000",
+  ]);
 });

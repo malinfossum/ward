@@ -161,15 +161,17 @@ const MODAL_AT_LOAD = page({
     </script>`,
 });
 
-// The same dialog with a 20 px close button (stress test A3). The walk
-// closes the dialog, so only the reload lets layout measure the button: the
-// route must fail with layout/target-44 on it.
+// The same dialog with a 20 px close button whose only focus style is a
+// box-shadow (stress test A3). The walk closes the dialog, so only the
+// reloads let the forced-colors walk compare the button and layout measure
+// it: the route must fail with focus/forced-colors and layout/target-44 on it.
 const MODAL_SMALL_TARGET = page({
   body: `<div id="consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" style="position: fixed; inset: auto 0 0 0; padding: 16px; background: #000; color: #fff">
       <p id="consent-title">Vi bruker informasjonskapsler.</p>
       <button type="button" style="min-width: 44px; min-height: 44px">Godta</button>
       <button type="button" style="min-width: 44px; min-height: 44px">Avvis</button>
       <button id="small" type="button" aria-label="Lukk" style="width: 20px; height: 20px; padding: 0">x</button>
+      <style>#small:focus-visible { outline: none; box-shadow: 0 0 0 3px #fff; }</style>
     </div>
     <main><h1>Om</h1><p><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px">Forside</a></p></main>
     <script>
@@ -798,7 +800,10 @@ defineSuite((title, body) =>
     name: "modal-small-target",
     files: { "site/about/index.html": MODAL_SMALL_TARGET },
     exit: 1,
-    output: [/house rule {2}layout\/target-44 {2}#small/],
+    output: [
+      /house rule {2}layout\/target-44 {2}#small/,
+      /house rule {2}focus\/forced-colors {2}#small/,
+    ],
     absent: [/suite\/not-ready/, /keyboard\//],
   },
   {

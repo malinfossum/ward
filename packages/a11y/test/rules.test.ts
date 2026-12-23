@@ -123,3 +123,8 @@ test("focus/not-visible is WCAG 2.4.7, and faint and caret-only are house rules,
     assert.equal(canBaseline(rule), true, rule);
   }
 });
+
+test("focus/forced-colors is a house rule that can be listed", () => {
+  assert.equal(RULES["focus/forced-colors"].label, "house");
+  assert.equal(canBaseline("focus/forced-colors"), true);
+});

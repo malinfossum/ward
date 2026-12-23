@@ -9,7 +9,7 @@ import {
   type StopRead,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
-import { compareHook } from "./focus.ts";
+import { compareHook, forcedColorsHook, withForcedColors } from "./focus.ts";
 import { settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -725,16 +725,40 @@ const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
 // runs in the primary theme only.
 export function keyboardRules(ctx: CheckContext): readonly string[] {
   const every = [...WALK_RULES, ...COMPARE_RULES];
-  return ctx.primary ? [...every, "keyboard/skip-link"] : every;
+  return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
 }
+
+const keyOf = (found: Finding): string => `${found.rule} ${found.target}`;
 
 // One finding per rule and element: a stop the walk met twice, before and
 // after a restart, ran its hooks twice. The first finding is kept.
 function oncePerElement(findings: Finding[]): Finding[] {
   const out = new Map<string, Finding>();
-  for (const found of findings) {
-    const key = `${found.rule} ${found.target}`;
-    if (!out.has(key)) out.set(key, found);
+  for (const found of findings) if (!out.has(keyOf(found))) out.set(keyOf(found), found);
+  return [...out.values()];
+}
+
+// The findings of two passes over the page, one per rule and element. An
+// element that fails a rule in both keeps the first pass's message, which
+// ends naming both passes; one that fails it in the second pass alone ends
+// naming that pass, when the message does not say it already.
+function mergePasses(
+  first: Finding[],
+  second: Finding[],
+  both: string,
+  secondOnly = "",
+): Finding[] {
+  const out = new Map(first.map((found) => [keyOf(found), found]));
+  for (const found of second) {
+    const seen = out.get(keyOf(found));
+    if (seen === undefined) {
+      out.set(
+        keyOf(found),
+        secondOnly ? { ...found, message: `${found.message} ${secondOnly}` } : found,
+      );
+    } else if (!seen.message.endsWith(both)) {
+      out.set(keyOf(found), { ...seen, message: `${seen.message} ${both}` });
+    }
   }
   return [...out.values()];
 }
@@ -753,15 +777,61 @@ function logJumps(walk: Walk, where: string): void {
   }
 }
 
-// The keyboard group: the walk at 1280 px with the pixel compare at each
-// stop, and in the primary theme the skip-link probe after it, on the page as
-// the walk left it (its first stop is the first after a restart). It runs in
-// every theme.
+// Whether a walk pressed a key other than Tab: an escape key, a jump or a
+// restart may have closed a dialog or moved a widget.
+function changedBy(walk: Walk): boolean {
+  return walk.events.some((event) => event.kind !== "dropped");
+}
+
+// Marks the page changed when a walk changed it on purpose, so the route
+// test loads the route again before the next walk or group.
+function markChanged(walk: Walk, ctx: CheckContext): void {
+  if (changedBy(walk)) ctx.changedPage = true;
+}
+
+// Loads the route again before a walk when the last walk or the skip-link
+// probe changed the page on purpose, so every walk starts on the page as it
+// loads: a cookie dialog the first walk closed is back for the next one
+// (stress test A3). A test that calls the group directly sets no reload, and
+// its walks go on from the page as it is.
+async function freshPage(ctx: CheckContext): Promise<void> {
+  if (ctx.changedPage) await ctx.reload?.();
+}
+
+// Whether the page still has the helpers the walks read. A skip link whose
+// Enter loaded another document leaves a page without them: no walk runs
+// there, and the URL check after the group names where the route went
+// (stress test A4).
+async function stillHelped(page: Page): Promise<boolean> {
+  try {
+    return await page.evaluate(() => "__wardA11y" in globalThis);
+  } catch (error) {
+    if (contextDestroyed(error)) return false;
+    throw error;
+  }
+}
+
+// The keyboard group. In every theme: the walk at 1280 px with the pixel
+// compare at each stop. In the primary theme, after it: the skip-link probe,
+// and a second walk at 1280 px in forced colors with the forced-colors
+// compare, on the route loaded again when the page changed, whose own walk
+// findings repeat the first walk's and are left out.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const { walk, findings } = await walkPage(page, ctx.where, [compareHook(ctx.where)]);
-  // Any key but Tab may have closed a dialog or moved a widget.
-  if (walk.events.some((event) => event.kind !== "dropped")) ctx.changedPage = true;
+  markChanged(walk, ctx);
   logJumps(walk, ctx.where);
-  const skip = ctx.primary ? await skipLinkFindings(page, walk, ctx) : [];
-  return [...oncePerElement(findings), ...walkFindings(walk, ctx.where), ...skip];
+  const wide = [...oncePerElement(findings), ...walkFindings(walk, ctx.where)];
+  if (!ctx.primary) return wide;
+  const skip = await skipLinkFindings(page, walk, ctx);
+  if (!(await stillHelped(page))) return [...wide, ...skip];
+  await freshPage(ctx);
+  const forced = await withForcedColors(page, () =>
+    walkPage(page, ctx.where, [forcedColorsHook(ctx.where)]),
+  );
+  markChanged(forced.walk, ctx);
+  return mergePasses(
+    [...wide, ...skip],
+    oncePerElement(forced.findings),
+    "(with and without forced colors)",
+  );
 }

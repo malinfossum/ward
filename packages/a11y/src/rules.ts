@@ -91,6 +91,7 @@ export const RULES = {
     label: "house",
     title: "A text field shows more than the caret when it has focus",
   },
+  "focus/forced-colors": { label: "house", title: "Focus stays visible in forced colors" },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleId = keyof typeof RULES;

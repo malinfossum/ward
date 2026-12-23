@@ -1,5 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { compareHook } from "../src/checks/focus.ts";
+import {
+  changedPixels,
+  compareHook,
+  forcedColorsHeld,
+  forcedColorsHook,
+  insideBand,
+  withForcedColors,
+} from "../src/checks/focus.ts";
 import { checkKeyboard, walkPage } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installPageHelpers } from "../src/inpage.ts";
@@ -17,13 +24,21 @@ async function rulesOn(page: Page, path: string): Promise<string[]> {
   return [...new Set((await checkKeyboard(page, ctx())).map((found) => found.rule))];
 }
 
+// The forced-colors compare alone, on every stop of the page.
+async function comparedForced(page: Page): Promise<string[]> {
+  const { findings } = await withForcedColors(page, () =>
+    walkPage(page, "/fixture", [forcedColorsHook("/fixture")]),
+  );
+  return findings.map((found: Finding) => `${found.rule} ${found.target}`);
+}
+
 // The compare alone, on every stop of the page, as "rule target".
 async function compared(page: Page): Promise<string[]> {
   const { findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
   return findings.map((found: Finding) => `${found.rule} ${found.target}`);
 }
 
-const RULES_HERE = ["focus/not-visible", "focus/faint", "focus/caret-only"];
+const RULES_HERE = ["focus/not-visible", "focus/faint", "focus/caret-only", "focus/forced-colors"];
 
 for (const rule of RULES_HERE) {
   test(`${rule}: the failing page fails with exactly this rule`, async ({ page }) => {
@@ -229,4 +244,165 @@ test("a count taken at the wide margin names that margin", async ({ page }) => {
   expect(findings[0]?.message).toMatch(
     /^When this button takes focus, only \d+ pixels? within 32 px of it changes?,/,
   );
+});
+
+test("a ring made of box-shadow passes the compare and vanishes in forced colors", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/fail");
+  expect(await compared(page)).toEqual([]);
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.label, found.target])).toEqual([
+    ["focus/forced-colors", "house", "#save"],
+  ]);
+  expect(findings[0]?.message).toMatch(
+    /^In forced colors, no change within 32 px of it stands out outside its own border when this button takes focus/,
+  );
+});
+
+test("a background change shows only on the element's own border band, which is left out", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/background");
+  expect(await comparedForced(page)).toEqual(["focus/forced-colors #save"]);
+});
+
+test("forced-colors checks run in the primary theme only", async ({ page }) => {
+  await open(page, "/focus/forced-colors/fail");
+  expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
+});
+
+test("a text field in forced colors shows its caret, so it is caret-only there too, never forced-colors", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
+      );
+  });
+  expect(await comparedForced(page)).toEqual([
+    "focus/caret-only #q",
+    "focus/caret-only #mail",
+    "focus/caret-only #count",
+    "focus/caret-only #name",
+    "focus/caret-only #note",
+    "focus/caret-only #draft",
+  ]);
+});
+
+test("a field that is caret-only with and without forced colors is one finding that names both", async ({
+  page,
+}) => {
+  await open(page, "/focus/caret-only/fail");
+  const findings = await checkKeyboard(page, ctx());
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["focus/caret-only", "#q"],
+    ["focus/caret-only", "#mail"],
+    ["focus/caret-only", "#count"],
+    ["focus/caret-only", "#name"],
+  ]);
+  for (const found of findings) {
+    expect(found.message).toMatch(/^With the caret hidden, .* \(with and without forced colors\)$/);
+  }
+});
+
+test("a tall fullPage screenshot drops forced colors, and the next capture puts them back first", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  await page.evaluate(() => {
+    document.body.style.minHeight = "3000px";
+  });
+  await withForcedColors(page, async () => {
+    expect(await forcedColorsHeld(page)).toBe(true);
+    await page.screenshot({ fullPage: true });
+    // matchMedia still says active, and the page paints its own colors.
+    expect(await page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
+    expect(await forcedColorsHeld(page)).toBe(false);
+    await page.keyboard.press("Tab");
+    await changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
+    expect(await forcedColorsHeld(page)).toBe(true);
+  });
+});
+
+test("withForcedColors turns forced colors off and takes the sentinel out, also when the run throws", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  const failure = await withForcedColors(page, async () => {
+    await forcedColorsHeld(page);
+    throw new Error("boom");
+  }).catch((error: Error) => error.message);
+  expect(failure).toBe("boom");
+  expect(
+    await page.evaluate(() => [
+      matchMedia("(forced-colors: active)").matches,
+      document.getElementById("__ward-a11y-sentinel"),
+    ]),
+  ).toEqual([false, null]);
+});
+
+test("Chromium's own ring on a button lies on its border band, so an element that draws an outline keeps its band", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  const counts = await withForcedColors(page, async () => {
+    await page.focus("#plain");
+    const box = await page.evaluate(() => {
+      const rect = document.activeElement?.getBoundingClientRect();
+      return {
+        x: rect?.x ?? 0,
+        y: rect?.y ?? 0,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0,
+      };
+    });
+    // The button's border is 2 px wide on every side.
+    const band = { outer: box, inner: insideBand(box, [2, 2, 2, 2]) };
+    return [await changedPixels(page, box, 8), await changedPixels(page, box, 8, [band])];
+  });
+  expect(counts[0]).toBeGreaterThanOrEqual(30);
+  expect(counts[1]).toBe(0);
+  expect(await comparedForced(page)).toEqual([]);
+});
+
+// Stress test B6: forced-color-adjust is inherited, so without its own value
+// the sentinel kept rgb(1, 2, 3) on this page, and every capture threw.
+test("a page that opts its root out of forced colors is judged as it paints, and no capture throws", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/fail");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>:root { forced-color-adjust: none; } #bare:focus { outline: none; }</style>",
+    );
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML("beforeend", '<p><button id="bare" type="button">Avbryt</button></p>');
+  });
+  // The opt-out keeps the box-shadow ring (482 pixels in my probe); a button
+  // with no focus style changes nothing.
+  expect(await comparedForced(page)).toEqual(["focus/forced-colors #bare"]);
+});
+
+test("a capture in forced colors throws when the sentinel shows they did not hold", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  const failure = await withForcedColors(page, async () => {
+    expect(await forcedColorsHeld(page)).toBe(true);
+    await page.evaluate(() =>
+      document
+        .getElementById("__ward-a11y-sentinel")
+        ?.style.setProperty("forced-color-adjust", "none"),
+    );
+    await page.keyboard.press("Tab");
+    return changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
+  }).catch((error: Error) => error.message);
+  expect(failure).toMatch(/forced colors did not hold for a capture/);
 });
