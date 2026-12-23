@@ -8,6 +8,8 @@ import {
   type StopRead,
   stopsNow,
 } from "../inpage.ts";
+import { readyAdvice } from "../options.ts";
+import { routeOfUrl } from "../paths.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
 import { compareHook, coverNow, forcedColorsHook, SAMPLES, withForcedColors } from "./focus.ts";
 import { atViewport, NARROW, settle } from "./layout.ts";
@@ -211,11 +213,13 @@ function walkLimit(walk: Walk, where: string, held: number): RunError {
 }
 
 // The walk itself. It records a stop each time focus reaches an element it
-// has not seen since it last started over, and runs the hooks on it.
+// has not seen since it last started over, and runs the guard and the hooks
+// on it.
 async function walkFrom(
   page: Page,
   where: string,
   hooks: StopHook[],
+  guard: StopHook | undefined,
   walk: Walk,
   findings: Finding[],
 ): Promise<void> {
@@ -237,7 +241,9 @@ async function walkFrom(
     seen.set(stop.id, walk.stops.length);
     walk.stops.push(stop);
     held = 0;
-    for (const hook of hooks) findings.push(...(await hook(page, stop)));
+    for (const hook of guard ? [guard, ...hooks] : hooks) {
+      findings.push(...(await hook(page, stop)));
+    }
   };
   const press = (key: string): Promise<Read> => {
     if (walk.presses >= WALK_LIMIT) throw walkLimit(walk, where, held);
@@ -262,7 +268,10 @@ async function walkFrom(
   // is not in it and takes focus, and goes on from there. An element that
   // leaves focus where it was (it sits behind an open modal, or its handler
   // gives focus back) is passed over: read as a stop, it would be the old
-  // element again, on every jump. False when there is none.
+  // element again, on every jump. So is one that sends focus back into the
+  // set or to another stop the walk has met, such as the sentinel after a
+  // widget. The guard runs before each try, since a page can hold thousands
+  // of elements that refuse focus. False when there is none.
   const jump = async (set: Stop[]): Promise<boolean> => {
     const ids = set.map((stop) => stop.id);
     const from = set.at(-1);
@@ -271,6 +280,7 @@ async function walkFrom(
       page.evaluate((one) => globalThis.__wardA11y.nextInDomOrder(one), id);
     for (let to = await after(from.id); to !== null; to = await after(to)) {
       if (ids.includes(to)) continue;
+      if (guard) findings.push(...(await guard(page, from)));
       const read = await page.evaluate(
         async ({ id, before }) => {
           const el = globalThis.__wardA11y.byId(id) as HTMLElement | null;
@@ -282,7 +292,8 @@ async function walkFrom(
         },
         { id: to, before: from.id },
       );
-      if (read === null) continue;
+      if (read === null || ids.includes(read.id)) continue;
+      if (read.id !== to && (seen.has(read.id) || escaped.has(read.id))) continue;
       walk.events.push({ kind: "jumped", from: from.index, to: read.target });
       await add(read);
       return true;
@@ -403,11 +414,14 @@ async function walkFrom(
 // Walks from the top of the page, or from the focused element when an open
 // modal holds focus at load. Puts back the scroll position it found and leaves
 // no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
-// does not settle: the keyboard group settles once after its last pass.
+// does not settle: the keyboard group settles once after its last pass. The
+// guard runs before the hooks at every stop, and before every element a jump
+// tries.
 export async function walkPage(
   page: Page,
   where: string,
   hooks: StopHook[] = [],
+  guard?: StopHook,
 ): Promise<{ walk: Walk; findings: Finding[] }> {
   const { x, y, rtl } = await page.evaluate(() => ({
     x: scrollX,
@@ -422,7 +436,7 @@ export async function walkPage(
   };
   const findings: Finding[] = [];
   await restoreAfter(
-    () => walkFrom(page, where, hooks, walk, findings),
+    () => walkFrom(page, where, hooks, guard, walk, findings),
     async () => {
       await page.evaluate(
         ({ left, top }) => {
@@ -855,17 +869,39 @@ export function budgetHook(
 }
 
 // A walk, with the tab stops of the page right before and right after it.
+// When the two differ, changedAt is how old the page was, in ms, when the walk
+// first read a count that was not the one before it.
 interface CountedWalk {
   walk: Walk;
   findings: Finding[];
   before: number;
   after: number;
+  changedAt: number;
 }
 
-async function countedWalk(page: Page, where: string, hooks: StopHook[]): Promise<CountedWalk> {
+// How long ago the page's document started to load, in ms.
+async function ageOf(page: Page): Promise<number> {
+  return page.evaluate(() => performance.now());
+}
+
+async function countedWalk(
+  page: Page,
+  where: string,
+  hooks: StopHook[],
+  guard?: StopHook,
+): Promise<CountedWalk> {
   const before = await stopsNow(page);
-  const { walk, findings } = await walkPage(page, where, hooks);
-  return { walk, findings, before, after: await stopsNow(page) };
+  // A menu that opens on focus and closes again puts the count back, and
+  // then the change that lasts is still to come.
+  let changedAt: number | undefined;
+  const watch: StopHook = async () => {
+    if ((await stopsNow(page)) === before) changedAt = undefined;
+    else changedAt ??= await ageOf(page);
+    return [];
+  };
+  const { walk, findings } = await walkPage(page, where, [watch, ...hooks], guard);
+  const after = await stopsNow(page);
+  return { walk, findings, before, after, changedAt: changedAt ?? (await ageOf(page)) };
 }
 
 // The tab stops right before and right after the resize to 320 px, from
@@ -914,23 +950,41 @@ function markChanged(walked: CountedWalk, where: string, ctx: CheckContext): voi
   );
 }
 
-// How long the page is left alone to show whether its tab stops change with
-// no key pressed.
+// The least time the page is left alone to show whether its tab stops change
+// with no key pressed.
 const STAND_STILL = 3000;
 
 // Tab stops that changed while the walk pressed only Tab have two causes: the
 // walk (a finding, or nothing wrong) or content that was still loading, and
 // then the walk read half a page. Called on the route loaded again. The count
-// the group started with must be there again, and stay for STAND_STILL ms with
-// no key pressed. Otherwise the route was not ready.
-async function assertLoaded(page: Page, where: string, loaded: number): Promise<void> {
-  await page.waitForTimeout(STAND_STILL);
+// the group started with must be there again, and still be there with no key
+// pressed once the page is STAND_STILL ms older than it was when the walk saw
+// the change. Otherwise the route was not ready. Content that lands later than
+// a change Tab made passes unseen: a known limit. When the test's timeout
+// leaves no time for the wait, the group stops with that cause.
+async function assertLoaded(
+  page: Page,
+  ctx: CheckContext,
+  loaded: number,
+  last: CountedWalk,
+): Promise<void> {
+  const { where, budget } = ctx;
+  const wait = Math.max(STAND_STILL, last.changedAt + STAND_STILL - (await ageOf(page)));
+  if (budget && Date.now() + wait > budget.started + budget.timeout - TIME_MARGIN) {
+    throw new RunError(
+      "suite/walk-limit",
+      oneLine(
+        `${where} went from ${last.before} tab stops to ${last.after} while Tab walked it, and the ${budget.timeout / 1000} s test timeout leaves no time to load it again and see for ${(wait / 1000).toFixed(1)} s whether they change without Tab. If content was still loading: ${readyAdvice(ctx.hasReady ?? false)} If the page adds content as Tab moves through it, split a page this long.`,
+      ),
+    );
+  }
+  await page.waitForTimeout(wait);
   const now = await stopsNow(page);
   if (now === loaded) return;
   throw new RunError(
     "suite/not-ready",
     oneLine(
-      `${where} had ${loaded} tab stops when the keyboard check started and ${now} once it was loaded again and left alone for ${STAND_STILL / 1000} s, so the check ran on a page that was still loading. Give this route a ready selector in playwright.a11y.config.ts that appears when the page has finished changing.`,
+      `${where} had ${loaded} tab stops when the keyboard check started and ${now} once it was loaded again and left alone for ${(wait / 1000).toFixed(1)} s, so the check ran on a page that was still loading. ${readyAdvice(ctx.hasReady ?? false)}`,
     ),
   );
 }
@@ -963,17 +1017,18 @@ async function stillHelped(page: Page): Promise<boolean> {
 // the skip-link probe put back focus and the scroll and leave the settle to
 // the step after them.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
-  const guard = ctx.budget ? [budgetHook(ctx.where, ctx.budget)] : [];
+  const guard = ctx.budget ? budgetHook(ctx.where, ctx.budget) : undefined;
   // A compare whose blur made the page move focus changed the page.
   const changed = (): void => {
     ctx.changedPage = true;
   };
   // first.before is the number of tab stops the group started with.
-  const first = await countedWalk(page, ctx.where, [
-    ...guard,
-    compareHook(ctx.where, changed),
-    obscuredHook(ctx.where),
-  ]);
+  const first = await countedWalk(
+    page,
+    ctx.where,
+    [compareHook(ctx.where, changed), obscuredHook(ctx.where)],
+    guard,
+  );
   // Loads the route again when the last walk or the skip-link probe changed
   // the page, so every walk starts on the page as it loads: a cookie dialog
   // the first walk closed is back for the next one (stress test A3). The
@@ -985,7 +1040,7 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     if (!ctx.changedPage || !ctx.reload) return;
     await ctx.reload();
     if (proven || steered(last.walk) || !changedBy(last)) return;
-    await assertLoaded(page, ctx.where, first.before);
+    await assertLoaded(page, ctx, first.before, last);
     proven = true;
   };
   const { walk, findings } = first;
@@ -1000,22 +1055,27 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
   }
   const skip = await skipLinkFindings(page, walk, ctx);
   if (!(await stillHelped(page))) {
-    // The page was loaded again under the walk, so the route test loads the
-    // route again before the next group, and no resize was made here.
-    const stops = await stopsNow(page);
+    // The skip link loaded another document. The walks left run when it is
+    // this route once more and can be loaded again. On another route none
+    // does: the URL check after the group names it, and no resize was made
+    // here.
     ctx.changedPage = true;
-    ctx.resized = { before: stops, after: stops };
-    return [...wide, ...skip];
+    await page.waitForLoadState();
+    if (!ctx.reload || routeOfUrl(page.url()) !== ctx.where) {
+      const stops = await stopsNow(page);
+      ctx.resized = { before: stops, after: stops };
+      return [...wide, ...skip];
+    }
   }
   await fresh(first);
   const forced = await withForcedColors(page, () =>
-    countedWalk(page, ctx.where, [...guard, forcedColorsHook(ctx.where, changed)]),
+    countedWalk(page, ctx.where, [forcedColorsHook(ctx.where, changed)], guard),
   );
   markChanged(forced, ctx.where, ctx);
   await fresh(forced);
   const before = await stopsNow(page);
   const narrow = await atViewport(page, NARROW, () =>
-    countedWalk(page, ctx.where, [...guard, obscuredHook(ctx.where)]),
+    countedWalk(page, ctx.where, [obscuredHook(ctx.where)], guard),
   );
   markChanged(narrow, ctx.where, ctx);
   ctx.resized = await resizeCounts(page, narrow, before, () => fresh(narrow));

@@ -7,9 +7,12 @@ export interface CheckContext {
   theme: string;
   // True in the first theme of the list, where every check group runs.
   primary: boolean;
+  // Whether the route has a ready selector in the config, which decides the
+  // advice in suite/not-ready.
+  hasReady?: boolean;
   // Set by a group that changed the page (the keyboard walk pressed Escape
-  // and closed a dialog, or its Tab made a list load more links), so the route test loads the route
-  // again before the next group.
+  // and closed a dialog, or its Tab made a list load more links), so the
+  // route test loads the route again before the next group.
   changedPage?: boolean;
   // Set by the route test: loads the route again the way the route test
   // first loaded it, takes the tab stops from that load and clears
@@ -18,8 +21,8 @@ export interface CheckContext {
   // page as it loads.
   reload?: () => Promise<void>;
   // Set by the keyboard group in the primary theme: the tab stops right
-  // before and right after its resize to 320 px, on a page no walk changed on
-  // purpose in between. The route test names that resize with them, also
+  // before and right after its resize to 320 px, on a page no walk changed in
+  // between. The route test names that resize with them, also
   // when the group changed the page and the route is loaded again after it
   // (stress test B7).
   resized?: { before: number; after: number };

@@ -284,8 +284,9 @@ goes on from there and nothing is reported. Only when all of them fail is it `ke
 **A component only Shift+Tab leaves** is not a trap either, as WCAG 2.1.2 reads. Going on from
 where Shift+Tab lands would walk the page backward, so the walk focuses the first focusable element
 after the component in DOM order that takes focus and goes on from there, and the stops after it are
-still checked. An `inert` element, or one that leaves focus where it was, is passed over. The jump is
-written to the test's log.
+still checked. An `inert` element is passed over, and so is one that leaves focus where it was or
+sends it back to a stop the walk has met, such as the sentinel after a widget. The jump is written to
+the test's log.
 
 **A modal that opens with the page.** Its focused element is stop 0. Any key that gets the walk out
 of a set holding stop 0 starts the walk over from the top of the page, and so does Escape that
@@ -303,8 +304,11 @@ the forced-colors walk compares the dialog's buttons, and layout measures them. 
 the page too: a button hides itself on focus, or a list loads more links as Tab comes near. So the
 tab stops are counted before and after every walk, and a count that differs also loads the route
 again. Content that was still loading looks the same, so the first time it happens the page has to
-come back with the count the group started with and keep it for 3 s with no key pressed. If it does
-not, the route fails as `suite/not-ready`. The keyboard group
+come back with the count the group started with, and still have it with no key pressed once it is 3 s
+older than it was when the walk saw the change. If it does not, the route fails as
+`suite/not-ready`. When the test's timeout leaves no time for that wait, the route stops with
+`suite/walk-limit`, which says so. Known limit: content that lands later than a change Tab made
+passes unseen. The keyboard group
 counts the tab stops around its own resize to 320 px, on a page no walk changed in between, so a
 menu that stays in its narrow form is still named.
 
@@ -406,7 +410,9 @@ real defect):
   sits in are ended. A skip link that slides in is still off screen when Tab's read runs, and the
   capture ends its transition, so the link would lie outside the clip.
 - Stop 0 is not compared when Tab cannot reach it: a dialog that focuses its own container, with
-  `tabindex="-1"`. Nobody operates the container, so WCAG 2.4.7 asks no focus style of it.
+  `tabindex="-1"`, or a `<dialog>` that took focus itself. Nobody operates the container, so WCAG
+  2.4.7 asks no focus style of it. An editor or a component with a shadow root counts as reachable
+  with no `tabindex`, though Chromium gives both a `tabIndex` of -1.
 - Nothing is compared against a stored image. Both captures come from the same run on the same
   machine, so font rendering on the CI runner cannot break it.
 - A ring under roughly 1.3:1 contrast reads as no change at the compare threshold and fails as

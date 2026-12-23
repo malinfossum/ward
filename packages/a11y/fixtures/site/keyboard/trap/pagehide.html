@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Trap, a dialog whose state is saved as the page goes</title>
+  </head>
+  <body>
+    <div id="consent" role="dialog" aria-modal="true" aria-label="Informasjonskapsler">
+      <button id="accept" type="button">Godta</button>
+      <button id="reject" type="button">Avvis</button>
+    </div>
+    <main>
+      <h1>Forside</h1>
+      <p><a href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // A dialog that cycles Tab and closes on Escape. The page saves that it
+      // is closed only as it goes away, in both kinds of storage. data-kept
+      // names the ones that still had it when the page loaded.
+      const stores = { local: localStorage, session: sessionStorage };
+      const kept = Object.keys(stores).filter((name) => stores[name].getItem("consent") === "closed");
+      document.documentElement.dataset.kept = kept.join(" ");
+      const consent = document.querySelector("#consent");
+      const choices = [...consent.querySelectorAll("button")];
+      if (kept.length > 0) consent.remove();
+      else choices[0].focus();
+      consent.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") consent.remove();
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        choices[document.activeElement === choices[0] ? 1 : 0].focus();
+      });
+      addEventListener("pagehide", () => {
+        if (consent.isConnected) return;
+        for (const store of Object.values(stores)) store.setItem("consent", "closed");
+      });
+    </script>
+  </body>
+</html>

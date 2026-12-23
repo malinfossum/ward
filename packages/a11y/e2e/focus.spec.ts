@@ -133,6 +133,18 @@ test("a dialog that focuses its own container at load is not compared there, and
   expect([...new Set(await compared(page))]).toEqual(["focus/not-visible #close"]);
 });
 
+for (const control of ["draft", "send"]) {
+  test(`#${control} is compared when a dialog focuses it at load, though it has no tabindex`, async ({
+    page,
+  }) => {
+    await open(page, `/focus/not-visible/at-load?focus=${control}`);
+    expect((await compared(page)).sort()).toEqual([
+      "focus/caret-only #draft",
+      "focus/not-visible #send",
+    ]);
+  });
+}
+
 test("a textarea and a contenteditable with no focus style are caret-only, never not-visible", async ({
   page,
 }) => {

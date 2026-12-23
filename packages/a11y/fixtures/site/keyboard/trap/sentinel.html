@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Trap, a widget with a sentinel after it</title>
+    <style>
+      a { display: inline-block; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Kalender</h1>
+      <p><a id="before" href="/">Forside</a></p>
+      <p>
+        <button id="first" type="button">Forrige</button>
+        <button id="last" type="button">Neste</button>
+        <span id="sentinel" tabindex="0"></span>
+      </p>
+      <p><a id="after" href="/hjelp">Hjelp</a></p>
+    </main>
+    <script>
+      // The span after the widget sends focus back to its first button.
+      // Shift+Tab leaves the widget.
+      document
+        .querySelector("#sentinel")
+        .addEventListener("focus", () => document.querySelector("#first").focus());
+    </script>
+  </body>
+</html>

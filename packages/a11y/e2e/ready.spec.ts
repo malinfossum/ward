@@ -222,6 +222,17 @@ test("a route listed with a hash is loaded again after a walk that closed its di
   expect(loads).toBeGreaterThan(1);
 });
 
+// The storage goes back after the page has gone, not before: this page saves
+// that its dialog is closed on the way out.
+test("a dialog whose page saves its state as it goes is back on the next load", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  await routeRun(page, testInfo, "/keyboard/trap/pagehide");
+  await expect(page.locator("html")).toHaveAttribute("data-kept", "");
+  await expect(page.locator("#consent")).toHaveCount(1);
+});
+
 // The route test hands its timeout to the keyboard group, which stops with a
 // cause while there is still time for the report.
 test("a route test stops its keyboard walk with suite/walk-limit before it times out", async ({

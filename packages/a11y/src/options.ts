@@ -118,6 +118,12 @@ export function metaOf(project: { metadata?: unknown }): ProjectMeta {
   return { theme: meta.theme, lang: meta.lang, primary: meta.primary === true };
 }
 
+// The advice in suite/not-ready, by whether the route has a ready selector.
+export const readyAdvice = (hasReady: boolean): string =>
+  hasReady
+    ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
+    : "Add a ready selector for this route in playwright.a11y.config.ts.";
+
 export function readyFor(options: A11yOptions, route: string): string | undefined {
   if (typeof options.ready === "string") return options.ready;
   const perRoute = options.ready ?? {};

@@ -65,8 +65,8 @@ export interface StopRead {
   // The tabindex attribute as the browser parses it, or null when it is
   // absent or not a number.
   tabindex: number | null;
-  // Whether Tab can reach the element, by its own tabIndex: a link or a
-  // button with no attribute can, a dialog's container with -1 cannot.
+  // Whether Tab can reach the element that has focus: a link, a button or an
+  // editor with no tabindex can, a dialog's container with -1 cannot.
   tabbable: boolean;
   // An input that takes typed text, a textarea or a contenteditable element.
   textField: boolean;
@@ -950,6 +950,28 @@ function pageHelpers(): PageHelpers {
     return el instanceof HTMLElement || el instanceof SVGElement ? el.tabIndex : null;
   }
 
+  // Whether an element that can take focus is one Tab passes by: it has a
+  // negative tabindex, or it is a <dialog>, which showModal() focuses when
+  // nothing in it can take focus. tabIndex alone is no answer: Chromium says
+  // -1 for a contenteditable and for the host of a shadow root, and Tab
+  // reaches both.
+  function passedBy(el: Element): boolean {
+    const index = tabindexOf(el);
+    return index === null ? el.localName === "dialog" : index < 0;
+  }
+
+  // Whether Tab can reach what has focus. Inside open shadow roots every host
+  // counts too, since a negative tabindex on one takes out all it holds.
+  function tabReachesFocus(): boolean {
+    let el = deepFocus();
+    while (el) {
+      if (passedBy(el)) return false;
+      const root = el.getRootNode();
+      el = root instanceof ShadowRoot ? root.host : null;
+    }
+    return true;
+  }
+
   // Ends the running transitions and animations of the focused element and of
   // all it sits in, so its box is read where it ends up: a skip link that
   // slides in is still off screen when the key's read runs. A capture ends
@@ -1002,7 +1024,7 @@ function pageHelpers(): PageHelpers {
       box: boxOf(el),
       previousBox,
       tabindex: tabindexOf(el),
-      tabbable: (el instanceof HTMLElement || el instanceof SVGElement) && el.tabIndex >= 0,
+      tabbable: tabReachesFocus(),
       textField: takesText(el),
       hiddenAttribute: underHidden(el),
       fixed: pinned(el),
@@ -1018,15 +1040,15 @@ function pageHelpers(): PageHelpers {
 
   // The serial id of the first element after the element with the serial
   // id `after`, in document order and not inside it, that Tab could reach:
-  // rendered, enabled, not inert and not taken out of the order with a
-  // negative tabindex.
+  // rendered, enabled, not inert and not taken out of the order. The jump
+  // finds out whether it takes focus.
   function nextInDomOrder(after: number): number | null {
     const from = byId(after);
     if (!from) return null;
     for (const el of document.querySelectorAll<HTMLElement>(FOCUSABLE)) {
       if (from.contains(el)) continue;
       if (!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      if (el.tabIndex < 0 || el.matches(":disabled") || !rendered(el)) continue;
+      if (passedBy(el) || el.matches(":disabled") || !rendered(el)) continue;
       if (el.closest("[inert]")) continue;
       return idOf(el);
     }

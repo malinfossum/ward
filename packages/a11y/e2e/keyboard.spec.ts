@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   checkKeyboard,
+  TIME_MARGIN,
   WALK_LIMIT,
   type Walk,
   walkFindings,
@@ -190,6 +191,43 @@ test("content that lands during a walk with no key pressed is suite/not-ready, n
   const { context } = reloading(page, "/keyboard/focus-dropped/late");
   await expect(checkKeyboard(page, context)).rejects.toThrow(
     /suite\/not-ready: \/fixture had 20 tab stops when the keyboard check started and 25 once/,
+  );
+});
+
+// The data lands later than the page is left alone at the least, so the wait
+// has to go by how old the page was when the change showed.
+test("content that lands seconds after the load is suite/not-ready too", async ({ page }) => {
+  const at = "/keyboard/focus-dropped/late?after=4500";
+  await open(page, at);
+  await page.waitForTimeout(4000);
+  const { context } = reloading(page, at);
+  await expect(checkKeyboard(page, context)).rejects.toThrow(
+    /suite\/not-ready: \/fixture had 20 tab stops when the keyboard check started and 25 once/,
+  );
+});
+
+test("a route with a ready selector that came too early is not told to add one", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/late");
+  const { context } = reloading(page, "/keyboard/focus-dropped/late");
+  context.hasReady = true;
+  await expect(checkKeyboard(page, context)).rejects.toThrow(
+    /suite\/not-ready: .* so it needs a selector that appears later/,
+  );
+});
+
+test("a change the test timeout leaves no time to prove stops the group with a cause", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/grows");
+  const { context } = reloading(page, "/keyboard/focus-dropped/grows");
+  // One second over the margin once the page is 2 s old.
+  await page.waitForTimeout(2000);
+  const timeout = 60_000;
+  context.budget = { started: Date.now() - (timeout - TIME_MARGIN - 4000), timeout };
+  await expect(checkKeyboard(page, context)).rejects.toThrow(
+    /suite\/walk-limit: \/fixture went from \d+ tab stops to \d+ while Tab walked it/,
   );
 });
 
@@ -533,6 +571,24 @@ test("a trap the walk got out of is jumped past when the walk meets it again", a
   expect(stops.slice(-4)).toEqual(["5 #menu", "6 #opener", "7 #menu", "8 #out"]);
 });
 
+test("a jump that a sentinel sends back into the component goes on past it", async ({ page }) => {
+  await open(page, "/keyboard/trap/sentinel");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 #before", "2 #first", "3 #last", "4 #after"]);
+  expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
+});
+
+test("the guard runs at every stop and at every element a jump tries", async ({ page }) => {
+  await open(page, "/keyboard/trap/inert");
+  const guarded: string[] = [];
+  await walkPage(page, "/fixture", [], async (_page, stop) => {
+    guarded.push(stop.target);
+    return [];
+  });
+  // The jump from the editor tries the button that gives focus back, then the link.
+  expect(guarded).toEqual(["#before", "#editor", "#editor", "#editor", "#after"]);
+});
+
 test("the group marks the page changed when the walk closed a dialog, and a new load brings the dialog back", async ({
   page,
 }) => {
@@ -846,6 +902,27 @@ test("a skip link that loads the same path again keeps its finding and asks for 
   expect(context.changedPage).toBe(true);
   expect(context.resized?.after).toBe(context.resized?.before);
   expect(context.resized).toBeDefined();
+});
+
+test("after a skip link that loads the same path again, the walks left run on a new load", async ({
+  page,
+}) => {
+  const passes = new Set<string>();
+  page.on("console", (line) => passes.add(line.text()));
+  await page.addInitScript(() => {
+    addEventListener("keydown", () => {
+      const forced = matchMedia("(forced-colors: active)").matches;
+      console.log(`${innerWidth} px${forced ? ", forced colors" : ""}`);
+    });
+  });
+  await open(page, "/keyboard/skip-link/reload");
+  const { context } = reloading(page, "/keyboard/skip-link/reload");
+  context.where = "/keyboard/skip-link/reload";
+  const findings = await checkKeyboard(page, context);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect([...passes].sort()).toEqual(["1280 px", "1280 px, forced colors", "320 px"]);
 });
 
 test("the skip-link probe puts the scroll back after Enter scrolled to the target", async ({

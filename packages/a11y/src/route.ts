@@ -11,7 +11,7 @@ import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
 import { contextDestroyed, installPageHelpers, pageState, readPage, stopsNow } from "./inpage.ts";
-import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
+import { getRunOptions, metaOf, readyAdvice, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
 import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
@@ -244,9 +244,7 @@ export async function assertStillReady(
 ): Promise<void> {
   const now = await stopsNow(page);
   if (now === stops) return;
-  const advice = hasReady
-    ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
-    : "Add a ready selector for this route in playwright.a11y.config.ts.";
+  const advice = readyAdvice(hasReady);
   const moved = resizes.find((one) => one.after !== one.before);
   if (moved !== undefined && moved.before === stops) {
     throw new RunError(
@@ -335,7 +333,7 @@ async function checkRoute(
   // URL in its theme, installs the page helpers and returns its tab stops.
   // The storage and the animation recorder above are init scripts, so they
   // run again on every load. The route test loads the route here, and again
-  // after a group that changed the page on purpose.
+  // after a walk or a group that changed the page.
   const load = async (): Promise<number> => {
     const response = await page.goto(route);
     const status = response?.status();
@@ -376,28 +374,44 @@ async function checkRoute(
   // unless the project seeds storage.
   const stored = await page.context().storageState({ indexedDB: true });
   let stops = await load();
-  // A group that changed the page on purpose (the walk closed a cookie
-  // dialog with Escape) has the route loaded again, so the walks and groups
+  // A group that changed the page (the walk closed a cookie dialog with
+  // Escape, or its Tab made a list load more links) has the route loaded again, so the walks and groups
   // after it see the page as it loads: layout measures the dialog's buttons,
   // and the last count compares with this load, not with the page the walk
-  // left. The storage goes back first, since many dialogs save "closed" when
-  // they close and would stay closed on the next load. setStorageState puts
-  // back cookies, localStorage and IndexedDB; sessionStorage belongs to the
-  // tab, so the page clears it itself. The blank page comes between because
-  // going to the URL the page is on, hash included, loads nothing and answers
-  // nothing.
+  // left. The storage goes back before the load, since many dialogs save
+  // "closed" and would stay closed. The blank page comes first: a page may
+  // save its state as it goes away, and going to the URL the page is on, hash
+  // included, loads nothing and answers nothing. setStorageState puts back
+  // cookies, localStorage and IndexedDB. sessionStorage belongs to the tab
+  // and the origin, so the next page clears it before its own scripts run:
+  // the top document only, since a frame shares it, and not when the page
+  // reloads itself, since it may have saved that it did.
   const reload = async (): Promise<void> => {
-    await readPage(page, () => sessionStorage.clear());
-    await page.context().setStorageState(stored);
     await page.goto("about:blank");
-    stops = await load();
+    await page.context().setStorageState(stored);
+    const clearing = await page.addInitScript(() => {
+      const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+      if (window !== top || entry?.type === "reload") return;
+      try {
+        sessionStorage.clear();
+      } catch {
+        // about:blank has no storage.
+      }
+    });
+    try {
+      stops = await load();
+    } finally {
+      await clearing.dispose();
+    }
     ctx.changedPage = false;
   };
+  const hasReady = readyFor(options, route) !== undefined;
   const ctx: CheckContext = {
     where,
     lang,
     theme: meta.theme,
     primary: meta.primary,
+    hasReady,
     reload,
     // The test's timeout less what the fixtures took before this line is
     // what the checks have; TIME_MARGIN covers both that and the groups
@@ -406,7 +420,6 @@ async function checkRoute(
   };
   const findings = await checkMain(page, ctx);
   const ran = ["structure/main"];
-  const hasReady = readyFor(options, route) !== undefined;
   // The last count of tab stops comes before the first group that may leave
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
@@ -432,7 +445,7 @@ async function checkRoute(
       findings.push(...found);
       // The tab stops around a group that resized the page. The keyboard
       // group counts around its own resize and hands the pair over, since
-      // its walks may change the page on purpose (stress test B7); for
+      // its walks may change the page (stress test B7); for
       // layout the counts around the whole group are the pair. The pair is
       // kept also when the group changed the page and the route is loaded
       // again below: a page that does not come back from the resize must
