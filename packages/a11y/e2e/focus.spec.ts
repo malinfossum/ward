@@ -224,23 +224,114 @@ test("a filled email or number field is caret-only: its content box is left out 
 });
 
 // Stress test B8: the compare's blur would run the page's blur handler, and
-// the error line it draws would count as the field's focus style.
-test("the compare keeps blur and focus from the page: a field that draws an error line on blur adds nothing", async ({
+// the error line it draws would count as the field's focus style. The second
+// read runs the handler, and takes the blurred capture first, so the line is
+// in both captures.
+test("a field that draws an error line on blur is still caret-only, though the second read draws it", async ({
   page,
 }) => {
   await open(page, "/focus/caret-only/fail");
   const lines: number[] = [];
+  const found: string[] = [];
+  await walkPage(page, "/fixture", [
+    async (one, stop) => {
+      const out = await compareHook("/fixture")(one, stop);
+      if (stop.target === "#name") {
+        found.push(...out.map((finding) => finding.rule));
+        lines.push(await one.evaluate(() => document.querySelectorAll(".error").length));
+      }
+      return out;
+    },
+  ]);
+  expect(found).toEqual(["focus/caret-only"]);
+  expect(lines).toEqual([1]);
+});
+
+test("the first read keeps blur and focus from the page: a field that shows focus never runs its blur handler", async ({
+  page,
+}) => {
+  await open(page, "/focus/second-read/guarded");
+  const blurs: unknown[] = [];
   await walkPage(page, "/fixture", [
     async (one, stop) => {
       const found = await compareHook("/fixture")(one, stop);
-      if (stop.target === "#name") {
-        lines.push(await one.evaluate(() => document.querySelectorAll(".error").length));
-      }
+      blurs.push(found.length, await one.evaluate(() => Reflect.get(globalThis, "blurs")));
       return found;
     },
   ]);
-  // The next Tab blurs the field for real, so the line shows only after it.
-  expect(lines).toEqual([0]);
+  expect(blurs).toEqual([0, 0]);
+});
+
+test("a ring a script adds on focus and removes on blur is a focus style, with and without forced colors", async ({
+  page,
+}) => {
+  await open(page, "/focus/second-read/delegated");
+  expect(await compared(page)).toEqual([]);
+  await open(page, "/focus/second-read/delegated");
+  expect(await comparedForced(page)).toEqual([]);
+});
+
+test("listeners on focus and blur that draw nothing leave the button focus/not-visible", async ({
+  page,
+}) => {
+  await open(page, "/focus/second-read/invisible");
+  expect(await compared(page)).toEqual(["focus/not-visible #js"]);
+});
+
+// The lines the run wrote to the log while run ran.
+async function logged(run: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (line: unknown) => lines.push(String(line));
+  try {
+    await run();
+  } finally {
+    console.log = log;
+  }
+  return lines;
+}
+
+for (const [name, path, target] of [
+  ["removes the focused element", "removes", "#gone"],
+  ["moves focus elsewhere", "moves", "#held"],
+] as const) {
+  test(`a page that ${name} on blur gets no finding, one log line and a changed page`, async ({
+    page,
+  }) => {
+    await open(page, `/focus/second-read/${path}`);
+    let lost = 0;
+    const found: Finding[] = [];
+    let stops: string[] = [];
+    const lines = await logged(async () => {
+      const { walk, findings } = await walkPage(page, "/fixture", [
+        compareHook("/fixture", () => lost++),
+      ]);
+      stops = walk.stops.map((stop) => stop.target);
+      found.push(...findings);
+    });
+    expect(found).toEqual([]);
+    expect(stops).toEqual([target, "#after"]);
+    expect(lost).toBe(1);
+    expect(lines).toEqual([
+      `ward-a11y: on /fixture, the page took focus away from ${target} when it was blurred, so its focus style was not read.`,
+    ]);
+  });
+}
+
+test("the keyboard group marks the page changed when a blur took focus away", async ({ page }) => {
+  await open(page, "/focus/second-read/removes");
+  const context: CheckContext = { ...ctx(), primary: false };
+  await logged(async () => {
+    expect(await checkKeyboard(page, context)).toEqual([]);
+  });
+  expect(context.changedPage).toBe(true);
+});
+
+test("a field that selects its own text on focus and has no focus style is caret-only", async ({
+  page,
+}) => {
+  await open(page, "/focus/second-read/selects");
+  expect(await compared(page)).toEqual(["focus/caret-only #code", "focus/caret-only #mail"]);
 });
 
 // Stress test B9: the count came from the 32 px capture.

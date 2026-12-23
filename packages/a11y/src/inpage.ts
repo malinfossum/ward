@@ -106,6 +106,8 @@ export interface PageHelpers {
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
+  collapseSelection(): void;
+  takesText(el: Element): boolean;
   selector(el: Element): string;
   rendered(el: Element): boolean;
   visuallyHidden(el: Element): boolean;
@@ -732,6 +734,22 @@ function pageHelpers(): PageHelpers {
     return el;
   }
 
+  // Collapses the focused field's selection and the document's, so no
+  // highlight is in a capture. A filled email or number field keeps its own.
+  function collapseSelection(): void {
+    const el = deepFocus();
+    // Some input types have no selection, and reading it throws there.
+    try {
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        if (el.selectionEnd !== null) el.setSelectionRange(el.selectionEnd, el.selectionEnd);
+      }
+    } catch {
+      // Nothing to collapse.
+    }
+    const selection = getSelection();
+    if (selection && !selection.isCollapsed) selection.collapseToEnd();
+  }
+
   // The last element a focus event reached, kept by a listener on window in
   // the capture phase and named when it arrives: an element that blurs,
   // removes or hides itself as focus reaches it leaves <body> focused, and
@@ -1080,6 +1098,8 @@ function pageHelpers(): PageHelpers {
     lastFocus,
     byId,
     deepFocus,
+    collapseSelection,
+    takesText,
     selector,
     rendered,
     visuallyHidden,

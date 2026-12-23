@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, a handler that hands focus on when it comes back</title>
+    <style>
+      #held:focus { outline: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Varsel</h1>
+      <p><button id="held" type="button">Lagre</button></p>
+      <p><a id="after" href="/">Etter</a></p>
+    </main>
+    <script>
+      // Focus that no key gave, after a blur, goes on to the link.
+      let tabbing = false;
+      addEventListener("keydown", () => (tabbing = true), true);
+      addEventListener("keyup", () => (tabbing = false), true);
+      const held = document.querySelector("#held");
+      let left = false;
+      held.addEventListener("blur", () => (left = true));
+      held.addEventListener("focus", () => {
+        if (left && !tabbing) document.querySelector("#after").focus();
+      });
+    </script>
+  </body>
+</html>

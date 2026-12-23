@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { type Box, type Cover, restoreAfter } from "../inpage.ts";
-import { finding, plural } from "../rules.ts";
+import { type Finding, finding, oneLine, plural } from "../rules.ts";
 import type { StopHook } from "./keyboard.ts";
 import { type Size, settle, VIEWPORT } from "./layout.ts";
 
@@ -133,37 +133,44 @@ async function capture(page: Page, clip?: Box): Promise<Pixels> {
 // the two captures.
 const HELD = "__wardA11yHeld";
 
+// What hold() keeps for release().
+interface Held {
+  el: Element | null;
+  range: [number, number, "forward" | "backward" | "none"] | null;
+  text: Range | null;
+  quiet: (event: Event) => void;
+}
+
 // Keeps the focused element, followed down through open shadow roots, and
 // collapses its selection: Tab selects the text of a filled field, and the
 // highlight would count as a focus style. A filled email or number field has
 // a selection nothing can collapse (selectionStart is null there and
 // setSelectionRange throws), so its content box, inside the border and the
 // padding, where the text and its highlight are, comes back to be left out
-// of the count. Until release(), a capture listener on window stops blur,
-// focusout, focus and focusin, so the page's own handlers (a check that
-// draws an error line on blur) see none of the pair. A listener on window
-// that the page added before the helpers still runs: a known limit.
+// of the count. Until release(), or letThrough() for the second read, a
+// capture listener on window stops blur, focusout, focus and focusin, so the
+// page's own handlers (a check that draws an error line on blur) see none of
+// the pair. A listener on window that the page added before the helpers still
+// runs: a known limit.
 function hold(key: string): Box | null {
   const el = globalThis.__wardA11y.deepFocus();
   const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el : null;
-  let range: [number, number, "forward" | "backward" | "none"] | null = null;
+  let range: Held["range"] = null;
   // Some input types have no selection, and reading it throws there.
   try {
     if (field && field.selectionStart !== null && field.selectionEnd !== null) {
       range = [field.selectionStart, field.selectionEnd, field.selectionDirection ?? "none"];
-      field.setSelectionRange(field.selectionEnd, field.selectionEnd);
     }
   } catch {
     range = null;
   }
   const selection = getSelection();
   const text = selection && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
-  if (text) selection?.collapseToEnd();
+  globalThis.__wardA11y.collapseSelection();
   const quiet = (event: Event): void => event.stopImmediatePropagation();
   for (const type of ["blur", "focusout", "focus", "focusin"]) addEventListener(type, quiet, true);
   Reflect.set(globalThis, key, { el, range, text, quiet });
-  const takesText = ["text", "search", "email", "tel", "url", "password", "number"];
-  if (!(el instanceof HTMLInputElement) || !takesText.includes(el.type)) return null;
+  if (!(el instanceof HTMLInputElement) || !globalThis.__wardA11y.takesText(el)) return null;
   if (el.value === "" || el.selectionStart !== null) return null;
   const rect = el.getBoundingClientRect();
   const style = getComputedStyle(el);
@@ -177,25 +184,47 @@ function hold(key: string): Box | null {
 
 // Takes focus off the element hold() kept, without moving focus anywhere.
 function blurHeld(key: string): void {
-  const held = Reflect.get(globalThis, key) as { el: Element | null } | undefined;
+  const held = Reflect.get(globalThis, key) as Held | undefined;
   if (held?.el instanceof HTMLElement || held?.el instanceof SVGElement) held.el.blur();
 }
 
-// Gives the element its focus back without scrolling, and its selection, and
-// takes the event guard off again. el.focus() after keyboard use matches
-// :focus-visible again, inside a shadow root too.
+// The second read's blur: the guard comes off first, so the page's own
+// handlers run, and one macrotask lets what they put off run too.
+function letThrough(key: string): Promise<void> {
+  const held = Reflect.get(globalThis, key) as Held;
+  for (const type of ["blur", "focusout", "focus", "focusin"]) {
+    removeEventListener(type, held.quiet, true);
+  }
+  if (held.el instanceof HTMLElement || held.el instanceof SVGElement) held.el.blur();
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+// The second read's focus, with the page's handlers running. False when the
+// same element does not hold focus one macrotask later: the page removed it
+// or moved focus, and there is nothing to compare. A selection a handler made
+// on focus is collapsed again, so its highlight never counts.
+function takeBack(key: string): Promise<boolean> {
+  const { el } = Reflect.get(globalThis, key) as Held;
+  if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      const back = globalThis.__wardA11y.deepFocus() === el;
+      if (back) globalThis.__wardA11y.collapseSelection();
+      resolve(back);
+    }, 0),
+  );
+}
+
+// Gives the element its focus back without scrolling, and its selection, with
+// the event guard on, and takes the guard off again. el.focus() after
+// keyboard use matches :focus-visible again, inside a shadow root too.
 function release(key: string): void {
-  const held = Reflect.get(globalThis, key) as
-    | {
-        el: Element | null;
-        range: [number, number, "forward" | "backward" | "none"] | null;
-        text: Range | null;
-        quiet: (event: Event) => void;
-      }
-    | undefined;
+  const held = Reflect.get(globalThis, key) as Held | undefined;
   Reflect.deleteProperty(globalThis, key);
   if (!held) return;
   const { el, range, text, quiet } = held;
+  // Adding a listener that is already there does nothing.
+  for (const type of ["blur", "focusout", "focus", "focusin"]) addEventListener(type, quiet, true);
   try {
     if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
     if (range && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
@@ -213,18 +242,29 @@ function release(key: string): void {
 }
 
 // The focused capture and the blurred one, and the content box hold() found.
-// The element gets its focus and its selection back afterwards, also when a
+// Guarded, the pair is focused then blurred, and the page's handlers see none
+// of it. Unguarded, they run, and the blurred capture comes first, so what
+// they draw on blur is in both captures and counts as no focus style. Null
+// when an unguarded pair is no evidence because focus did not come back. The
+// element gets its focus and its selection back afterwards, also when a
 // capture threw.
 async function pairOf(
   page: Page,
+  guarded: boolean,
   clip?: Box,
-): Promise<{ focused: Pixels; blurred: Pixels; content: Box | null }> {
+): Promise<{ focused: Pixels; blurred: Pixels; content: Box | null } | null> {
   const content = await page.evaluate(hold, HELD);
   return restoreAfter(
     async () => {
-      const focused = await capture(page, clip);
-      await page.evaluate(blurHeld, HELD);
-      return { focused, blurred: await capture(page, clip), content };
+      if (guarded) {
+        const focused = await capture(page, clip);
+        await page.evaluate(blurHeld, HELD);
+        return { focused, blurred: await capture(page, clip), content };
+      }
+      await page.evaluate(letThrough, HELD);
+      const blurred = await capture(page, clip);
+      if (!(await page.evaluate(takeBack, HELD))) return null;
+      return { focused: await capture(page, clip), blurred, content };
     },
     async () => {
       await page.evaluate(release, HELD);
@@ -235,27 +275,72 @@ async function pairOf(
 // How many pixels differ around the focused element between a capture with
 // focus and one without, at pixelmatch's default threshold. The holes, and
 // the content box of a filled field whose selection cannot be collapsed, are
-// left out.
+// left out. Null as pairOf() is.
+async function countAround(
+  page: Page,
+  guarded: boolean,
+  box: Box,
+  margin: number,
+  holes: readonly Hole[],
+): Promise<number | null> {
+  const clip = clipAround(box, margin, page.viewportSize() ?? VIEWPORT);
+  if (clip === null) return 0;
+  const pair = await pairOf(page, guarded, clip);
+  if (pair === null) return null;
+  const { focused, blurred, content } = pair;
+  const left = content === null ? holes : [...holes, { outer: content }];
+  const ignoreMask = left.length > 0 ? maskOf(clip, left) : undefined;
+  return pixelmatch(focused.data, blurred.data, null, clip.width, clip.height, { ignoreMask });
+}
+
+// The guarded count, the one a stop's first read takes.
 export async function changedPixels(
   page: Page,
   box: Box,
   margin: number,
   holes: readonly Hole[] = [],
 ): Promise<number> {
-  const clip = clipAround(box, margin, page.viewportSize() ?? VIEWPORT);
-  if (clip === null) return 0;
-  const { focused, blurred, content } = await pairOf(page, clip);
-  const left = content === null ? holes : [...holes, { outer: content }];
-  const ignoreMask = left.length > 0 ? maskOf(clip, left) : undefined;
-  return pixelmatch(focused.data, blurred.data, null, clip.width, clip.height, { ignoreMask });
+  return (await countAround(page, true, box, margin, holes)) ?? 0;
+}
+
+// A stop's focus style in two reads, for both compares. The first is guarded,
+// at MARGIN, and a count of CHANGED_MIN or more passes the stop with none of
+// the page's handlers run. Under it, the second read lets them run, so a ring
+// a script adds on focus and removes on blur is seen, and its count decides,
+// at WIDE_MARGIN when the first count was 0. Null when focus did not come
+// back.
+async function readStyle(
+  page: Page,
+  box: Box,
+  holes: readonly Hole[],
+): Promise<{ count: number; margin: number } | null> {
+  const near = await changedPixels(page, box, MARGIN, holes);
+  if (near >= CHANGED_MIN) return { count: near, margin: MARGIN };
+  const margin = near === 0 ? WIDE_MARGIN : MARGIN;
+  const count = await countAround(page, false, box, margin, holes);
+  return count === null ? null : { count, margin };
 }
 
 // Whether any pixel of the viewport differs between a capture with focus and
 // one without, compared exactly: no threshold, byte for byte. Two captures of
 // a page where nothing changed are identical (2,400 pairs on ubuntu-latest).
-export async function viewportChanged(page: Page): Promise<boolean> {
-  const { focused, blurred } = await pairOf(page);
-  return !focused.data.equals(blurred.data);
+// Read as the second read is, with the page's handlers run. Null when focus
+// did not come back.
+async function viewportChanged(page: Page): Promise<boolean | null> {
+  const pair = await pairOf(page, false);
+  return pair === null ? null : !pair.focused.data.equals(pair.blurred.data);
+}
+
+// A stop the page took focus away from: no finding, one log line, and the
+// callback, which marks the page changed.
+function lost(where: string, target: string, onLost: () => void): Finding[] {
+  console.log(
+    oneLine(
+      `ward-a11y: on ${where}, the page took focus away from ${target} when it was blurred, so its focus style was not read.`,
+    ),
+  );
+  onLost();
+  return [];
 }
 
 // How the change around a flagged stop reads in a message, with the margin
@@ -280,23 +365,23 @@ export function hiddenBy(cover: Cover): boolean {
 }
 
 // The pixel compare at each stop: focused against blurred, in a clip around
-// the element, widened when nothing changed. Under CHANGED_MIN, a text field
-// is focus/caret-only, and anything else is focus/faint when some pixel of
-// the viewport changes and focus/not-visible when none does. A stop covered
-// at all nine points is left to the obscured rules: with the cover left out,
-// nothing of it is left to compare. A stop covered in part is compared with the cover
-// left out of the count (stress test B4), and when flagged it is
-// focus/faint, never focus/not-visible: its indicator may lie under the
-// cover, and "nothing shows" would be a WCAG claim the compare cannot make.
-export function compareHook(where: string): StopHook {
+// the element, as readStyle() reads it. Under CHANGED_MIN, a text field is
+// focus/caret-only, and anything else is focus/faint when some pixel of the
+// viewport changes and focus/not-visible when none does. A stop covered at
+// all nine points is left to the obscured rules. A stop covered in part is
+// compared with the cover left out of the count (stress test B4), and when
+// flagged it is focus/faint, never focus/not-visible: its indicator may lie
+// under the cover, and "nothing shows" would be a WCAG claim the compare
+// cannot make. onLost runs when the page took focus away during a read.
+export function compareHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
     const cover = await coverNow(page);
     if (cover.covered === SAMPLES) return [];
     const holes = cover.areas.map((outer) => ({ outer }));
-    const near = await changedPixels(page, stop.box, MARGIN, holes);
-    const margin = near === 0 ? WIDE_MARGIN : MARGIN;
-    const count = near === 0 ? await changedPixels(page, stop.box, WIDE_MARGIN, holes) : near;
+    const read = await readStyle(page, stop.box, holes);
+    if (read === null) return lost(where, stop.target, onLost);
+    const { count, margin } = read;
     if (count >= CHANGED_MIN) return [];
     if (stop.textField) {
       return [
@@ -319,7 +404,9 @@ export function compareHook(where: string): StopHook {
         ),
       ];
     }
-    if (await viewportChanged(page)) {
+    const changed = await viewportChanged(page);
+    if (changed === null) return lost(where, stop.target, onLost);
+    if (changed) {
       return [
         finding(
           "focus/faint",
@@ -398,7 +485,7 @@ async function edgesOf(page: Page): Promise<{
 // border, and that ring shows. Forced colors override caret-color, so a text
 // field under CHANGED_MIN is focus/caret-only here too, never
 // focus/forced-colors.
-export function forcedColorsHook(where: string): StopHook {
+export function forcedColorsHook(where: string, onLost: () => void = () => {}): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
     const cover = await coverNow(page);
@@ -411,9 +498,9 @@ export function forcedColorsHook(where: string): StopHook {
     // Fixed or sticky content over part of it is left out too.
     const holes: Hole[] = cover.areas.map((outer) => ({ outer }));
     if (!edges.outline) holes.push(band);
-    const near = await changedPixels(page, box, MARGIN, holes);
-    const margin = near === 0 ? WIDE_MARGIN : MARGIN;
-    const count = near === 0 ? await changedPixels(page, box, WIDE_MARGIN, holes) : near;
+    const read = await readStyle(page, box, holes);
+    if (read === null) return lost(where, stop.target, onLost);
+    const { count, margin } = read;
     if (count >= CHANGED_MIN) return [];
     if (stop.textField) {
       return [

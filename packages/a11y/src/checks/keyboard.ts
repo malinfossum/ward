@@ -844,7 +844,7 @@ export function budgetHook(
     throw new RunError(
       "suite/walk-limit",
       oneLine(
-        `${where}: the keyboard check had walked ${plural(stop.index, "stop")} in this pass after ${(spent / 1000).toFixed(1)} s, which leaves less than ${TIME_MARGIN / 1000} s of the ${budget.timeout / 1000} s test timeout for the checks after it, so it stopped here. A stop that shows no focus takes two or three more pairs of captures than one that does: give links and buttons a :focus-visible outline, or split a page this long.`,
+        `${where}: the keyboard check had walked ${plural(stop.index, "stop")} in this pass after ${(spent / 1000).toFixed(1)} s, which leaves less than ${TIME_MARGIN / 1000} s of the ${budget.timeout / 1000} s test timeout for the checks after it, so it stopped here. A stop that shows no focus takes one or two more pairs of captures than one that does: give links and buttons a :focus-visible outline, or split a page this long.`,
       ),
     );
   };
@@ -924,9 +924,13 @@ async function stillHelped(page: Page): Promise<boolean> {
 // the step after them.
 export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Finding[]> {
   const guard = ctx.budget ? [budgetHook(ctx.where, ctx.budget)] : [];
+  // A compare that lost focus to the page's own blur handler changed the page.
+  const changed = (): void => {
+    ctx.changedPage = true;
+  };
   const { walk, findings } = await walkPage(page, ctx.where, [
     ...guard,
-    compareHook(ctx.where),
+    compareHook(ctx.where, changed),
     obscuredHook(ctx.where),
   ]);
   markChanged(walk, ctx);
@@ -941,7 +945,7 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
   if (!(await stillHelped(page))) return [...wide, ...skip];
   await freshPage(ctx);
   const forced = await withForcedColors(page, () =>
-    walkPage(page, ctx.where, [...guard, forcedColorsHook(ctx.where)]),
+    walkPage(page, ctx.where, [...guard, forcedColorsHook(ctx.where, changed)]),
   );
   markChanged(forced.walk, ctx);
   await freshPage(ctx);

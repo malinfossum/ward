@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, listeners that draw nothing</title>
+    <style>
+      button:focus, input:focus { outline: none; }
+      /* The class changes nothing that shows. */
+      .ring { cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Skjema</h1>
+      <div id="wrapper">
+        <p><button id="js" type="button">Lagre</button></p>
+      </div>
+    </main>
+    <script>
+      // The way React delegates onFocus and onBlur to a wrapper.
+      const wrapper = document.querySelector("#wrapper");
+      wrapper.addEventListener("focusin", (event) => {
+        if (event.target.matches(":focus-visible")) event.target.classList.add("ring");
+      });
+      wrapper.addEventListener("focusout", (event) => event.target.classList.remove("ring"));
+    </script>
+  </body>
+</html>

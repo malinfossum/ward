@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, a component that removes itself on blur</title>
+    <style>
+      #gone:focus { outline: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Varsel</h1>
+      <p><button id="gone" type="button">Lukk</button></p>
+      <p><a id="after" href="/">Etter</a></p>
+    </main>
+    <script>
+      const gone = document.querySelector("#gone");
+      gone.addEventListener("focusout", () => gone.remove());
+    </script>
+  </body>
+</html>

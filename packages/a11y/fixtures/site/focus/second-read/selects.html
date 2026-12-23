@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Second read, a field that selects its own text on focus</title>
+    <style>
+      input:focus { outline: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Kopier</h1>
+      <p><label for="code">Kode</label> <input id="code" type="text" value="4242 4242 4242"></p>
+      <p><label for="mail">E-post</label> <input id="mail" type="email" value="ola@example.no"></p>
+    </main>
+    <script>
+      for (const field of document.querySelectorAll("input")) {
+        field.addEventListener("focus", () => field.select());
+      }
+    </script>
+  </body>
+</html>
