@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Many links with no focus style</title>
+    <style>
+      a:focus { outline: none; }
+      li a { display: inline-block; min-width: 44px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lenker</h1>
+      <ul></ul>
+    </main>
+    <script>
+      // 400 links, each one flagged and compared three times: more than a
+      // route test with a short timeout can walk.
+      const list = document.querySelector("ul");
+      for (let n = 1; n <= 400; n++) list.insertAdjacentHTML("beforeend", `<li><a href="/">Lenke ${n}</a></li>`);
+    </script>
+  </body>
+</html>

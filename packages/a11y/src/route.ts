@@ -55,6 +55,7 @@ function oneLineCause(error: unknown): unknown {
   const rest = stack.startsWith(header) ? stack.slice(header.length) : stack;
   const frames = rest.split("\n").filter((line) => /^\s+at /.test(line));
   copy.stack = [`${copy.name}: ${copy.message}`, ...frames].join("\n");
+  if (error.cause !== undefined) copy.cause = oneLineCause(error.cause);
   return copy;
 }
 
@@ -85,19 +86,17 @@ export async function runCheck(
 // After a check group: a client redirect that landed while the group ran
 // fails the route in my own words, naming the group. When the group threw
 // because its page went away, the new page's URL may not be in yet, so the
-// check waits up to 2 s for the URL to change, and that error is not kept
-// as the cause: Playwright would print its "Execution context was
-// destroyed" under my words, and the URL already says what happened. Any
-// other error is kept as the cause, and any error or none is compared with
-// the URL as it is.
+// check waits up to 2 s for the URL to change. A route that left its URL
+// fails with no cause: Playwright would print the group's error (a destroyed
+// context, a TypeError from a page without the helpers) under my words, and
+// the URL already says what happened.
 export async function assertOnRoute(
   page: Page,
   where: string,
   group: string,
   error?: unknown,
 ): Promise<void> {
-  const destroyed = error !== undefined && contextDestroyed(error);
-  if (destroyed) {
+  if (error !== undefined && contextDestroyed(error)) {
     await page
       .waitForURL((url) => routeOfUrl(url.href) !== where, { timeout: 2000 })
       .catch(() => undefined);
@@ -108,7 +107,6 @@ export async function assertOnRoute(
     oneLine(
       `ward-a11y: ${where} ended on ${landed} while the ${group} check ran. A listed route must stay on its own URL.`,
     ),
-    error === undefined || destroyed ? undefined : { cause: error },
   );
 }
 

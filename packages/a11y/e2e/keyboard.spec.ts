@@ -86,13 +86,17 @@ test("the walk ends when focus leaves the page, with no element left focused and
   page,
 }) => {
   await open(page, "/keyboard/focus-dropped/pass");
+  await page.evaluate(() => {
+    document.body.style.minHeight = "3000px";
+    scrollTo(0, 400);
+  });
   const { walk } = await walkOn(page);
   // One Tab per stop, and one more that leaves the page.
   expect(walk.presses).toBe(walk.stops.length + 1);
   expect(walk.width).toBe(1280);
   expect(
     await page.evaluate(() => [document.activeElement === document.body, scrollX, scrollY]),
-  ).toEqual([true, 0, 0]);
+  ).toEqual([true, 0, 400]);
 });
 
 // Stress test A1: stop 0 is only an open modal's focus. A heading a single
@@ -730,6 +734,36 @@ test("the skip-link probe puts back the URL, the scroll and focus, and a hash ro
     ]),
   ).toEqual([0, 0, true]);
   await assertOnRoute(page, "/keyboard/skip-link/router", "keyboard");
+});
+
+// "#" is no target, and "#/" and "#!/" are hash routes: none of them is a
+// skip link, so no route of a hash router is flagged for its first link.
+for (const href of ["#", "#/", "#!/om"]) {
+  test(`a first stop that links to ${href} is no skip link`, async ({ page }) => {
+    await open(page, "/keyboard/skip-link/router");
+    await page.evaluate((to) => {
+      document.querySelector("#skip")?.remove();
+      document.querySelector("nav a")?.setAttribute("href", to);
+    }, href);
+    expect(await checkKeyboard(page, ctx())).toEqual([]);
+    expect(await page.evaluate(() => Reflect.get(globalThis, "routed"))).toBe(0);
+  });
+}
+
+// The new page has no helpers, so no walk follows. Without a reload, layout
+// would run without them and throw, and the finding would be lost.
+test("a skip link that loads the same path again keeps its finding and asks for a reload", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/skip-link/reload");
+  const context = ctx();
+  const findings = await checkKeyboard(page, context);
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/skip-link", "#skip"],
+  ]);
+  expect(context.changedPage).toBe(true);
+  expect(context.resized?.after).toBe(context.resized?.before);
+  expect(context.resized).toBeDefined();
 });
 
 test("the skip-link probe puts the scroll back after Enter scrolled to the target", async ({

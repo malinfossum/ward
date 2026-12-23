@@ -88,7 +88,8 @@ const SENTINEL = "__ward-a11y-sentinel";
 // still reports forced colors while the page paints the author colors again.
 // forced-color-adjust is inherited, so the sentinel sets its own: on a page
 // that opts its root out it would keep its author color, and every capture
-// would throw (stress test B6).
+// would throw (stress test B6). Both are !important, so no rule of the page
+// can take them over.
 export async function forcedColorsHeld(page: Page): Promise<boolean> {
   return page.evaluate((id) => {
     let sentinel = document.getElementById(id);
@@ -99,8 +100,8 @@ export async function forcedColorsHeld(page: Page): Promise<boolean> {
       sentinel.style.setProperty("position", "fixed");
       sentinel.style.setProperty("left", "-500px");
       sentinel.style.setProperty("top", "0");
-      sentinel.style.setProperty("forced-color-adjust", "auto");
-      sentinel.style.setProperty("color", "rgb(1, 2, 3)");
+      sentinel.style.setProperty("forced-color-adjust", "auto", "important");
+      sentinel.style.setProperty("color", "rgb(1, 2, 3)", "important");
       sentinel.textContent = "x";
       document.documentElement.append(sentinel);
     }
@@ -354,7 +355,7 @@ function nearby(count: number, margin: number): string {
 export const SAMPLES = 9;
 
 // What fixed or sticky content covers of the focused element now.
-async function coverNow(page: Page): Promise<Cover> {
+export async function coverNow(page: Page): Promise<Cover> {
   return page.evaluate(() => globalThis.__wardA11y.coverOf());
 }
 
@@ -502,13 +503,16 @@ export function forcedColorsHook(where: string, onLost: () => void = () => {}): 
     if (read === null) return lost(where, stop.target, onLost);
     const { count, margin } = read;
     if (count >= CHANGED_MIN) return [];
+    // The border is named only when its band was left out.
+    const outsideIt = edges.outline ? "" : " outside its border";
+    const outsideOwn = edges.outline ? "" : " outside its own border";
     if (stop.textField) {
       return [
         finding(
           "focus/caret-only",
           where,
           stop.target,
-          `In forced colors, ${nearby(count, margin)} outside its border when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
+          `In forced colors, ${nearby(count, margin)}${outsideIt} when this ${stop.role} takes focus, so the caret is all that shows it. Give it a :focus-visible outline, which forced colors keep.`,
         ),
       ];
     }
@@ -517,7 +521,7 @@ export function forcedColorsHook(where: string, onLost: () => void = () => {}): 
         "focus/forced-colors",
         where,
         stop.target,
-        `In forced colors, ${nearby(count, margin)} outside its own border when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
+        `In forced colors, ${nearby(count, margin)}${outsideOwn} when this ${stop.role} takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.`,
       ),
     ];
   };

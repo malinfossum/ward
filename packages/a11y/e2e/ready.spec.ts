@@ -1,6 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, type TestInfo, test } from "@playwright/test";
 import type { CheckContext } from "../src/checks/types.ts";
-import { assertOnRoute, assertStillReady, runCheck, waitUntilReady } from "../src/route.ts";
+import { setRunOptions } from "../src/options.ts";
+import {
+  assertOnRoute,
+  assertStillReady,
+  runCheck,
+  runRoute,
+  waitUntilReady,
+} from "../src/route.ts";
 import { type Finding, oneLine, RunError } from "../src/rules.ts";
 
 const ctx: CheckContext = { where: "/fixture", lang: "nb", theme: "dark", primary: true };
@@ -139,6 +146,63 @@ test("a check that throws names the check and the route on one line, with the ca
   expect(frames).toEqual((cause.stack ?? "").split("\n").slice(3));
   expect(frames.length).toBeGreaterThan(0);
   for (const frame of frames) expect(frame).toMatch(/^\s+at /);
+});
+
+// Playwright prints causes recursively, so a cause of the cause is one line
+// too, and is not lost.
+test("a cause inside the cause is kept, on one line", async ({ page }) => {
+  const check = {
+    name: "layout",
+    everyTheme: false,
+    run: async (): Promise<Finding[]> => {
+      throw new Error("outer", { cause: new RangeError("inner\n::error::spoofed") });
+    },
+  };
+  const failure = await runCheck(check, page, ctx, "/a").catch((error: Error) => error);
+  const inner = ((failure as Error).cause as Error).cause as Error;
+  expect(inner.name).toBe("RangeError");
+  expect(inner.message).toBe("inner ::error::spoofed");
+});
+
+// A redirect that lands before a read makes it reject with a TypeError, and
+// the URL already says what happened.
+test("a route that left its URL fails with no cause under the message", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => history.replaceState(null, "", "/elsewhere"));
+  const failure = await assertOnRoute(page, "/", "axe", new TypeError("no helpers")).catch(
+    (error: Error) => error,
+  );
+  expect((failure as Error).message).toContain("/ ended on /elsewhere");
+  expect((failure as Error).cause).toBeUndefined();
+});
+
+// The route test hands its timeout to the keyboard group, which stops with a
+// cause while there is still time for the report.
+test("a route test stops its keyboard walk with suite/walk-limit before it times out", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(25_000);
+  setRunOptions({
+    build: "site",
+    themes: ["dark"],
+    languages: { nb: { routes: ["/unstyled-links"] } },
+  });
+  // The fields runRoute reads, with the run records in this test's folder.
+  const route = {
+    testId: testInfo.testId,
+    config: { configFile: testInfo.outputPath("playwright.a11y.config.ts") },
+    project: { name: "dark-nb", metadata: { theme: "dark", lang: "nb", primary: true } },
+    repeatEachIndex: 0,
+    timeout: testInfo.timeout,
+    attach: async () => {},
+  } as unknown as TestInfo;
+  const failure = await runRoute(page, route, "nb", "/unstyled-links").catch(
+    (error: unknown) => error,
+  );
+  expect((failure as RunError).rule).toBe("suite/walk-limit");
+  expect((failure as RunError).message).toMatch(
+    /the keyboard check had walked \d+ stops in this pass after \d+\.\d s, which leaves less than 15 s of the 25 s test timeout/,
+  );
 });
 
 test("a check that throws something other than an Error keeps it as the cause", async ({

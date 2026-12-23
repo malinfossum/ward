@@ -291,8 +291,10 @@ test("order skips stop 0, fixed stops, stops with no box, and the stop after a r
   assert.deepEqual(pair({}, {}, [{ kind: "restarted", after: 1 }]), []);
   assert.deepEqual(pair({}, {}, [{ kind: "escaped", key: "Escape", at: [1] }]), []);
   assert.deepEqual(pair({}, {}, [{ kind: "jumped", from: 1, to: "#s2" }]), []);
-  const zero = chained([stop(0, { box: right }), stop(1, { box: left })]).map((one) =>
-    one.index === 0 ? { ...one, previousBox: left } : one,
+  // Stop 0 lies before the box it would be read after, so only the skip keeps
+  // it quiet.
+  const zero = chained([stop(0, { box: left }), stop(1, { box: right })]).map((one) =>
+    one.index === 0 ? { ...one, previousBox: right } : one,
   );
   assert.equal(walkFindings(walkOf(zero), "/").filter((found) => found.target === "#s0").length, 0);
 });

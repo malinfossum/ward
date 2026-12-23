@@ -9,7 +9,14 @@ import {
   type StopRead,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
-import { compareHook, forcedColorsHook, hiddenBy, SAMPLES, withForcedColors } from "./focus.ts";
+import {
+  compareHook,
+  coverNow,
+  forcedColorsHook,
+  hiddenBy,
+  SAMPLES,
+  withForcedColors,
+} from "./focus.ts";
 import { atViewport, NARROW, settle, VIEWPORT } from "./layout.ts";
 import type { CheckContext } from "./types.ts";
 
@@ -386,8 +393,8 @@ async function walkFrom(
   }
 }
 
-// Walks the page with the Tab key from where focus is now, or from the top
-// when nothing has focus. Puts back the scroll position it found and leaves
+// Walks from the top of the page, or from the focused element when an open
+// modal holds focus at load. Puts back the scroll position it found and leaves
 // no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
 // does not settle: the keyboard group settles once after its last pass.
 export async function walkPage(
@@ -548,7 +555,7 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
 export function obscuredHook(where: string): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
-    const cover = await page.evaluate(() => globalThis.__wardA11y.coverOf());
+    const cover = await coverNow(page);
     if (cover.covered === 0) return [];
     const by = cover.by ?? "fixed content";
     const fix = `Set scroll-padding on the page as tall as ${by}, so the browser scrolls focus clear of it, or keep ${by} out of the way.`;
@@ -771,7 +778,7 @@ const COMPARE_RULES = ["focus/not-visible", "focus/faint", "focus/caret-only"];
 const OBSCURED_RULES = ["focus/obscured", "focus/partly-obscured"];
 
 // The rule ids the keyboard group runs in this theme. The skip-link probe
-// runs in the primary theme only.
+// and the forced-colors compare run in the primary theme only.
 export function keyboardRules(ctx: CheckContext): readonly string[] {
   const every = [...WALK_RULES, ...COMPARE_RULES, ...OBSCURED_RULES];
   return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
@@ -790,7 +797,8 @@ function oncePerElement(findings: Finding[]): Finding[] {
 // The findings of two passes over the page, one per rule and element. An
 // element that fails a rule in both keeps the first pass's message, which
 // ends naming both passes; one that fails it in the second pass alone ends
-// naming that pass, when the message does not say it already.
+// with secondOnly. The caller gives no secondOnly when its messages already
+// name the pass.
 function mergePasses(
   first: Finding[],
   second: Finding[],
@@ -953,7 +961,14 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     return wide;
   }
   const skip = await skipLinkFindings(page, walk, ctx);
-  if (!(await stillHelped(page))) return [...wide, ...skip];
+  if (!(await stillHelped(page))) {
+    // The page was loaded again under the walk, so the route test loads the
+    // route again before the next group, and no resize was made here.
+    const stops = await stopsNow(page);
+    ctx.changedPage = true;
+    ctx.resized = { before: stops, after: stops };
+    return [...wide, ...skip];
+  }
   await freshPage(ctx);
   const forced = await withForcedColors(page, () =>
     walkPage(page, ctx.where, [...guard, forcedColorsHook(ctx.where, changed)]),

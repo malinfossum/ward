@@ -114,34 +114,52 @@ test("the compare puts back focus, the selection of a filled field and the scrol
   page,
 }) => {
   await open(page, "/focus/caret-only/fail");
-  const seen: unknown[] = [];
+  // The fields lie far down, so the walk scrolls to them and every clip is
+  // taken on a scrolled page.
+  await page.evaluate(() => {
+    document.querySelector("h1")?.style.setProperty("margin-bottom", "2000px");
+    document.body.style.minHeight = "4000px";
+    scrollTo(0, 300);
+  });
+  const seen: (string | number | null)[][] = [];
+  const found: string[] = [];
   await walkPage(page, "/fixture", [
     async (one, stop) => {
-      const before = await one.evaluate(() => {
-        const field = document.activeElement as HTMLInputElement;
-        return [field.id, field.selectionStart, field.selectionEnd, scrollY];
-      });
-      const found = await compareHook("/fixture")(one, stop);
-      const after = await one.evaluate(() => {
-        const field = document.activeElement as HTMLInputElement;
-        return [field.id, field.selectionStart, field.selectionEnd, scrollY];
-      });
-      seen.push(before, after);
-      return found;
+      const read = () =>
+        one.evaluate(() => {
+          const field = document.activeElement as HTMLInputElement;
+          return [field.id, field.selectionStart, field.selectionEnd, scrollY];
+        });
+      const before = await read();
+      const out = await compareHook("/fixture")(one, stop);
+      seen.push(before, await read());
+      found.push(...out.map((finding) => `${finding.rule} ${finding.target}`));
+      return out;
     },
   ]);
   // Tab selected the text field's text; the compare collapsed it and put it
   // back. The email and number fields have no selection to read.
-  expect(seen).toEqual([
-    ["q", 0, 4, 0],
-    ["q", 0, 4, 0],
-    ["mail", null, null, 0],
-    ["mail", null, null, 0],
-    ["count", null, null, 0],
-    ["count", null, null, 0],
-    ["name", 0, 0, 0],
-    ["name", 0, 0, 0],
+  expect(seen.map((row) => row.slice(0, 3))).toEqual([
+    ["q", 0, 4],
+    ["q", 0, 4],
+    ["mail", null, null],
+    ["mail", null, null],
+    ["count", null, null],
+    ["count", null, null],
+    ["name", 0, 0],
+    ["name", 0, 0],
   ]);
+  for (let at = 0; at < seen.length; at += 2) {
+    expect(seen[at]?.[3]).toBeGreaterThan(300);
+    expect(seen[at + 1]?.[3]).toBe(seen[at]?.[3]);
+  }
+  expect(found).toEqual([
+    "focus/caret-only #q",
+    "focus/caret-only #mail",
+    "focus/caret-only #count",
+    "focus/caret-only #name",
+  ]);
+  expect(await page.evaluate(() => scrollY)).toBe(300);
 });
 
 test("an element at the edge of the viewport or partly outside it is compared in a clip cut to the viewport", async ({
@@ -178,6 +196,13 @@ test("a stop the walk meets twice is compared twice and reported once", async ({
       event.preventDefault();
       buttons.find((button) => button !== document.activeElement)?.focus();
     });
+  });
+  const { walk } = await walkPage(page, "/fixture");
+  expect(walk.stops.filter((stop) => stop.target === "#save")).toHaveLength(2);
+  // Escape hid the sheet; the group's walk starts with it open again.
+  await page.evaluate(() => {
+    const sheet = document.querySelector<HTMLElement>("#sheet");
+    if (sheet) sheet.hidden = false;
   });
   const findings = await checkKeyboard(page, ctx());
   expect(
@@ -488,6 +513,51 @@ test("a page that opts its root out of forced colors is judged as it paints, and
   expect(await comparedForced(page)).toEqual(["focus/forced-colors #bare"]);
 });
 
+// An !important rule beats an inline style without it, and the sentinel kept
+// its author color, so every primary route became a run error.
+test("a page that opts every element out with !important gets no run error", async ({ page }) => {
+  await open(page, "/focus/forced-colors/fail");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>* { forced-color-adjust: none !important; }</style>",
+    );
+  });
+  expect(await comparedForced(page)).toEqual([]);
+});
+
+// An !important color on every element would also repaint the sentinel, and
+// it would then read as forced colors holding when they do not.
+test("a page that colors every element with !important cannot fool the sentinel", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/pass");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML("beforeend", "<style>* { color: #ddd !important; }</style>");
+  });
+  expect(await forcedColorsHeld(page)).toBe(false);
+});
+
+// 43: the band counts when the element draws an outline, so the message may
+// not say it was left out.
+test("a forced-colors finding on an element with an outline does not name its border", async ({
+  page,
+}) => {
+  await open(page, "/focus/forced-colors/fail");
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>#save:focus-visible { outline: 2px solid; outline-offset: 100px; box-shadow: none; }</style>",
+    );
+  });
+  const { findings } = await withForcedColors(page, () =>
+    walkPage(page, "/fixture", [forcedColorsHook("/fixture")]),
+  );
+  expect(findings.map((found) => found.message)).toEqual([
+    "In forced colors, no change within 32 px of it stands out when this button takes focus, so focus does not show in a high contrast theme. A box-shadow or a background change disappears there; add an outline, which forced colors keep.",
+  ]);
+});
+
 test("a capture in forced colors throws when the sentinel shows they did not hold", async ({
   page,
 }) => {
@@ -642,6 +712,12 @@ test("a button partly under a fixed chat button is compared outside it: focus/fa
       "beforeend",
       `<button id="chat" type="button" aria-label="Chat" style="position: fixed; left: ${rect.left - 30}px; top: ${rect.top - 30}px; width: 60px; height: 60px">?</button>`,
     );
+    // The chat button draws inside itself while #save has focus: a change
+    // under the cover, which is no indicator of #save.
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>body:has(#save:focus) #chat { outline: 4px solid; outline-offset: -12px; }</style>",
+    );
   });
   const { findings } = await walkPage(page, "/fixture", [
     compareHook("/fixture"),
@@ -652,6 +728,16 @@ test("a button partly under a fixed chat button is compared outside it: focus/fa
     ["focus/partly-obscured", "#save"],
   ]);
   expect(findings[0]?.message).toMatch(/^When this button takes focus, .* outside #chat/);
+  // The forced-colors compare leaves the cover out too.
+  await page.evaluate(() => {
+    document.head.insertAdjacentHTML(
+      "beforeend",
+      "<style>@media (forced-colors: active) { #save:focus-visible { outline: none; } }</style>",
+    );
+  });
+  expect((await comparedForced(page)).filter((found) => found.endsWith("#save"))).toEqual([
+    "focus/forced-colors #save",
+  ]);
 });
 
 // The compare and the obscured read on every stop, as [rule, target].
