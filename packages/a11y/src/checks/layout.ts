@@ -382,11 +382,21 @@ function findOverlaps(): Overlap[] {
   return [...found.values()];
 }
 
-// The targets under 44 x 44 px at the size the page is now. Plan 4's
-// audit() measures a scenario's state with it.
-export async function undersizedTargets(page: Page): Promise<Target[]> {
+// The targets under 44 x 44 px at the size the page is now: audit() measures
+// a scenario's state with it.
+// With a scope, only the targets in the one element it selects.
+export async function undersizedTargets(page: Page, scope?: string): Promise<Target[]> {
   await installPageHelpers(page);
-  return page.evaluate(measureTargets);
+  const targets = await page.evaluate(measureTargets);
+  if (scope === undefined) return targets;
+  const inside = await page.evaluate(
+    ([css, found]) => {
+      const root = document.querySelector(css);
+      return found.map((target) => root?.contains(document.querySelector(target)) ?? false);
+    },
+    [scope, targets.map((one) => one.target)] as const,
+  );
+  return targets.filter((_, index) => inside[index]);
 }
 
 // What two widths found, by element, in the order the widths are given.
@@ -413,19 +423,15 @@ const px = (value: number): string => {
   return String(value < 44 - 0.01 ? Math.min(shown, 43.9) : shown);
 };
 
-export function targetFindings(where: string, narrow: Target[], wide: Target[]): Finding[] {
-  return perElement([
-    ["320 px", narrow],
-    ["1280 px", wide],
-  ]).map(({ target, seen }) => {
-    const sizes = seen.map(
-      ([width, size]) => `${px(size.width)} × ${px(size.height)} px at ${width}`,
-    );
+// One finding per element, whatever number of sizes it was measured at.
+export function targetFindings(where: string, sizes: Array<[size: string, Target[]]>): Finding[] {
+  return perElement(sizes).map(({ target, seen }) => {
+    const measured = seen.map(([at, size]) => `${px(size.width)} × ${px(size.height)} px at ${at}`);
     return finding(
       "layout/target-44",
       where,
       target,
-      `It measures ${sizes.join(" and ")}. A standalone target is at least 44 × 44 px.`,
+      `It measures ${measured.join(" and ")}. A standalone target is at least 44 × 44 px.`,
     );
   });
 }
@@ -483,7 +489,10 @@ export async function checkLayout(page: Page, ctx: CheckContext): Promise<Findin
   return [
     ...reflowFindings(ctx.where, narrow.facts),
     ...spacingFindings(ctx.where, spaced),
-    ...targetFindings(ctx.where, narrow.targets, wideTargets),
+    ...targetFindings(ctx.where, [
+      ["320 px", narrow.targets],
+      ["1280 px", wideTargets],
+    ]),
     ...zoomFindings(ctx.where, zoomed),
     ...overlapFindings(ctx.where, narrow.overlaps, wideOverlaps),
   ];

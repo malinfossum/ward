@@ -102,6 +102,7 @@ export const RULES = {
     title: "No focused element is partly covered by fixed or sticky content",
   },
   "focus/on-body": { label: "house", title: "Focus is on an element when a scenario step ends" },
+  "route/focus": { label: "house", title: "A route change moves focus to the new page's heading" },
   "announce/missing": {
     label: "wcag",
     criterion: "4.1.3",
