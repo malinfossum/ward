@@ -150,18 +150,6 @@ const PAST_THE_CAP = page({
   ).join("")}</ul></main>`,
 });
 
-// One run only (stress test B2): 450 links with no focus style in the
-// primary theme, each stop flagged and given three capture pairs in the
-// first walk and two in the forced-colors one. Removed after the Linux run.
-const MANY_UNSTYLED = page({
-  head: `${THEME}<style>a:focus { outline: none; }</style>`,
-  body: `<main><h1>Om</h1><ul>${Array.from(
-    { length: 450 },
-    (_, index) =>
-      `<li><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px">Lenke ${index + 1}</a></li>`,
-  ).join("")}</ul></main>`,
-});
-
 // The cookie dialog of MODAL_AT_LOAD over the header of RESIZE_STICKS
 // (stress test B7). Every walk closes the dialog with Escape, so the route is
 // loaded again after each one, and the keyboard group's own count around its
@@ -950,16 +938,5 @@ defineSuite((title, body) =>
     exit: 1,
     output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
     absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
-  },
-  {
-    // One theme, so the route test in dark-nb is the one to time.
-    name: "many-unstyled",
-    files: {
-      "site/about/index.html": MANY_UNSTYLED,
-      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
-    },
-    exit: 1,
-    output: [/WCAG 2\.4\.7 {2}focus\/not-visible/, /\b1 failed\b/],
-    absent: [/Test timeout of \d+ms exceeded/, /suite\/walk-limit/],
   },
 ];
