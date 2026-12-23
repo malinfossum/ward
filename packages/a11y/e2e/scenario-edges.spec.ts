@@ -307,6 +307,83 @@ for (const mode of ["open", "closed"] as const) {
   });
 }
 
+test("form: a summary that is one link outside any list or box is a summary", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><p><a id="first" href="#zip" hidden>Feil i zip</a></p><form>${field("zip")}${button}</form>${onGo(
+      `${wrong("zip")}; at("#first").hidden = false; at("#first").focus();`,
+    )}`,
+  );
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+// Attaches a root of its own to each element the selector finds.
+const attach = (page: Page, css: string, mode: ShadowRootMode, html: string): Promise<void> =>
+  page.evaluate(
+    ([where, kind, inner]) => {
+      for (const host of document.querySelectorAll(where)) {
+        const root = host.attachShadow({ mode: kind });
+        root.innerHTML = inner;
+        Reflect.set(globalThis, "go", root.querySelector("button"));
+        Reflect.set(host, "inner", root.firstElementChild);
+      }
+    },
+    [css, mode, html] as const,
+  );
+
+for (const mode of ["open", "closed"] as const) {
+  test(`form: a summary with focus on a component with a root (${mode}) in it is a summary`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><form>${summary("zip")}${field("zip")}${button}</form>${onGo(`
+        ${wrong("zip")}; at("#summary").hidden = false; at("#title").inner.focus();`)}`,
+    );
+    await page.evaluate(() => {
+      document
+        .querySelector("#summary")
+        ?.insertAdjacentHTML("afterbegin", '<div id="title"></div>');
+    });
+    await attach(page, "#title", mode, '<h2 tabindex="-1">Feil</h2>');
+    expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+  });
+
+  test(`form: a submit button in a root (${mode}) submits the form around it`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><form novalidate><label>Navn <input id="name" required></label><div id="submit"></div></form>`,
+    );
+    await attach(page, "#submit", mode, "<button type=button>Send</button>");
+    const found = await expectFormErrors(page, ctx, go(page), soon);
+    expect(names(found)).toContain("forms/error-unmarked #name");
+  });
+
+  test(`form: two components with the same id inside (${mode}) are two fields`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><div class="field" title="Fire siffer"></div><div class="field" title="Minst to tegn"></div>${button}${onGo(`
+        document.querySelectorAll(".field")[0].inner.querySelector("input").setAttribute("aria-invalid", "true");`)}`,
+    );
+    await attach(
+      page,
+      ".field",
+      mode,
+      '<p><label for="input">Felt</label> <input id="input" aria-describedby="hint"> <span id="hint"></span></p>',
+    );
+    await page.evaluate(() => {
+      for (const host of document.querySelectorAll<HTMLElement>(".field")) {
+        const hint = (Reflect.get(host, "inner") as Element).querySelector("span");
+        if (hint) hint.textContent = host.title;
+      }
+    });
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found)).toContain("forms/error-unlinked body > div:nth-of-type(1) >>> #input");
+  });
+}
+
 test("form: a summary that is drawn again after it got focus leaves focus on the body", async ({
   page,
 }) => {
@@ -456,17 +533,86 @@ test("announce: a role set on a text that was there finds it filled", async ({ p
   expect(names(found)).toContain("announce/region-prefilled #note");
 });
 
-for (const script of [
-  `note.setAttribute("role", "status"); note.textContent = "Lagret";`,
-  `note.setAttribute("role", "status"); note.firstChild.data = "Lagret";`,
-]) {
-  test(`announce: a role set on another text finds it filled: ${script}`, async ({ page }) => {
+for (const [what, before, script] of [
+  [
+    "a text that was written twice",
+    "",
+    `note.innerHTML = "<b>Lagrer</b>"; note.firstChild.textContent = "Lagret"; note.setAttribute("role", "status");`,
+  ],
+  [
+    "a hidden text",
+    "<span hidden>Feil</span>",
+    `note.setAttribute("role", "status"); note.textContent = "Lagret";`,
+  ],
+  [
+    "another text",
+    "Hei",
+    `note.firstChild.data = "Vent"; note.textContent = "Lagret"; note.setAttribute("role", "status");`,
+  ],
+] as const) {
+  test(`announce: a role set with a new text in the place of ${what} is late and no more`, async ({
+    page,
+  }) => {
     await show(
       page,
-      `<h1>Filter</h1>${button}<p id="note">Hei</p>${onGo(`const note = at("#note"); ${script}`)}`,
+      `<h1>Filter</h1>${button}<p id="note">${before}</p>${onGo(`const note = at("#note"); ${script}`)}`,
     );
     const found = await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon);
-    expect(names(found)).toEqual(["announce/region-late #note", "announce/region-prefilled #note"]);
+    expect(names(found)).toEqual(["announce/region-late #note"]);
+  });
+}
+
+const MOVED = `<h1>Filter</h1>${button}<div id="box"><p id="note">Utkast</p></div><div id="panel"></div>`;
+test("announce: a text that is moved as it becomes a region says nothing", async ({ page }) => {
+  await show(
+    page,
+    MOVED + onGo(`at("#note").setAttribute("role", "status"); at("#panel").append(at("#box"));`),
+  );
+  expect(await expectNoAnnouncement(page, ctx, press(page, "#go"))).toEqual([]);
+});
+
+test("announce: a node that left and comes back as a region came in filled", async ({ page }) => {
+  await show(
+    page,
+    MOVED +
+      onGo(`globalThis.note.setAttribute("role", "status"); at("#panel").append(globalThis.note);`),
+  );
+  await page.evaluate(() => {
+    const note = document.querySelector("#note");
+    Reflect.set(globalThis, "note", note);
+    note?.remove();
+  });
+  const found = await expectAnnouncement(page, ctx, "Utkast", press(page, "#go"), soon);
+  expect(names(found)).toEqual(["announce/region-late #note"]);
+});
+
+for (const mode of ["open", "closed"]) {
+  test(`announce: an element that becomes a region as its host gets a ${mode} root is heard`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<div id="host"><p id="note"></p></div>${onGo(`at("#note").textContent = "Lagret";`)}`,
+    );
+    await page.evaluate((kind) => {
+      const host = document.querySelector("#host");
+      const root = host?.attachShadow({ mode: kind as ShadowRootMode });
+      if (root) root.innerHTML = "<div><slot></slot></div>";
+      host?.firstElementChild?.setAttribute("role", "status");
+    }, mode);
+    expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
+  });
+
+  test(`announce: a text slotted into a region in a ${mode} root is heard`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<div id="host"></div>${onGo(`at("#host").append("Lagret");`)}`,
+    );
+    await page.evaluate((kind) => {
+      const root = document.querySelector("#host")?.attachShadow({ mode: kind as ShadowRootMode });
+      if (root) root.innerHTML = '<div role="status"><slot></slot></div>';
+    }, mode);
+    expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
   });
 }
 
@@ -606,6 +752,30 @@ for (const mode of ["open", "closed"]) {
     );
     const [found] = await auditDialog(page, ctx, go(page), soon);
     expect(found?.message).toContain("to #app >>> #other.");
+  });
+}
+
+for (const mode of ["open", "closed"] as const) {
+  test(`dialog: controls slotted into a dialog in a root (${mode}) are inside it`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<style>button { min-width: 44px; min-height: 44px; }</style><h1>Filter</h1>${button}
+      <div id="host"><button id="ok">OK</button></div>${onGo(`
+        const box = at("#host").inner; box.hidden = false; at("#ok").focus();
+        box.addEventListener("keydown", (key) => {
+          if (key.key === "Tab") key.preventDefault();
+          if (key.key === "Escape") { box.hidden = true; at("#go").focus(); }
+        });`)}`,
+    );
+    await attach(
+      page,
+      "#host",
+      mode,
+      '<div role="dialog" aria-modal="true" aria-label="Valg" hidden><slot></slot></div>',
+    );
+    expect(await auditDialog(page, ctx, press(page, "#go"), soon)).toEqual([]);
   });
 }
 

@@ -12,7 +12,8 @@ export interface Announcement {
   politeness: "polite" | "assertive";
   // selector() of the region, or of the element ariaNotify() was called on.
   target: string;
-  // The region's whole text after the change, as a screen reader gets it.
+  // The region's whole text after the change, as a screen reader gets it. Of
+  // a region that comes in or shows with a region inside it, its own words.
   text: string;
   // The part the change added.
   added: string;
@@ -84,6 +85,9 @@ export interface PageRecorder {
   nameOf(el: Element): string;
   // Whether inner is outer or sits inside it, across shadow roots.
   holds(outer: Element, inner: Element | null): boolean;
+  // Element.closest() and parentElement, across shadow roots and slots.
+  closest(el: Element, css: string): Element | null;
+  parentOf(el: Element): Element | null;
 }
 
 declare global {
@@ -94,7 +98,7 @@ declare global {
 // it must not use anything from outside its own braces, except the page
 // helpers, which the same init script installs first.
 function pageRecorder(): PageRecorder {
-  const { selector, visuallyHidden, offScreen, hostOf } = globalThis.__wardA11y;
+  const { selector, visuallyHidden, offScreen } = globalThis.__wardA11y;
   type Politeness = "polite" | "assertive";
   interface Region {
     born: number;
@@ -126,6 +130,8 @@ function pageRecorder(): PageRecorder {
   let ready = false;
   const log: Announcement[] = [];
   const regions = new Map<Element, Region>();
+  // The elements that were on the page at the end of the last batch.
+  const here = new WeakSet<Element>();
   // Regions that left the page and that no new one has taken the place of.
   let left: { seq: number; politeness: Politeness; id: string; parent: Element | null }[] = [];
   // Open modal dialogs, the one opened last at the end.
@@ -142,6 +148,11 @@ function pageRecorder(): PageRecorder {
     const slot = node instanceof Element || node instanceof Text ? node.assignedSlot : null;
     if (slot) return slot;
     const up = node.parentNode;
+    // The page is not told which slot of a closed root holds a node.
+    const closed = up instanceof Element && !up.shadowRoot ? roots.get(up) : undefined;
+    for (const one of closed?.querySelectorAll("slot") ?? []) {
+      if (one.assignedNodes().includes(node as Element | Text)) return one;
+    }
     if (up instanceof ShadowRoot) return up.host;
     return up instanceof Element ? up : null;
   }
@@ -175,9 +186,13 @@ function pageRecorder(): PageRecorder {
     for (let up = inner; up; up = flatParent(up)) if (up === outer) return true;
     return false;
   }
+  function closest(el: Element, css: string): Element | null {
+    for (let up: Element | null = el; up; up = flatParent(up)) if (up.matches(css)) return up;
+    return null;
+  }
 
   // selector() reads the document. An element inside a shadow root is named
-  // by its host and its own path in the root.
+  // by its host, which may sit in a root too, and its own path in the root.
   function nameOf(el: Element): string {
     const root = el.getRootNode();
     if (!(root instanceof ShadowRoot)) return selector(el);
@@ -191,7 +206,7 @@ function pageRecorder(): PageRecorder {
       const twins = [...(node.parentNode?.children ?? [])].filter((x) => x.localName === name);
       path.unshift(twins.length > 1 ? `${name}:nth-of-type(${twins.indexOf(node) + 1})` : name);
     }
-    return `${selector(hostOf(el))} >>> ${path.join(" > ")}`;
+    return `${nameOf(root.host)} >>> ${path.join(" > ")}`;
   }
 
   // --- Live regions ---
@@ -342,28 +357,21 @@ function pageRecorder(): PageRecorder {
     region.announced++;
   }
 
-  // Whether a node, or something it sits in, is one of these.
-  function under(node: Node, set: Set<Node>): boolean {
-    for (let up: Node | null = node; up; up = flatParent(up)) if (set.has(up)) return true;
-    return false;
-  }
-
-  // Whether an element held text before a batch: a part the batch did not
-  // write, or one it took out or wrote over.
+  // Whether an element of the page holds a text that this batch did not write.
   function heldText(el: Element, records: MutationRecord[]): boolean {
     const wrote = new Set<Node>();
-    for (const { type, target, oldValue, addedNodes, removedNodes } of records) {
-      const mine = under(target, new Set([el]));
-      if (type === "characterData") {
-        if (mine && !under(target, wrote) && (oldValue ?? "").trim() !== "") return true;
-        wrote.add(target);
-      }
-      for (const node of removedNodes) {
-        if (mine && !wrote.has(node) && spoken(node, false).trim() !== "") return true;
-      }
-      for (const node of addedNodes) wrote.add(node);
+    for (const { type, target, addedNodes } of records) {
+      if (type === "characterData") wrote.add(target);
+      // An element that was here and was moved keeps the text it had.
+      for (const node of addedNodes)
+        if (!(node instanceof Element && here.has(node))) wrote.add(node);
     }
-    return [...partsOf(el)].some((part) => !under(part, wrote));
+    return [...partsOf(el)].some((part) => {
+      for (let up: Node | null = part; up && up !== el; up = flatParent(up)) {
+        if (wrote.has(up)) return false;
+      }
+      return true;
+    });
   }
 
   // records: the batch that made an element of the page a region.
@@ -428,14 +436,17 @@ function pageRecorder(): PageRecorder {
       if (region) written.set(region, (written.get(region) ?? new Set()).add(node));
     };
     const fresh = new Set<Element>();
+    for (const node of records.flatMap((change) => [...change.removedNodes])) {
+      if (!(node instanceof Element) || node.isConnected) continue;
+      for (const el of everything(node)) here.delete(el);
+    }
     // An element of the page that became a region comes first, so a text
     // written before the role in the same task is a change in it. One that
     // came in with this batch is found below, with its text.
-    const came = new Set(records.flatMap((change) => [...change.addedNodes]));
     for (const { target, attributeName } of records) {
       if (attributeName !== "role" && attributeName !== "aria-live") continue;
       if (!(target instanceof Element) || !target.isConnected) continue;
-      if (!regions.has(target) && !under(target, came)) register(target, false, records);
+      if (here.has(target) && !regions.has(target)) register(target, false, records);
     }
     for (const change of records) {
       if (!change.target.isConnected || change.type === "attributes") continue;
@@ -456,6 +467,7 @@ function pageRecorder(): PageRecorder {
         }
         for (const el of everything(node)) {
           adopt(el);
+          here.add(el);
           if (regions.has(el)) continue;
           const region = register(el, true);
           if (!region) continue;
@@ -512,7 +524,6 @@ function pageRecorder(): PageRecorder {
       subtree: true,
       childList: true,
       characterData: true,
-      characterDataOldValue: true,
       attributes: true,
       attributeFilter: [
         "role",
@@ -547,6 +558,7 @@ function pageRecorder(): PageRecorder {
     if (ready) return;
     for (const el of everything(document)) {
       adopt(el);
+      here.add(el);
       if (el.matches("dialog:modal")) modals.push(el);
       register(el, false);
     }
@@ -756,12 +768,7 @@ function pageRecorder(): PageRecorder {
     const before = marks.get(after) ?? null;
     const move = focused.findLast((one) => one.seq > after && !one.held && one.el === el);
     // A dialog reads its name and text when focus comes into it from outside.
-    const dialogOf = (one: Element): Element | null => {
-      if (one.matches('dialog, [role="dialog"], [role="alertdialog"]')) return one;
-      const up = flatParent(one);
-      return up && dialogOf(up);
-    };
-    const dialog = dialogOf(el);
+    const dialog = closest(el, 'dialog, [role="dialog"], [role="alertdialog"]');
     const entered = move && dialog && !holds(dialog, before) && !move.clicked;
     // What names or describes an element is read with it, also when hidden.
     const namesOf = (one: Element): string[] => {
@@ -805,6 +812,8 @@ function pageRecorder(): PageRecorder {
     find: (css) => everything(document).filter((el) => el.matches(css)),
     nameOf,
     holds,
+    closest,
+    parentOf: flatParent,
   };
 }
 
@@ -874,8 +883,8 @@ export async function poll<T>(timeout: number, ask: () => Promise<T | null>): Pr
   }
 }
 
-// Whether an announcement says this text: the region's whole text, or in a
-// region that is not atomic the part that was added, which is what a screen
+// Whether an announcement says this text: all the region says, or in a region
+// that is not atomic the part that was added, which is what a screen
 // reader reads there. A second toast in a stack is only the added part.
 export const says = (one: Announcement, text: string): boolean =>
   one.text === text || (!one.atomic && one.added === text);

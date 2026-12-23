@@ -92,15 +92,18 @@ function readForm([after, old]: readonly [number, Before | null]): {
   const label = (el: Element): string =>
     join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
   // Two forms may each have a field with the same name.
+  // An id counts once in each shadow root.
   const keyOf = (el: Element): string => {
-    if (el.id !== "") return `#${el.id}`;
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const at = root instanceof ShadowRoot ? `${recorder.nameOf(root.host)} >>> ` : "";
+    if (el.id !== "") return `${at}#${el.id}`;
     const { name = "", form = null } = el as Partial<Field>;
     if (name === "") return recorder.nameOf(el);
     const twins = all.filter((other) => {
       const { name: its, form: theirs = null } = other as Partial<Field>;
       return its === name && theirs === form;
     });
-    return `${form ? [...document.forms].indexOf(form) : "no form"} ${name} ${twins.indexOf(el)}`;
+    return `${at}${form ? [...root.querySelectorAll("form")].indexOf(form) : "no form"} ${name} ${twins.indexOf(el)}`;
   };
 
   const before: Before = {};
@@ -117,7 +120,8 @@ function readForm([after, old]: readonly [number, Before | null]): {
   const form =
     recorder
       .focusedSince(after)
-      .map((el) => (el as Field).form ?? null)
+      // A button in a shadow root has no form of its own.
+      .map((el) => (el as Field).form ?? (recorder.closest(el, "form") as HTMLFormElement | null))
       .findLast((one) => one !== null) ?? null;
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
@@ -156,10 +160,11 @@ function readForm([after, old]: readonly [number, Before | null]): {
   // The summary is the nearest block around the focus that links to a field.
   // With focus on one of its links, the search starts at the list around it.
   const summaryLinks = (): Element[] => {
+    const link = focus && recorder.closest(focus, "a");
     for (
-      let up = focus?.closest("a")?.closest("ul, ol, div, section") ?? focus;
+      let up = (link && recorder.closest(link, "ul, ol, div, section")) ?? focus;
       up && !up.matches("form, fieldset, main, body, html, [role='dialog'], dialog");
-      up = up.parentElement
+      up = recorder.parentOf(up)
     ) {
       const links = [...up.querySelectorAll("a[href]")];
       if (links.some((link) => all.some((field) => leadsTo(link, field)))) return links;
