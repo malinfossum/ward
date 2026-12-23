@@ -110,6 +110,15 @@ export const RULES = {
     title: "Focus returns to the element that opened the dialog",
   },
   "route/focus": { label: "house", title: "A route change moves focus to the new page's heading" },
+  "forms/error-unmarked": { label: "house", title: "A field with an error has aria-invalid" },
+  "forms/error-unlinked": {
+    label: "house",
+    title: "A field with an error is tied to its error text",
+  },
+  "forms/error-summary": {
+    label: "house",
+    title: "Focus lands on an error summary that links to each field with an error",
+  },
   "announce/missing": {
     label: "wcag",
     criterion: "4.1.3",

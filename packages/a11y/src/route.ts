@@ -15,7 +15,14 @@ import { getRunOptions, metaOf, readyAdvice, readyFor, storageFor } from "./opti
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
 import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
-import { type Finding, oneLine, RULES, RunError, WHOLE_RUN_RULES } from "./rules.ts";
+import {
+  type Finding,
+  oneLine,
+  RULES,
+  RunError,
+  SCENARIO_RULES,
+  WHOLE_RUN_RULES,
+} from "./rules.ts";
 
 export interface Check {
   name: string;
@@ -162,7 +169,10 @@ export async function showsNotFound(page: Page, selector: string): Promise<boole
 // The rule ids a check group owns, by the group's name.
 const rulesOf = (group: string): string[] =>
   Object.keys(RULES).filter(
-    (rule) => rule.startsWith(`${group}/`) && !WHOLE_RUN_RULES.includes(rule),
+    (rule) =>
+      rule.startsWith(`${group}/`) &&
+      !WHOLE_RUN_RULES.includes(rule) &&
+      !SCENARIO_RULES.includes(rule),
   );
 
 // The rule ids a group ran in this theme.
