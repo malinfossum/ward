@@ -310,6 +310,8 @@ test("a trap no key gets out of ends the walk, with the keys it tried", async ({
   expect(findings[0]?.message).toMatch(
     /^Focus gets stuck on this text field: it cancels the Tab key/,
   );
+  // Two presses, not a chord.
+  expect(findings[0]?.message).toContain("Shift+Tab, Escape, Escape then Tab, ArrowDown");
 });
 
 test("a dialog at load that cycles Tab and closes on Escape starts the walk over, and a component only Shift+Tab leaves is jumped past", async ({
@@ -352,6 +354,33 @@ test("a non-trapping aria-modal banner with an Escape handler does not make the 
   expect(walk.events).toEqual([]);
   const tabs = await page.evaluate(() => (window as unknown as { tabs: number }).tabs);
   expect(tabs).toBeLessThan(stops.length * 2);
+});
+
+// A consent banner at the end of body that takes focus at load and traps
+// nothing: Tab runs off its end and out of the page, with the page never met.
+test("an aria-modal banner last in body that holds focus at load starts the walk over once, so the page is walked", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/appended");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #early", "3 #accept", "4 #reject"]);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+  const findings = await findingsOn(page, "/keyboard/trap/appended");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/positive-tabindex", "#early"],
+  ]);
+});
+
+test("an aria-modal with an inert page behind it is walked twice at most, with no finding", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/appended");
+  await page.evaluate(() => document.querySelector("main")?.setAttribute("inert", ""));
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["0 #accept", "1 #reject", "2 #accept", "3 #reject"]);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+  await page.evaluate(() => document.querySelector<HTMLElement>("#accept")?.focus());
+  expect(await checkKeyboard(page, ctx())).toEqual([]);
 });
 
 test("a component that keeps Tab and lets Escape out is escaped, and the walk goes on from there", async ({

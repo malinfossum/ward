@@ -346,17 +346,24 @@ async function walkFrom(
     const last = walk.stops.at(-1);
     const step = stepOf(read, last, seen, prevented);
     if (step.kind === "left") {
-      // Focus left the page, so the walk is complete. Unless a native modal
-      // that opened with the page held it: Tab runs through the modal and
-      // out of the page, and the page behind it is inert. Escape closes it,
-      // and the walk starts over on the page behind.
-      const inModal = walk.stops.slice(startedAt).some((stop) => stop.inDialog);
-      if (inModal && (await nativeModalOpen(page))) {
-        await press("Escape");
-        if (!(await nativeModalOpen(page))) {
-          await restart();
-          continue;
+      // Focus left the page, so the walk is complete, with two exceptions.
+      // A native modal that opened with the page: Tab runs through it and out
+      // of the page, and the page behind it is inert. Escape closes it, and
+      // the walk starts over on the page behind. And a walk that began at
+      // stop 0 and has not started over: an aria-modal that traps nothing,
+      // last in the source, sends Tab off the end with the page never met.
+      // It starts over once from the top, with no key pressed.
+      if (await nativeModalOpen(page)) {
+        if (walk.stops.slice(startedAt).some((stop) => stop.inDialog)) {
+          await press("Escape");
+          if (!(await nativeModalOpen(page))) {
+            await restart();
+            continue;
+          }
         }
+      } else if (startedAt === 0 && walk.stops[0]?.index === 0) {
+        await restart();
+        continue;
       }
       return;
     }
@@ -468,12 +475,16 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
     } else if (event.kind === "trap") {
       const first = byIndex.get(event.at[0] ?? -1);
       const cycle = event.at.length > 1;
+      // "Escape+Tab" reads as a chord, and it is two presses.
+      const tried = event.tried
+        .map((key) => (key === "Escape+Tab" ? "Escape then Tab" : key))
+        .join(", ");
       add(
         "keyboard/trap",
         first?.target ?? "body",
         cycle
-          ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${event.tried.join(", ")} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
-          : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${event.tried.join(", ")} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
+          ? `Focus cycles through ${plural(event.at.length, "stop")} from this ${first?.role ?? "element"} on, and ${tried} all leave it there, so a keyboard user cannot get out. Let Escape close the component or let Tab move on past it.`
+          : `Focus gets stuck on this ${first?.role ?? "element"}: it cancels the Tab key, and ${tried} all leave focus on it, so a keyboard user cannot get out. Let Tab move on, or let Escape or Shift+Tab leave it.`,
       );
     } else if (event.kind === "escaped") {
       moved.add(Math.max(...event.at) + 1);
