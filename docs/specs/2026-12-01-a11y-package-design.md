@@ -581,14 +581,43 @@ it before the scenario's first load, as the route tests do.
 
 | Helper | Checks |
 |---|---|
-| `audit(scope?)` | the axe pass and the 44 px target check on the page as it is now, without a reload |
-| `auditDialog(open)` | focus moves into the dialog; Tab stays inside for a full cycle; the axe pass scoped to the dialog element; Escape closes it; focus returns to the element that opened it |
+| `audit(scope?)` | the axe pass and the 44 px target check on the page as it is now, without a reload; `scope` is a selector or a locator for one element |
+| `auditDialog(open, options?)` | focus moves into the modal dialog; the axe pass scoped to the dialog element; Tab and Shift+Tab stay inside for a full cycle each; Escape closes it; focus returns to the element that opened it |
 | `expectAnnouncement(text, action, options?)` | the action announces `text`, see the rules below |
 | `expectNoAnnouncement(action)` | nothing is announced; a change that is not a status message (content the user expanded, a toggled state) needs no announcement |
-| `expectRouteChange(action)` | the URL changes and focus lands on the new page's heading, never on a container |
-| `expectFormErrors(submit)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
+| `expectRouteChange(action, options?)` | the URL changes and focus lands on the new page's `h1`, never on a container |
+| `expectFormErrors(submit, options?)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
 
-Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>`.
+`options.timeout` is how long a helper waits for the result, 5 s by default.
+
+**A finding fails the scenario at its end.** A helper never throws on a finding. The scenario goes
+on, and after its last line the package holds every finding against the baseline and fails once with
+the full list, so a `try` around a helper hides nothing. An element that fails one rule twice in one
+scenario is one finding with both messages. A helper that was not awaited, or whose own error the
+scenario caught, fails the scenario too.
+
+Every helper fails with `focus/on-body` (house rule) when focus ends on `<body>` and an element had
+it before: at the start of the step or during it, and for `audit()` at any time since the page
+loaded. Focus that was on `<body>` all along, as on a page that just loaded, is not lost. When a
+route change, a closed dialog or a refused form leaves focus on `<body>`, that is the one finding.
+
+**Route changes.** Focus has to move: an `h1` that had focus before the change and kept it, as when
+a router reuses the node, fails `route/focus`. When the action loads a new document, the browser announces the page and starts
+at its top, so only the URL is checked and the log says that focus was not judged. A URL that never
+changes is an error in the scenario and not a finding, and so is a dialog that never opens or a
+form with no field in error.
+
+**Dialogs.** The helper is for modal dialogs: `<dialog open>`, `role="dialog"` or
+`role="alertdialog"`, the one that was not open before. The opener is the last element outside the
+dialog that had focus, so the scenario opens it with a click or a key. Focus that goes on to the
+browser's own controls and comes back into the dialog has not escaped, which is how a native modal
+behaves. Focus gets 100 ms to be fetched back by a focus library. Escape is pressed where focus was
+when the dialog opened, since on another control it may close a tooltip first.
+
+**Fields with an error** are those with `aria-invalid`, those the browser calls `:invalid` in the
+form that was submitted, and those the summary links to. A group of radio buttons is one field. A
+description that says the same as before the submit is a hint and not the error text, and a label
+counts only when the submit changed it.
 
 The dialog scan is scoped to the dialog because axe's page-level rules fire on the inert background.
 The dialog rules (`dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`)
@@ -597,7 +626,8 @@ is stricter than the pattern, which lets focus go elsewhere when the opener is g
 continues somewhere else. Such a dialog gets a baseline entry or a scenario of its own.
 
 Every rule in `expectFormErrors` is a house rule: an error with no text tied to its field
-(`forms/error-unlinked`), a missing `aria-invalid` and a missing error summary. WCAG 3.3.1 asks
+(`forms/error-unlinked`), a missing `aria-invalid` (`forms/error-unmarked`) and an error summary that
+is missing, has no focus or lacks a link to a field (`forms/error-summary`). WCAG 3.3.1 asks
 only that the error is identified and described in text. The tie between field and error is my
 rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 
@@ -605,8 +635,8 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 
 | Rule | Label | Fails when |
 |---|---|---|
-| `announce/missing` | WCAG 4.1.3 | the text shows on the page after the action, focus does not move to it, and it is never announced |
-| `announce/silent` | house rule | the text neither shows on the page nor is announced |
+| `announce/missing` | WCAG 4.1.3 | the action brings the text to the open page, focus does not move to it, and it is never announced |
+| `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page, it is in the element that has focus, or something else was announced |
 | `announce/repeated` | house rule | it is announced more than once (a clear followed by a write counts as one) |
 | `announce/region-late` | house rule | the region did not exist before the action started |
 | `announce/region-prefilled` | house rule | the region was not empty before its first change |
@@ -617,7 +647,7 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 | `announce/alert-injected` | warning | a `role="alert"` was inserted already filled (most screen readers do read that) |
 | `announce/aria-extras` | warning | the region uses `aria-atomic`, `aria-busy` or `aria-relevant` |
 | `announce/alert-plus-live` | warning | `role="alert"` together with `aria-live` (read twice by VoiceOver on iOS) |
-| `announce/partial` | warning | the region is not atomic and the changed part differs from its full text |
+| `announce/partial` | warning | the text is the full text of a region that is not atomic, and only a part of it was added |
 
 `expectNoAnnouncement` fails with `announce/unexpected` (house rule).
 
@@ -625,7 +655,10 @@ WCAG 4.1.3 does not ask a page to create status messages. It asks that a status 
 shows is also exposed to assistive technology, and it leaves out a message that takes the focus. So
 `announce/missing` carries the WCAG label only when the text is visible and unannounced. An action
 with no visible and no announced result breaks my own rule that every action has an audible
-result, and that is `announce/silent`.
+result, and that is `announce/silent`. A message counts as moved to when focus moved
+to an element that says it, or that it names or describes, or into a dialog that holds it. A button
+that was clicked and changed its own words does not count, and neither does a container of more than
+300 characters.
 
 The one-region caps and the 150 characters are my rules, with no WCAG source. `role="alertdialog"` is
 not a live region here, so its buttons do not trip `announce/rich-content`.
@@ -639,27 +672,36 @@ inline script.
 `aria-live="polite"` or `"assertive"`. An explicit `aria-live` decides the politeness over the role.
 
 **What it records.** One entry per region per mutation batch: time, politeness, the region's full
-text, the text that was added, and five flags: the region existed when the window started, it was
-empty before the change, it was hidden at the change, it was created inside the window, it was
-inserted already filled. A clear and a write in the same tick are one batch and one entry. A batch
-that leaves the region empty is a clear and is not an announcement.
+text, the text that was added, and these flags: the region existed when the window started, it was
+empty before its first message, it was hidden before or after the change, it took the place of a
+region that was removed, it was inserted already filled. A clear
+and a write in the same tick are one batch and one entry. A batch that leaves the region empty is a
+clear and is not an announcement.
 
 **What the design settles:**
 
 - **`aria-relevant`.** Only the default behavior is modeled: additions and text changes announce,
   removals do not. A region that sets `aria-relevant` gets the warning and is judged by the default.
-- **Text that is not atomic.** `expectAnnouncement` matches the region's full text after the change.
-  When the region is not atomic and the added part differs from the full text, the finding is the
-  `announce/partial` warning: a screen reader may read only the part that changed. Clear, then write
-  once, makes the two equal.
-- **Attribute changes.** A class or style change inside a region is never an announcement. The
-  observer does watch `role` and `aria-live`, to know the politeness at the moment of the change.
+- **The text.** `expectAnnouncement` matches the region's full text after the change, whole and with
+  its white space collapsed. It is the text a screen reader gets: hidden parts left out, images by
+  their `alt`, a space between blocks. In a region that is not atomic the added part matches too,
+  since that is what is read there: the second toast in a stack is only that toast. When the
+  scenario expects the full text and only a part was added, the finding is the `announce/partial`
+  warning. Clear, then write once, makes the two equal.
+- **Attribute changes.** A class or style change is an announcement only when it shows text in the
+  region that was hidden, wherever the change was made. The observer also watches `role` and `aria-live`, to know the
+  politeness at the moment of the change.
+- **Regions in regions.** A change belongs to the nearest region around it. A filled region put
+  into a region that was there (a toast with its own `role="alert"` in a live container) is one
+  change in the outer one. `aria-live="off"` inside a region silences what it holds.
 - **Hidden.** A region counts as hidden when it or an ancestor has `display: none`,
-  `visibility: hidden`, `hidden`, `inert` or `aria-hidden="true"`. Visually hidden text that stays
+  `visibility: hidden`, `hidden`, `inert` or `aria-hidden="true"`, and when a modal `<dialog>` is
+  open and the region is outside it, since the rest of the page is then inert. A region that shows
+  again with text it had before a modal opened announces nothing. Visually hidden text that stays
   in the accessibility tree is not hidden.
 - **Shadow DOM.** The init script wraps `attachShadow`, so every shadow root made by script gets an
-  observer, open or closed. Open declarative roots are found by a walk at `DOMContentLoaded`. Closed
-  declarative roots are not seen.
+  observer, open or closed. Open declarative roots are found by a walk at `DOMContentLoaded` and in HTML that
+  is added later. Closed declarative roots are not seen.
 - **Iframes.** The main frame only in v1. Iframes go in the "not tested" list.
 - **`ariaNotify()`.** The init script wraps it on `Element` and `Document` and records the text and
   priority. `expectAnnouncement` passes on either channel.
@@ -667,12 +709,16 @@ that leaves the region empty is a clear and is not an announcement.
 **Reading it.** The test side polls the page every 50 ms and keeps the log in the test process.
 Reading once right after a click missed a 150 ms async handler 10 times out of 10; polling caught it
 10 of 10 (spike). `expectAnnouncement` waits up to 5 s for the first match, the same as
-Playwright's own `expect`, and `options.timeout` changes it. After the first match the window stays
-open another 500 ms to catch a repeat. `expectNoAnnouncement` watches until the action's function
-has returned and then for 500 ms more. A save that answers later than that has to be awaited
+Playwright's own `expect`, and `options.timeout` changes it. The window stays open
+for 500 ms after the first match or the end of the action, whichever is later, to catch a repeat.
+`expectNoAnnouncement` watches until the action's function has returned and then for 500 ms more. A save that answers later than that has to be awaited
 inside the action (for example with `page.waitForResponse`), and the docs say so, because a watch
 that ends before the result arrives passes for the wrong reason. A full page load starts a fresh
-log; what the new page holds at load is judged by `structure/live-regions`.
+log at `DOMContentLoaded`, and `ariaNotify()` calls are recorded from the first inline script on. What
+the new page holds at load is judged by `structure/live-regions`. The recorder is in the page before
+a `beforeEach` hook loads it. It is not in route tests. A region existed before the action when it
+was there at the first click or key, since a page may still be rendering when the helper starts. In a
+new document it did when the page had loaded.
 
 It checks that the page does what a screen reader needs. It does not check what a screen reader
 says: ordering, interruption and wording still need NVDA and a person.
@@ -697,7 +743,8 @@ says: ordering, interruption and wording still need NVDA and a person.
 ```
 
 `where` is a route, or the scenario's test title for a scenario finding. An entry covers its finding
-in every theme and, for a scenario, in every language.
+in every theme and, for a scenario, in every language. A scenario's title does not start with `/`,
+and no two scenarios share one, also not across files and `describe` blocks: either fails the run.
 
 The run fails on:
 
@@ -737,7 +784,12 @@ suite file leaves a green run that tested no route.
 
 **In CI an incomplete run fails.** When `CI` is set, a filtered run (`--grep`, `--project`, a
 single file) is an error. On my own machine a filtered run is how I work on one route, and there
-the whole-run checks are skipped with a line that says so.
+the whole-run checks are skipped with a line that says so. The config lists no scenarios, so a
+filter that drops only scenarios is read off the command line: `--grep`, `--grep-invert`,
+`--project`, `--shard`, `--last-failed`, `--only-changed`, a test list or a file. An entry for a
+scenario that skipped itself is stale, since nothing checked it, and in CI a scenario that skipped
+itself fails the run. A scenario marked with
+`test.fail()` or run again by a retry fails the run, as a route test does.
 
 ## Reporting
 
@@ -867,7 +919,7 @@ only, and the docs say so.
   only what I remembered to leave out cannot back the claim that the package says what it does
   not test. The keyboard rules' rows say that focus inside a shadow root counts as one stop on its
   host.
-- "What ward-a11y does not test": iframes; closed declarative shadow roots; inside a shadow root,
+- "What ward-a11y does not test": iframes; a second page or a popup a scenario opens; closed declarative shadow roots; inside a shadow root,
   open or closed, the keyboard walk counts one stop on its host, so the parts of a component are not
   walked one by one (the focus compare and the obscured read act on the element focused inside an
   open root); a trap or an order problem that only a `@media (forced-colors: active)` rule creates,
@@ -943,7 +995,6 @@ screenshots the package took itself.
 
 The plan proves these with a failing test first, before anything is built on them.
 
-- The recorder's handling of shadow roots, and that the log survives the poll loop under load.
 - How the whole-run checks fail the run on Playwright 1.65.1: global teardown first, a last project
   that depends on the others as the fallback.
 - The package's type declarations checked from a consumer, and the HTML report with the attachments.
