@@ -1019,10 +1019,37 @@ function pageHelpers(): PageHelpers {
     return parts.length === 4 ? Number(parts[3]) : 1;
   }
 
+  // The element above this one in the flat tree, the one the page draws: the
+  // slot it shows in, its parent, or the host of its shadow root.
+  function flatParent(el: Element): Element | null {
+    const up = el.assignedSlot ?? el.parentElement;
+    if (up) return up;
+    const root = el.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+  }
+
+  // Whether inner is outer or lies inside it in the flat tree.
+  function holds(outer: Element, inner: Element): boolean {
+    for (let up: Element | null = inner; up; up = flatParent(up)) if (up === outer) return true;
+    return false;
+  }
+
+  // What is on top at a point, followed down through open shadow roots:
+  // document.elementFromPoint stops at the host. A closed root stays there.
+  function hitAt(x: number, y: number): Element | null {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner: Element | null = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner.getRootNode() !== hit.shadowRoot) break;
+      hit = inner;
+    }
+    return hit;
+  }
+
   // The fixed or sticky box an element sits in: itself or its nearest
   // ancestor with that position. Null when there is none.
   function pinnedBox(el: Element): Element | null {
-    for (let up: Element | null = el; up; up = up.parentElement) {
+    for (let up: Element | null = el; up; up = flatParent(up)) {
       const { position } = getComputedStyle(up);
       if (position === "fixed" || position === "sticky") return up;
     }
@@ -1030,37 +1057,49 @@ function pageHelpers(): PageHelpers {
   }
 
   // Whether the content from a covering element up to its fixed or sticky
-  // box hides what is under it: a background color with alpha 1 on the way,
-  // and an opacity of 1 all along. A see-through color, a backdrop blur and
-  // a faded layer let the element show through (spike M4: 14 of 14 predicted
-  // on ubuntu-latest). A background image alone does not count: a fade such
-  // as linear-gradient(transparent, #fff) lets most of the element show, so
-  // the WCAG label would be a guess (stress test B5).
-  function hides(hit: Element, box: Element): boolean {
+  // box hides the point: a background color with alpha 1 on an element whose
+  // own box holds the point, and an opacity of 1 all along. A pseudo-element
+  // hit-tests as its owner, so a fade drawn below a header counts for nothing
+  // there. A see-through color, a backdrop blur and a faded layer let the
+  // element show through (spike M4: 14 of 14 predicted on ubuntu-latest). A
+  // background image alone does not count: a fade such as
+  // linear-gradient(transparent, #fff) lets most of the element show, so the
+  // WCAG label would be a guess (stress test B5). Separate solid boxes with a
+  // gap that falls between the nine points read as one solid cover: a known
+  // limit.
+  function hides(hit: Element, box: Element, x: number, y: number): boolean {
     let solid = false;
-    for (let up: Element | null = hit; up; up = up.parentElement) {
+    for (let up: Element | null = hit; up; up = flatParent(up)) {
       const style = getComputedStyle(up);
       if (Number(style.opacity) < 1) return false;
-      if (alphaOf(style.backgroundColor) === 1) solid = true;
+      if (alphaOf(style.backgroundColor) === 1) {
+        const rect = up.getBoundingClientRect();
+        if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) solid = true;
+      }
       if (up === box) break;
     }
     return solid;
   }
 
+  // How a cover is named in a message. selector() reads the document, so a
+  // cover inside a shadow root is named by the host it sits in.
+  const coverName = (el: Element): string =>
+    el.getRootNode() instanceof ShadowRoot
+      ? `an element inside ${selector(hostOf(el))}`
+      : selector(el);
+
   // The nine sample points of the focused element (its corners 1 px in, the
-  // midpoints of its edges, its center) read with elementFromPoint. A point
-  // is covered when what is on top there is fixed or sticky content outside
-  // the element's own fixed or sticky box: a header, a banner, a chat button.
-  // The points are the element deepFocus() finds; the hit test sees the page
-  // as the document does, where a point inside a shadow root hits its host,
-  // so document.activeElement is what must not count as a cover (stress test
-  // B1). Content that ignores the pointer (pointer-events: none) is not seen:
-  // a known limit.
+  // midpoints of its edges, its center). A point is covered when what is on
+  // top there is fixed or sticky content: a header, a banner, a chat button.
+  // What is on top is no cover when it is the focused element or lies inside
+  // it, when it is the element's stand-in (the image of an area), or when its
+  // fixed or sticky box holds the element. The element is the one deepFocus()
+  // finds (stress test B1). Content that ignores the pointer (pointer-events:
+  // none) and content inside a closed shadow root are not seen: known limits.
   function coverOf(): Cover {
     const none: Cover = { covered: 0, opaque: false, by: null, areas: [] };
-    const top = document.activeElement;
     const el = deepFocus();
-    if (!top || !el || top === document.body) return none;
+    if (!el || el === document.body) return none;
     const box = boxOf(el);
     if (!box) return none;
     const xs = [box.x + 1, box.x + box.width / 2, box.x + box.width - 1];
@@ -1070,13 +1109,13 @@ function pageHelpers(): PageHelpers {
     const pins: Element[] = [];
     for (const y of ys) {
       for (const x of xs) {
-        const hit = document.elementFromPoint(x, y);
-        if (!hit || hit === top || top.contains(hit) || hit === placed(top)) continue;
+        const hit = hitAt(x, y);
+        if (!hit || holds(el, hit) || hit === placed(el)) continue;
         const pin = pinnedBox(hit);
-        if (!pin || pin.contains(top)) continue;
+        if (!pin || holds(pin, el)) continue;
         covered++;
         if (!pins.includes(pin)) pins.push(pin);
-        if (!hides(hit, pin)) opaque = false;
+        if (!hides(hit, pin, x, y)) opaque = false;
       }
     }
     const first = pins[0];
@@ -1087,7 +1126,7 @@ function pageHelpers(): PageHelpers {
       const y = Math.floor(rect.top);
       return { x, y, width: Math.ceil(rect.right) - x, height: Math.ceil(rect.bottom) - y };
     });
-    return { covered, opaque, by: selector(first), areas };
+    return { covered, opaque, by: coverName(first), areas };
   }
 
   return {

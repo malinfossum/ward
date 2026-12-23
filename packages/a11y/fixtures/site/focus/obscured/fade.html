@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, a fade below a sticky header</title>
+    <style>
+      body { margin: 0; }
+      header { position: sticky; top: 0; height: 64px; background: #fff; color: #111; z-index: 2; }
+      /* The fade hit-tests as the header, whose own box ends above it. */
+      header::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 32px; background: linear-gradient(#fff, transparent); }
+      main { padding-top: 8px; }
+      p { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <header>Toppen</header>
+    <main>
+      <p><a id="first" href="/om">Om oss</a></p>
+    </main>
+  </body>
+</html>

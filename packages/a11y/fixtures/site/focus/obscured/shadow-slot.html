@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="nb" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <title>Obscured, a banner slotted into a shadow root</title>
+    <style>
+      body { margin: 0; }
+      h1 { margin: 0; height: 40px; }
+      main { padding-bottom: 160px; }
+      .gap { height: 600px; margin: 0; }
+      #words { display: block; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Forside</h1>
+      <p class="gap">Tekst.</p>
+      <p><a id="first" href="/om">Om oss</a></p>
+    </main>
+    <cookie-slot id="consent"><span id="words">Vi bruker informasjonskapsler.</span></cookie-slot>
+    <script>
+      // The words are the host's own child, and the fixed box they show in is
+      // inside its root.
+      document.querySelector("#consent").attachShadow({ mode: "open" }).innerHTML =
+        '<div style="position: fixed; left: 0; right: 0; bottom: 0; height: 120px; background: #d0d4dc"><slot></slot></div>';
+    </script>
+  </body>
+</html>

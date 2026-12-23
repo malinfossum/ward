@@ -653,3 +653,35 @@ test("a button partly under a fixed chat button is compared outside it: focus/fa
   ]);
   expect(findings[0]?.message).toMatch(/^When this button takes focus, .* outside #chat/);
 });
+
+// The compare and the obscured read on every stop, as [rule, target].
+async function comparedAndCovered(page: Page, path: string): Promise<string[][]> {
+  await open(page, path);
+  const { findings } = await walkPage(page, "/fixture", [
+    compareHook("/fixture"),
+    obscuredHook("/fixture"),
+  ]);
+  return findings.map((found) => [found.rule, found.target]);
+}
+
+// A pseudo-element hit-tests as its owner, whose solid background ends above
+// the point.
+test("a link that shows through the fade below a sticky header is partly-obscured, never WCAG 2.4.11", async ({
+  page,
+}) => {
+  expect(await comparedAndCovered(page, "/focus/obscured/fade")).toEqual([
+    ["focus/partly-obscured", "#first"],
+  ]);
+});
+
+for (const [name, path, target] of [
+  ["a banner drawn inside an open shadow root", "shadow-banner", "#first"],
+  ["a banner inside the same shadow root as the link", "shadow-app", "#app"],
+  ["a banner slotted into a fixed box in a shadow root", "shadow-slot", "#first"],
+] as const) {
+  test(`${name} covers the link: focus/obscured, and no focus/not-visible`, async ({ page }) => {
+    expect(await comparedAndCovered(page, `/focus/obscured/${path}`)).toEqual([
+      ["focus/obscured", target],
+    ]);
+  });
+}
