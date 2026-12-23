@@ -92,20 +92,27 @@ interface Read {
   focused: Focused | null;
 }
 
+// Where the mark toTop() leaves in the page waits for the read after the key.
+const TOP_MARK = "__wardA11yTopMark";
+
 // Sends one key, waits one macrotask so a handler that moves focus in a
-// setTimeout(0) is seen, and reads where focus is, in one round trip.
+// setTimeout(0) is seen, and reads where focus is, in one round trip. A mark
+// that still holds focus (the page canceled Tab) goes before the read, so it
+// is never a stop.
 // previous is the serial id of the stop before, whose box is read in the
 // same call.
 async function pressAndRead(page: Page, key: string, previous: number | undefined): Promise<Read> {
   await page.keyboard.press(key);
   return page.evaluate(
-    (before) =>
+    ({ before, mark }) =>
       new Promise<Read>((resolve, reject) => {
         setTimeout(() => {
           // A read that throws (a client redirect took the helpers away)
           // fails the call instead of leaving it waiting.
           try {
             const helpers = globalThis.__wardA11y;
+            (Reflect.get(globalThis, mark) as Element | undefined)?.remove();
+            Reflect.deleteProperty(globalThis, mark);
             resolve({
               stop: helpers.readStop(before),
               prevented: helpers.keyPrevented(),
@@ -116,7 +123,7 @@ async function pressAndRead(page: Page, key: string, previous: number | undefine
           }
         }, 0);
       }),
-    previous,
+    { before: previous, mark: TOP_MARK },
   );
 }
 
@@ -128,17 +135,31 @@ async function macrotask(page: Page): Promise<void> {
 
 // Moves the point the next Tab starts from to the top of the document. A
 // throwaway element at the start of body takes focus and is removed; a blur
-// alone leaves the point at the element that had focus. The focus event the
-// mark took is cleared, so it never names a drop.
+// alone leaves the point at the element that had focus. From a removed element
+// Chromium goes on in source order and stays among the tabindex 0 stops, so
+// where the page has a positive tabindex the mark has tabindex 1 and stays
+// until Tab has left it: the next Tab then goes to the lowest positive
+// tabindex, as on a fresh page. The focus event the mark took is cleared, so
+// it never names a drop.
 async function toTop(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate((key) => {
+    const positive = [...document.querySelectorAll<HTMLElement>("[tabindex]")].some(
+      (el) => el.tabIndex > 0,
+    );
     const mark = document.createElement("span");
-    mark.tabIndex = -1;
+    mark.tabIndex = positive ? 1 : -1;
     document.body.prepend(mark);
     mark.focus({ preventScroll: true });
-    mark.remove();
+    if (positive) {
+      Reflect.set(globalThis, key, mark);
+      // Removing a focused element fires focusout inside remove(), where a
+      // second remove() throws, so this one waits for a microtask.
+      mark.addEventListener("focusout", () => queueMicrotask(() => mark.remove()), { once: true });
+    } else {
+      mark.remove();
+    }
     globalThis.__wardA11y.lastFocus();
-  });
+  }, TOP_MARK);
 }
 
 // Whether a native modal is open, a dialog opened with showModal(). The page
@@ -528,10 +549,14 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
       );
     }
     const previous = byIndex.get(stop.index - 1);
+    // A step to or from a positive tabindex is out of the page's order by
+    // design, and keyboard/positive-tabindex already reports the cause.
     if (
       stop.index > 0 &&
       !moved.has(stop.index) &&
       previous !== undefined &&
+      (stop.tabindex ?? 0) <= 0 &&
+      (previous.tabindex ?? 0) <= 0 &&
       !stop.fixed &&
       !previous.fixed &&
       stop.box !== null &&

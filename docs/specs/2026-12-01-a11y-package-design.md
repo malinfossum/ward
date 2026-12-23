@@ -265,9 +265,11 @@ the keyboard group projects to about 22 more, so a site that size shards its run
 A real Tab walk from the top of the page to the end. The initial focus is recorded as stop 0 only
 when it is inside an open modal, which starts focused. Any other element that holds focus at load (a
 heading a script focused, an `autofocus` field) is no stop: the walk starts from the top, so the
-stops before it are met. One macrotask settles after each press, so a handler that moves focus
-in a `setTimeout(0)` is seen. A handler that waits longer is not, and that is in the "does not
-test" list.
+stops before it are met. To start from the top, the walk focuses a throwaway element at the start of
+`body` and removes it. Elements with a positive `tabindex` come first, as in the browser: when the
+page has one, the throwaway has `tabindex="1"` and stays until Tab has left it. One macrotask
+settles after each press, so a handler that moves focus in a `setTimeout(0)` is seen. A handler
+that waits longer is not, and that is in the "does not test" list.
 
 How the walk ends (spike): `<body>` focused with `document.hasFocus()` false means the walk left the
 page and is complete. `<body>` with `hasFocus()` true means focus was dropped. The same element twice
@@ -354,8 +356,9 @@ check.
 **Order.** A stop warns when its box lies wholly above the previous stop's box and does not start
 to its right, or overlaps it vertically and lies wholly to its left. Both are mirrored when the
 document's direction is `rtl`. A footer's next column, up and to the right, does not warn. Stop 0,
-a stop with no box, a stop that is fixed or sticky or follows one that is, and the stop after a
-jump, a restart or an escape key are skipped.
+a stop with no box, a stop that is fixed or sticky or follows one that is, a stop that has a
+`tabindex` above 0 or follows one that does (`keyboard/positive-tabindex` reports that cause), and
+the stop after a jump, a restart or an escape key are skipped.
 
 **The focus compare** (spike: 732 tab stops on Varde, three runs, the same 4 flags each time, all one
 real defect):

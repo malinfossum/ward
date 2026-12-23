@@ -650,6 +650,68 @@ test("a stop the walk meets twice, before and after a restart, is one finding pe
   expect(findings.map((found) => found.target)).toEqual(["#search"]);
 });
 
+test("a walk from the top meets a positive tabindex first, as on a fresh page", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/positive-tabindex/early");
+  const { stops } = await walkOn(page);
+  expect(stops).toEqual(["1 #early", "2 #first", "3 #last"]);
+  const findings = await findingsOn(page, "/keyboard/positive-tabindex/early");
+  expect(findings.map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/positive-tabindex", "#early"],
+  ]);
+});
+
+test("positive tabindexes in the middle of the page are walked in the browser's order", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/positive-tabindex/early");
+  await page.evaluate(() => {
+    const main = document.querySelector("main");
+    if (main) {
+      main.innerHTML =
+        '<a id="z" href="/">Z</a> <a id="five" href="/" tabindex="5">Fem</a> <a id="one" href="/" tabindex="1">En</a> <a id="y" href="/">Y</a>';
+    }
+  });
+  const { stops } = await walkOn(page);
+  expect(stops).toEqual(["1 #one", "2 #five", "3 #z", "4 #y"]);
+});
+
+test("the walk that starts over meets a positive tabindex first too", async ({ page }) => {
+  await open(page, "/keyboard/trap/appended");
+  await page.evaluate(() =>
+    document
+      .querySelector("#early")
+      ?.parentElement?.insertAdjacentHTML("afterbegin", '<a id="first" href="/">Forside</a> '),
+  );
+  const { stops, walk } = await walkOn(page);
+  expect(walk.events).toEqual([{ kind: "restarted", after: 1 }]);
+  expect(stops).toEqual([
+    "0 #accept",
+    "1 #reject",
+    "2 #early",
+    "3 #first",
+    "4 #accept",
+    "5 #reject",
+  ]);
+});
+
+// The mark the walk starts from keeps focus when Tab is canceled.
+test("a page that cancels every Tab keeps no trace of the mark the walk starts from", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/positive-tabindex/early");
+  const elements = await page.evaluate(() => {
+    addEventListener("keydown", (event) => event.key === "Tab" && event.preventDefault(), true);
+    return document.querySelectorAll("*").length;
+  });
+  const stopped: unknown = await walkPage(page, "/fixture").catch((error) => error);
+  expect(stopped).toBeInstanceOf(RunError);
+  expect((stopped as RunError).message).toContain("saw 0 stops");
+  expect((stopped as RunError).message).not.toContain("span");
+  expect(await page.evaluate(() => document.querySelectorAll("*").length)).toBe(elements);
+});
+
 test("an image map area, a summary and a link around a floated image all render a box", async ({
   page,
 }) => {

@@ -299,6 +299,26 @@ test("order skips stop 0, fixed stops, stops with no box, and the stop after a r
   assert.equal(walkFindings(walkOf(zero), "/").filter((found) => found.target === "#s0").length, 0);
 });
 
+test("order skips a step to or from a positive tabindex, and still reports a jump back after it", () => {
+  const left = box(0, 0);
+  const right = box(200, 0);
+  const order = (stops: Stop[]) =>
+    walkFindings(walkOf(chained(stops)), "/")
+      .filter((found) => found.rule === "keyboard/order")
+      .map((found) => found.target);
+  // Back to the positive one, and back from it.
+  assert.deepEqual(order([stop(1, { box: right }), stop(2, { box: left, tabindex: 3 })]), []);
+  assert.deepEqual(order([stop(1, { box: right, tabindex: 3 }), stop(2, { box: left })]), []);
+  assert.deepEqual(
+    order([
+      stop(1, { box: box(400, 0), tabindex: 3 }),
+      stop(2, { box: right }),
+      stop(3, { box: left }),
+    ]),
+    ["#s3"],
+  );
+});
+
 test("one finding per rule and element across both widths, naming the widths it failed at", () => {
   const trap = (message: string) => finding("keyboard/trap", "/", "#editor", message);
   const order = finding("keyboard/order", "/", "#s2", "Out of order.");
