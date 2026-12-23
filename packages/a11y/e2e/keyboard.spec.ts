@@ -153,16 +153,33 @@ test("a virtualized list whose rows take each other's selector is one stop per r
 });
 
 // The route as the route test loads it again, with a count of the loads.
-function reloading(page: Page, path: string): { context: CheckContext; loads: () => number } {
+// readyAfter is how many ms the route takes to be ready.
+function reloading(
+  page: Page,
+  path: string,
+  readyAfter = 0,
+): { context: CheckContext; loads: () => number } {
   let loads = 0;
   const context = ctx();
   context.reload = async () => {
     loads++;
     await open(page, path);
+    await page.waitForTimeout(readyAfter);
     context.changedPage = false;
   };
   return { context, loads: () => loads };
 }
+
+test("every walk starts on a new load, also on a page no walk changes", async ({ page }) => {
+  const at = "/keyboard/focus-dropped/pass";
+  await open(page, at);
+  const { context, loads } = reloading(page, at);
+  expect(await checkKeyboard(page, context)).toEqual([]);
+  expect(loads()).toBe(3);
+  context.primary = false;
+  expect(await checkKeyboard(page, context)).toEqual([]);
+  expect(loads()).toBe(4);
+});
 
 for (const [name, path, rules] of [
   ["hides a button", "hides", ["keyboard/focus-dropped"]],
@@ -177,8 +194,8 @@ for (const [name, path, rules] of [
     const stops = await stopsNow(page);
     const findings = await checkKeyboard(page, context);
     expect([...new Set(findings.map((found) => found.rule))]).toEqual(rules);
-    // Once after each of the three walks.
-    expect(loads()).toBe(3);
+    // Once before each of the three walks, and once for the resize count.
+    expect(loads()).toBe(4);
     expect(await stopsNow(page)).toBe(stops);
     expect(context.resized).toEqual({ before: stops, after: stops });
   });
@@ -199,11 +216,19 @@ test("content that lands during a walk with no key pressed is suite/not-ready, n
 test("content that lands seconds after the load is suite/not-ready too", async ({ page }) => {
   const at = "/keyboard/focus-dropped/late?after=4500";
   await open(page, at);
-  await page.waitForTimeout(4000);
-  const { context } = reloading(page, at);
+  const { context } = reloading(page, at, 4000);
   await expect(checkKeyboard(page, context)).rejects.toThrow(
     /suite\/not-ready: \/fixture had 20 tab stops when the keyboard check started and 25 once/,
   );
+});
+
+test("the time a page was open before the group does not make that wait longer", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/focus-dropped/late");
+  await page.waitForTimeout(5000);
+  const { context } = reloading(page, "/keyboard/focus-dropped/late");
+  await expect(checkKeyboard(page, context)).rejects.toThrow(/left alone for [34]\.\d s/);
 });
 
 test("a route with a ready selector that came too early is not told to add one", async ({
@@ -221,11 +246,15 @@ test("a change the test timeout leaves no time to prove stops the group with a c
   page,
 }) => {
   await open(page, "/keyboard/focus-dropped/grows");
-  const { context } = reloading(page, "/keyboard/focus-dropped/grows");
-  // One second over the margin once the page is 2 s old.
-  await page.waitForTimeout(2000);
-  const timeout = 60_000;
-  context.budget = { started: Date.now() - (timeout - TIME_MARGIN - 4000), timeout };
+  const { context, loads } = reloading(page, "/keyboard/focus-dropped/grows");
+  const { reload } = context;
+  const budget = { started: Date.now(), timeout: 60_000 };
+  context.budget = budget;
+  // After the first walk 2 s are left over the margin, and the wait takes 3 s.
+  context.reload = async () => {
+    await reload?.();
+    if (loads() === 2) budget.started = Date.now() - (budget.timeout - TIME_MARGIN - 2000);
+  };
   await expect(checkKeyboard(page, context)).rejects.toThrow(
     /suite\/walk-limit: \/fixture went from \d+ tab stops to \d+ while Tab walked it/,
   );
@@ -576,6 +605,38 @@ test("a jump that a sentinel sends back into the component goes on past it", asy
   const { stops, walk } = await walkOn(page);
   expect(stops).toEqual(["1 #before", "2 #first", "3 #last", "4 #after"]);
   expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
+});
+
+test("a jump goes on past a sentinel that is replaced as it sends focus back", async ({ page }) => {
+  await open(page, "/keyboard/trap/sentinel?replaces");
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 #before", "2 #first", "3 #last", "4 #after"]);
+  expect(walk.events).toEqual([{ kind: "jumped", from: 3, to: "#after" }]);
+});
+
+test("an element that lets go of focus on a jump is a dropped focus and no stop, and the jump goes on", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/trap/inert?blurs");
+  // A second one, which starts from a page with nothing focused.
+  await page.evaluate(() => {
+    const twin = document.createElement("button");
+    twin.id = "twin";
+    twin.textContent = "Slipper fokus";
+    twin.addEventListener("focus", () => twin.blur());
+    document.querySelector("#refuses")?.after(twin);
+  });
+  const { stops, walk } = await walkOn(page);
+  expect(stops).toEqual(["1 #before", "2 #editor", "3 #after"]);
+  expect(walk.events).toEqual([
+    { kind: "dropped", after: 2, culprit: { target: "#refuses", role: "button" } },
+    { kind: "dropped", after: 2, culprit: { target: "#twin", role: "button" } },
+    { kind: "jumped", from: 2, to: "#after" },
+  ]);
+  expect(walkFindings(walk, "/fixture").map((found) => [found.rule, found.target])).toEqual([
+    ["keyboard/focus-dropped", "#refuses"],
+    ["keyboard/focus-dropped", "#twin"],
+  ]);
 });
 
 test("the guard runs at every stop and at every element a jump tries", async ({ page }) => {

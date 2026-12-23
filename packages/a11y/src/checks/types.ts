@@ -16,9 +16,9 @@ export interface CheckContext {
   changedPage?: boolean;
   // Set by the route test: loads the route again the way the route test
   // first loaded it, takes the tab stops from that load and clears
-  // changedPage. A group with more than one walk calls it before its next
-  // walk when the last one set changedPage, so every walk starts on the
-  // page as it loads.
+  // changedPage. The keyboard group calls it before every walk, so each one
+  // starts on the page as it loads. It throws when the page left its URL, or
+  // when its tab stops changed and changedPage is not set.
   reload?: () => Promise<void>;
   // Set by the keyboard group in the primary theme: the tab stops right
   // before and right after its resize to 320 px, on a page no walk changed in

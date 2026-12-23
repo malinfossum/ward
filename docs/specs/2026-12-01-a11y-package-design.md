@@ -285,8 +285,9 @@ goes on from there and nothing is reported. Only when all of them fail is it `ke
 where Shift+Tab lands would walk the page backward, so the walk focuses the first focusable element
 after the component in DOM order that takes focus and goes on from there, and the stops after it are
 still checked. An `inert` element is passed over, and so is one that leaves focus where it was or
-sends it back to a stop the walk has met, such as the sentinel after a widget. The jump is written to
-the test's log.
+sends it back to a stop the walk has met, such as the sentinel after a widget. One that lets go of
+focus as it arrives is `keyboard/focus-dropped`, as it is under Tab, and the jump goes on to the
+next. The jump is written to the test's log.
 
 **A modal that opens with the page.** Its focused element is stop 0. Any key that gets the walk out
 of a set holding stop 0 starts the walk over from the top of the page, and so does Escape that
@@ -296,21 +297,29 @@ restart, not `keyboard/focus-dropped`. Escape that drops focus from any other se
 modal. With a native modal (`showModal()`) still open, the page behind it is inert, so the walk
 presses Escape, and starts over if that closed it. With no native modal open, a walk that began at
 stop 0 and has not started over yet does so once, with no key pressed: an `aria-modal` that traps
-nothing, last in the source, would otherwise end the walk with the page never met. Escape or an
-arrow key may change the page on
-purpose (a dialog closes, a widget moves), so when the walk pressed anything but Tab or started
-over, the route test loads the route again before the next walk and the next group, and they see the page as it loads:
-the forced-colors walk compares the dialog's buttons, and layout measures them. Tab alone can change
-the page too: a button hides itself on focus, or a list loads more links as Tab comes near. So the
-tab stops are counted before and after every walk, and a count that differs also loads the route
-again. Content that was still loading looks the same, so the first time it happens the page has to
-come back with the count the group started with, and still have it with no key pressed once it is 3 s
-older than it was when the walk saw the change. If it does not, the route fails as
-`suite/not-ready`. When the test's timeout leaves no time for that wait, the route stops with
-`suite/walk-limit`, which says so. Known limit: content that lands later than a change Tab made
-passes unseen. The keyboard group
-counts the tab stops around its own resize to 320 px, on a page no walk changed in between, so a
-menu that stays in its narrow form is still named.
+nothing, last in the source, would otherwise end the walk with the page never met.
+
+**Every walk starts on a new load.** The route is loaded again before each walk, always, so no walk
+sees what the groups or the walk before it did: the forced-colors walk compares the buttons of a
+dialog the first walk closed. Before a page is left, its URL and its tab stops must be what they
+were when it loaded, unless a group changed it, so a new load never hides a redirect or late
+content. The storage goes back to what the first load started with: cookies, `localStorage` and
+IndexedDB, and `sessionStorage` through an empty document of the same origin before the route
+opens. No script does that on the route itself, where it would run again when a page sends its
+first visit back to itself.
+
+Escape or an arrow key may change the page on purpose (a dialog closes, a widget moves), so when the
+walk pressed anything but Tab or started over, the route is also loaded again before the next group,
+and layout measures the dialog's buttons. Tab alone can change the page too: a button hides itself on
+focus, or a list loads more links as Tab comes near. So the tab stops are counted before and after
+every walk, and a count that differs counts as a change. Content that was still loading looks the
+same, so the first time it happens the page has to come back with the count the group started with,
+and still have it with no key pressed once it is 3 s older than it was when the walk saw the change.
+If it does not, the route fails as `suite/not-ready`. When the test's timeout leaves no time for that
+wait, the route stops with `suite/walk-limit`, which says so. Known limit: content that lands later
+than a change Tab made passes unseen. The keyboard group counts the tab stops around its own resize
+to 320 px, on a page no walk changed in between, so a menu that stays in its narrow form is still
+named.
 
 **Which walk checks what.** In every theme the walk runs at 1280 px with the focus compare and the
 obscured read at each stop. In the primary theme three more passes follow: the skip-link probe,
@@ -442,8 +451,8 @@ and the sentinel is read first. The sentinel sets `forced-color-adjust: auto` on
 property is inherited, and on a page that opts its root out the sentinel would keep its author
 color and every capture would be a run error. Such a page is judged as it paints. A control whose
 only forced-colors focus style is its own border or background therefore fails; the fix is an
-outline. The forced-colors compare is a second walk at 1280 px in the primary theme, on the route
-loaded again when the first walk changed the page; the obscured read does not run in it.
+outline. The forced-colors compare is a second walk at 1280 px in the primary theme; the obscured
+read does not run in it.
 
 **Focus obscured.** Nine sample points per focused element (center, corners, edge midpoints) read
 with `elementFromPoint`. Testing the center alone fails elements that are partly covered, which AA

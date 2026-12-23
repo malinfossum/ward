@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import type { CheckContext } from "../src/checks/types.ts";
+import { stopsNow } from "../src/inpage.ts";
 import { setRunOptions } from "../src/options.ts";
 import {
   assertOnRoute,
@@ -231,6 +232,90 @@ test("a dialog whose page saves its state as it goes is back on the next load", 
   await routeRun(page, testInfo, "/keyboard/trap/pagehide");
   await expect(page.locator("html")).toHaveAttribute("data-kept", "");
   await expect(page.locator("#consent")).toHaveCount(1);
+});
+
+// The page saves that it was here and loads itself again in its place. The
+// storage goes back before the route is loaded, never while it loads, so the
+// second document keeps what the first one saved.
+test("a page that sends its first visit back to itself loads again and passes", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  expect(await routeRun(page, testInfo, "/seen-once")).toBeUndefined();
+});
+
+test("a token the project puts in sessionStorage is there on every load", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  // One from an init script, and one from a page the test had open first.
+  await page.goto("/");
+  await page.evaluate(() => sessionStorage.setItem("signed-in", "yes"));
+  await page.addInitScript(() => {
+    if (location.protocol === "http:") sessionStorage.setItem("token", "x");
+  });
+  const seen: string[] = [];
+  page.on("console", (line) => {
+    if (line.text().startsWith("session ")) seen.push(line.text());
+  });
+  await page.addInitScript(() => {
+    addEventListener("DOMContentLoaded", () => {
+      if (!document.querySelector("#consent")) return;
+      const { token, "signed-in": signedIn } = { ...sessionStorage };
+      console.log(`session ${token} ${signedIn}`);
+    });
+  });
+  await routeRun(page, testInfo, "/keyboard/trap/pagehide");
+  expect(seen.length).toBeGreaterThan(2);
+  expect([...new Set(seen)]).toEqual(["session x yes"]);
+});
+
+// A reload must not hide what the page it leaves had to say.
+test("content that lands before the keyboard check is suite/not-ready, though the route is loaded again", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  // axe runs on the first load only, before the keyboard check's reload.
+  await page.addInitScript(() => {
+    const timer = setInterval(() => {
+      if (!("axe" in globalThis)) return;
+      clearInterval(timer);
+      document.querySelector("main")?.insertAdjacentHTML("beforeend", '<a href="/">Sen lenke</a>');
+    }, 10);
+  });
+  const failure = await routeRun(page, testInfo, "/keyboard/focus-dropped/pass");
+  expect((failure as RunError).rule).toBe("suite/not-ready");
+});
+
+test("a router that leaves the URL during a walk fails the route, though the route is loaded again", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  // No document loads, so the walk goes on to its end, and only the second
+  // of the three walks sees it.
+  await page.addInitScript(() => {
+    addEventListener("keydown", () => {
+      if (matchMedia("(forced-colors: active)").matches) history.replaceState(null, "", "/om");
+    });
+  });
+  const failure = await routeRun(page, testInfo, "/keyboard/focus-dropped/pass");
+  expect(String(failure)).toContain("ended on /om while the keyboard check ran.");
+});
+
+// Chromium gives an editor with no tabindex a tabIndex of -1, and Tab reaches it.
+test("an editor with no tabindex counts as a tab stop, and one with tabindex -1 does not", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stops = await stopsNow(page);
+  const add = (html: string) =>
+    page.evaluate((text) => {
+      document.querySelector("main")?.insertAdjacentHTML("beforeend", text);
+    }, html);
+  await add('<div contenteditable="true">Hei</div>');
+  expect(await stopsNow(page)).toBe(stops + 1);
+  await add('<div contenteditable="true" tabindex="-1">Hei</div>');
+  expect(await stopsNow(page)).toBe(stops + 1);
 });
 
 // The route test hands its timeout to the keyboard group, which stops with a

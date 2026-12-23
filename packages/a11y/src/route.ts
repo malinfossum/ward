@@ -258,6 +258,23 @@ export async function assertStillReady(
   );
 }
 
+// A path of the page's origin that the route test answers itself.
+const EMPTY_PATH = "/__ward-a11y-empty";
+
+// Opens an empty document of the origin the routes are on, where storage can be
+// read and written with no script of the page's running.
+async function openEmpty(page: Page): Promise<void> {
+  const mine = (url: URL): boolean => url.pathname === EMPTY_PATH;
+  await page.route(mine, (request) =>
+    request.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  try {
+    await page.goto(EMPTY_PATH);
+  } finally {
+    await page.unroute(mine);
+  }
+}
+
 export async function runRoute(
   page: Page,
   testInfo: TestInfo,
@@ -371,41 +388,45 @@ async function checkRoute(
   // The storage as the route test starts, before the first load: the
   // project's own storageState (a signed-in session, say) and nothing the
   // page wrote. Read before any page of the origin is open, it costs nothing
-  // unless the project seeds storage.
+  // unless the project seeds storage. sessionStorage belongs to the tab and
+  // the origin and is not in it, so an empty document reads that: what the
+  // project's init scripts and a page the test had open before put there.
   const stored = await page.context().storageState({ indexedDB: true });
+  await openEmpty(page);
+  const session = await page.evaluate(() => Object.entries(sessionStorage));
   let stops = await load();
-  // A group that changed the page (the walk closed a cookie dialog with
-  // Escape, or its Tab made a list load more links) has the route loaded again, so the walks and groups
-  // after it see the page as it loads: layout measures the dialog's buttons,
-  // and the last count compares with this load, not with the page the walk
-  // left. The storage goes back before the load, since many dialogs save
-  // "closed" and would stay closed. The blank page comes first: a page may
-  // save its state as it goes away, and going to the URL the page is on, hash
-  // included, loads nothing and answers nothing. setStorageState puts back
-  // cookies, localStorage and IndexedDB. sessionStorage belongs to the tab
-  // and the origin, so the next page clears it before its own scripts run:
-  // the top document only, since a frame shares it, and not when the page
-  // reloads itself, since it may have saved that it did.
+  const hasReady = readyFor(options, route) !== undefined;
+  const resized: Resize[] = [];
+  // The name of the group that runs now.
+  let running = "";
+  // Loads the route again. The keyboard group does so before every walk, and
+  // the route test after a group that changed the page (the walk closed a
+  // cookie dialog with Escape, or its Tab made a list load more links), so
+  // walks and groups see the page as it loads: layout measures the dialog's
+  // buttons, and the last count compares with this load, not with the page
+  // the walk left. A page that left its URL, or whose tab stops changed with
+  // no group having changed it, fails the route here, since the new load
+  // would hide it. The storage goes back before the load, since many dialogs
+  // save "closed" and would stay closed. The blank page comes first: a page
+  // may save its state as it goes away, and going to the URL the page is on,
+  // hash included, loads nothing and answers nothing. setStorageState puts
+  // back cookies, localStorage and IndexedDB, and takes out service workers,
+  // so the empty document that puts sessionStorage back comes after it. No
+  // script does that on the route itself: it would run again when the page
+  // sends itself on, and wipe what the first document saved.
   const reload = async (): Promise<void> => {
+    await assertOnRoute(page, where, running);
+    if (!ctx.changedPage) await assertStillReady(page, stops, route, hasReady, resized);
     await page.goto("about:blank");
     await page.context().setStorageState(stored);
-    const clearing = await page.addInitScript(() => {
-      const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-      if (window !== top || entry?.type === "reload") return;
-      try {
-        sessionStorage.clear();
-      } catch {
-        // about:blank has no storage.
-      }
-    });
-    try {
-      stops = await load();
-    } finally {
-      await clearing.dispose();
-    }
+    await openEmpty(page);
+    await page.evaluate((entries) => {
+      sessionStorage.clear();
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, session);
+    stops = await load();
     ctx.changedPage = false;
   };
-  const hasReady = readyFor(options, route) !== undefined;
   const ctx: CheckContext = {
     where,
     lang,
@@ -424,7 +445,6 @@ async function checkRoute(
   // the page changed, or after every check when no such group runs here (it
   // runs in the primary theme only). Every group before it puts the page back.
   let counted = false;
-  const resized: Resize[] = [];
   if (findings.length === 0) {
     for (const check of CHECKS) {
       if (!meta.primary && !check.everyTheme) continue;
@@ -435,6 +455,7 @@ async function checkRoute(
       const widths = meta.primary ? (check.resizes ?? []) : [];
       const before = widths.length > 0 ? await stopsNow(page) : undefined;
       ctx.resized = undefined;
+      running = check.name;
       // A client redirect that lands while a group reads the page breaks the
       // read. The route then fails on its URL, in my words, naming the group.
       const found = await runCheck(check, page, ctx, shown).catch(async (error: unknown) => {

@@ -18,7 +18,8 @@
     </main>
     <script>
       // An editor only Shift+Tab leaves. The link after it is inert, and the
-      // button after that gives focus back to where it came from.
+      // button after that gives focus back to where it came from. With ?blurs
+      // it lets go of focus instead.
       document.querySelector("#editor").addEventListener("keydown", (event) => {
         if (event.key === "Tab" ? !event.shiftKey : event.key.startsWith("Arrow")) {
           event.preventDefault();
@@ -26,7 +27,10 @@
       });
       document
         .querySelector("#refuses")
-        .addEventListener("focus", (event) => event.relatedTarget?.focus());
+        .addEventListener("focus", (event) => {
+          if (location.search === "?blurs") event.target.blur();
+          else event.relatedTarget?.focus();
+        });
     </script>
   </body>
 </html>

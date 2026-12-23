@@ -105,7 +105,7 @@ export interface Cover {
 export interface PageHelpers {
   readStop(previous?: number): StopRead;
   keyPrevented(): boolean;
-  nextInDomOrder(after: number): number | null;
+  followingInDom(after: number): number[];
   coverOf(): Cover;
   lastFocus(): Focused | null;
   byId(id: number): Element | null;
@@ -1038,21 +1038,24 @@ function pageHelpers(): PageHelpers {
   const FOCUSABLE =
     'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
 
-  // The serial id of the first element after the element with the serial
-  // id `after`, in document order and not inside it, that Tab could reach:
+  // The serial ids of the elements after the element with the serial id
+  // `after`, in document order and not inside it, that Tab could reach:
   // rendered, enabled, not inert and not taken out of the order. The jump
-  // finds out whether it takes focus.
-  function nextInDomOrder(after: number): number | null {
+  // finds out which one takes focus.
+  function followingInDom(after: number): number[] {
     const from = byId(after);
-    if (!from) return null;
-    for (const el of document.querySelectorAll<HTMLElement>(FOCUSABLE)) {
-      if (from.contains(el)) continue;
-      if (!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      if (passedBy(el) || el.matches(":disabled") || !rendered(el)) continue;
-      if (el.closest("[inert]")) continue;
-      return idOf(el);
-    }
-    return null;
+    if (!from) return [];
+    return [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      .filter(
+        (el) =>
+          !from.contains(el) &&
+          (from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
+          !passedBy(el) &&
+          !el.matches(":disabled") &&
+          rendered(el) &&
+          !el.closest("[inert]"),
+      )
+      .map(idOf);
   }
 
   // How much a computed color lets through: the alpha after a slash, the
@@ -1180,7 +1183,7 @@ function pageHelpers(): PageHelpers {
   return {
     readStop,
     keyPrevented,
-    nextInDomOrder,
+    followingInDom,
     coverOf,
     lastFocus,
     byId,
@@ -1228,7 +1231,9 @@ export function pageState(): { hasMain: boolean; stops: number } {
     'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]',
   );
   for (const el of candidates) {
-    if (el.tabIndex < 0 || el.matches(":disabled")) continue;
+    // tabIndex counts only where the attribute sets it, as in passedBy() in
+    // the page helpers: Chromium gives an editor with no tabindex a -1.
+    if ((el.hasAttribute("tabindex") && el.tabIndex < 0) || el.matches(":disabled")) continue;
     if (el.checkVisibility({ visibilityProperty: true })) stops++;
   }
   return { hasMain, stops };
