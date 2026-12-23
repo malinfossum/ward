@@ -1203,12 +1203,16 @@ function pageHelpers(): PageHelpers {
   };
 }
 
+// Installs the helpers in the document it runs in, once. The recorder's init
+// script starts with it too.
+export const helpersSource = `globalThis.__wardA11y ??= (${pageHelpers.toString()})()`;
+
 // Evaluating a string goes through the debugger, not a script element, so a
 // strict Content-Security-Policy on the page does not block it. Through
 // readPage, so a client redirect that lands meanwhile installs them on the
 // page it landed on.
 export async function installPageHelpers(page: Page): Promise<void> {
-  await readPage(page, `globalThis.__wardA11y ??= (${pageHelpers.toString()})(), undefined`);
+  await readPage(page, `${helpersSource}, undefined`);
 }
 
 // Whether the page rendered a main with content, and how many elements could
