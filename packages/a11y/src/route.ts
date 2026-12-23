@@ -10,7 +10,7 @@ import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
 import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
-import { contextDestroyed, installPageHelpers, pageState, readPage } from "./inpage.ts";
+import { contextDestroyed, installPageHelpers, pageState, readPage, stopsNow } from "./inpage.ts";
 import { getRunOptions, metaOf, readyFor, storageFor } from "./options.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
 import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
@@ -204,7 +204,7 @@ export async function waitUntilReady(
         `${oneLine(route)} never showed its ready selector (${selector}) within ${timeout / 1000} s. Check the selector in playwright.a11y.config.ts, or the route itself.`,
       );
     }
-    return (await readPage(page, pageState)).stops;
+    return await stopsNow(page);
   }
   const deadline = Date.now() + timeout;
   let previous = -1;
@@ -215,7 +215,7 @@ export async function waitUntilReady(
     await page.waitForTimeout(READY_GAP);
   }
   // A page that never renders a main falls through to structure/main.
-  return (await readPage(page, pageState)).stops;
+  return await stopsNow(page);
 }
 
 // The tab stops right before and right after a group that resized the page
@@ -242,7 +242,7 @@ export async function assertStillReady(
   hasReady = false,
   resizes: readonly Resize[] = [],
 ): Promise<void> {
-  const now = (await readPage(page, pageState)).stops;
+  const now = await stopsNow(page);
   if (now === stops) return;
   const advice = hasReady
     ? "The ready selector for this route appeared before the page finished changing, so it needs a selector that appears later."
@@ -420,7 +420,7 @@ async function checkRoute(
         counted = true;
       }
       const widths = meta.primary ? (check.resizes ?? []) : [];
-      const before = widths.length > 0 ? (await readPage(page, pageState)).stops : undefined;
+      const before = widths.length > 0 ? await stopsNow(page) : undefined;
       ctx.resized = undefined;
       // A client redirect that lands while a group reads the page breaks the
       // read. The route then fails on its URL, in my words, naming the group.
@@ -438,7 +438,7 @@ async function checkRoute(
       // again below: a page that does not come back from the resize must
       // still be named.
       if (before !== undefined) {
-        const pair = ctx.resized ?? { before, after: (await readPage(page, pageState)).stops };
+        const pair = ctx.resized ?? { before, after: await stopsNow(page) };
         resized.push({ group: check.name, widths, ...pair });
       }
       if (ctx.changedPage) await reload();

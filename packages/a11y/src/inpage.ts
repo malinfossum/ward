@@ -1232,6 +1232,11 @@ export async function readPage<T>(page: Page, fn: string | (() => T | Promise<T>
   }
 }
 
+// The tab stops of the page now.
+export async function stopsNow(page: Page): Promise<number> {
+  return (await readPage(page, pageState)).stops;
+}
+
 // Runs run, then restore, whether run threw or not. When run threw, an error
 // from restore is dropped and run's error is the one thrown: a page that
 // closed during a read fails both, and the read's error says what went wrong

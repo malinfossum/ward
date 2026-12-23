@@ -7,7 +7,7 @@ import {
   walkPage,
 } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
-import { installPageHelpers, pageState, readPage } from "../src/inpage.ts";
+import { installPageHelpers, stopsNow } from "../src/inpage.ts";
 import { assertOnRoute, assertStillReady, waitUntilReady } from "../src/route.ts";
 import { type Finding, RunError } from "../src/rules.ts";
 
@@ -173,12 +173,12 @@ for (const [name, path, rules] of [
     const at = `/keyboard/focus-dropped/${path}`;
     await open(page, at);
     const { context, loads } = reloading(page, at);
-    const stops = (await readPage(page, pageState)).stops;
+    const stops = await stopsNow(page);
     const findings = await checkKeyboard(page, context);
     expect([...new Set(findings.map((found) => found.rule))]).toEqual(rules);
     // Once after each of the three walks.
     expect(loads()).toBe(3);
-    expect((await readPage(page, pageState)).stops).toBe(stops);
+    expect(await stopsNow(page)).toBe(stops);
     expect(context.resized).toEqual({ before: stops, after: stops });
   });
 }
@@ -563,7 +563,7 @@ test("the group marks the page changed when the walk closed a dialog, and a new 
   // The page the walk left has the dialog's two buttons fewer: compared with
   // it, the route would fail as suite/not-ready, and layout would never see
   // the dialog.
-  expect((await readPage(page, pageState)).stops).toBe(stops - 2);
+  expect(await stopsNow(page)).toBe(stops - 2);
   await expect(assertStillReady(page, stops, "/fixture")).rejects.toThrow(/suite\/not-ready/);
   // What the route test's reload does: the route as it loads, dialog and all.
   await page.goto("/keyboard/trap/pass");
@@ -910,7 +910,7 @@ test("a skip link that opens a :target menu passes and marks the page changed", 
   expect(await checkKeyboard(page, context)).toEqual([]);
   expect(context.changedPage).toBe(true);
   expect(new URL(page.url()).hash).toBe("");
-  expect((await readPage(page, pageState)).stops).toBe(stops + 2);
+  expect(await stopsNow(page)).toBe(stops + 2);
 });
 
 test("a skip link that leaves the page is a finding, and the URL check names where it went", async ({

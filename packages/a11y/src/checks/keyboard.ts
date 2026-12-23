@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
+import { entryKey } from "../baseline.ts";
 import {
   type Box,
   contextDestroyed,
   type Focused,
-  pageState,
-  readPage,
   restoreAfter,
   type StopRead,
+  stopsNow,
 } from "../inpage.ts";
 import { type Finding, finding, oneLine, plural, type RuleId, RunError } from "../rules.ts";
 import {
@@ -475,10 +475,9 @@ export function outOfOrder(previous: Box, box: Box, rtl: boolean): boolean {
 // The findings the walk itself shows, without the hooks'. One finding per
 // rule and element, even when the walk met the element twice.
 export function walkFindings(walk: Walk, where: string): Finding[] {
-  const out = new Map<string, Finding>();
+  const out: Finding[] = [];
   const add = (rule: RuleId, target: string, message: string): void => {
-    const key = `${rule} ${target}`;
-    if (!out.has(key)) out.set(key, finding(rule, where, target, message));
+    out.push(finding(rule, where, target, message));
   };
   const byIndex = new Map(walk.stops.map((stop) => [stop.index, stop]));
   // The stops focus reached by something other than the next Tab: a key
@@ -578,7 +577,7 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
       );
     }
   }
-  return [...out.values()];
+  return oncePerElement(out);
 }
 
 // Fixed or sticky content over the focused element, read at nine points.
@@ -725,7 +724,7 @@ export async function skipLinkFindings(
       ),
     ];
   }
-  const stopsBefore = (await readPage(page, pageState)).stops;
+  const stopsBefore = await stopsNow(page);
   const before = await page.evaluate((mark) => {
     Reflect.set(globalThis, mark, true);
     return { url: location.href, path: location.pathname, x: scrollX, y: scrollY, mark };
@@ -780,7 +779,7 @@ export async function skipLinkFindings(
       ),
     ];
   }
-  const stopsAfter = (await readPage(page, pageState)).stops;
+  const stopsAfter = await stopsNow(page);
   if (stopsAfter !== stopsBefore) {
     ctx.changedPage = true;
     console.log(
@@ -820,13 +819,11 @@ export function keyboardRules(ctx: CheckContext): readonly string[] {
   return ctx.primary ? [...every, "keyboard/skip-link", "focus/forced-colors"] : every;
 }
 
-const keyOf = (found: Finding): string => `${found.rule} ${found.target}`;
-
 // One finding per rule and element: a stop the walk met twice, before and
 // after a restart, ran its hooks twice. The first finding is kept.
 function oncePerElement(findings: Finding[]): Finding[] {
   const out = new Map<string, Finding>();
-  for (const found of findings) if (!out.has(keyOf(found))) out.set(keyOf(found), found);
+  for (const found of findings) if (!out.has(entryKey(found))) out.set(entryKey(found), found);
   return [...out.values()];
 }
 
@@ -841,16 +838,16 @@ function mergePasses(
   both: string,
   secondOnly = "",
 ): Finding[] {
-  const out = new Map(first.map((found) => [keyOf(found), found]));
+  const out = new Map(first.map((found) => [entryKey(found), found]));
   for (const found of second) {
-    const seen = out.get(keyOf(found));
+    const seen = out.get(entryKey(found));
     if (seen === undefined) {
       out.set(
-        keyOf(found),
+        entryKey(found),
         secondOnly ? { ...found, message: `${found.message} ${secondOnly}` } : found,
       );
     } else if (!seen.message.endsWith(both)) {
-      out.set(keyOf(found), { ...seen, message: `${seen.message} ${both}` });
+      out.set(entryKey(found), { ...seen, message: `${seen.message} ${both}` });
     }
   }
   return [...out.values()];
@@ -903,11 +900,6 @@ export function budgetHook(
       ),
     );
   };
-}
-
-// The tab stops of the page now.
-async function stopsNow(page: Page): Promise<number> {
-  return (await readPage(page, pageState)).stops;
 }
 
 // A walk, with the tab stops of the page right before and right after it.

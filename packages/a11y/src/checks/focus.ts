@@ -140,7 +140,7 @@ interface Held {
   el: Element | null;
   range: [number, number, "forward" | "backward" | "none"] | null;
   text: Range | null;
-  quiet: (event: Event) => void;
+  guard: (on: boolean) => void;
 }
 
 // Keeps the focused element, followed down through open shadow roots, and
@@ -170,8 +170,13 @@ function hold(key: string): Box | null {
   const text = selection && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
   globalThis.__wardA11y.collapseSelection();
   const quiet = (event: Event): void => event.stopImmediatePropagation();
-  for (const type of ["blur", "focusout", "focus", "focusin"]) addEventListener(type, quiet, true);
-  Reflect.set(globalThis, key, { el, range, text, quiet });
+  const guard: Held["guard"] = (on) => {
+    for (const type of ["blur", "focusout", "focus", "focusin"]) {
+      (on ? addEventListener : removeEventListener)(type, quiet, true);
+    }
+  };
+  guard(true);
+  Reflect.set(globalThis, key, { el, range, text, guard });
   if (!(el instanceof HTMLInputElement) || !globalThis.__wardA11y.takesText(el)) return null;
   if (el.value === "" || el.selectionStart !== null) return null;
   const rect = el.getBoundingClientRect();
@@ -194,9 +199,7 @@ function blurHeld(key: string): void {
 // handlers run, and one macrotask lets what they put off run too.
 function letThrough(key: string): Promise<void> {
   const held = Reflect.get(globalThis, key) as Held;
-  for (const type of ["blur", "focusout", "focus", "focusin"]) {
-    removeEventListener(type, held.quiet, true);
-  }
+  held.guard(false);
   if (held.el instanceof HTMLElement || held.el instanceof SVGElement) held.el.blur();
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -228,9 +231,9 @@ function release(key: string): void {
   const held = Reflect.get(globalThis, key) as Held | undefined;
   Reflect.deleteProperty(globalThis, key);
   if (!held) return;
-  const { el, range, text, quiet } = held;
+  const { el, range, text, guard } = held;
   // Adding a listener that is already there does nothing.
-  for (const type of ["blur", "focusout", "focus", "focusin"]) addEventListener(type, quiet, true);
+  guard(true);
   try {
     if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
     if (range && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
@@ -241,9 +244,7 @@ function release(key: string): void {
       getSelection()?.addRange(text);
     }
   } finally {
-    for (const type of ["blur", "focusout", "focus", "focusin"]) {
-      removeEventListener(type, quiet, true);
-    }
+    guard(false);
   }
 }
 
