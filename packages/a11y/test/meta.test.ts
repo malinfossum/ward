@@ -142,6 +142,10 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "fixtures/variants.mjs",
     'name: "repeat-swallowed"',
   ],
+  "suite/walk-limit in a consumer run, with no entry to paste": [
+    "fixtures/variants.mjs",
+    'name: "walk-limit"',
+  ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
     "a page name with a line break",

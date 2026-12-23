@@ -88,6 +88,21 @@ function reset(pristine, base) {
 // Playwright just stopped can take a moment to let go of it.
 const PORT_WAIT_MS = 15_000;
 
+// The slowest test in a run, read off the lines of Playwright's list
+// reporter, so a CI log shows how close a route test came to its timeout.
+const UNIT_SECONDS = { ms: 0.001, s: 1, m: 60 };
+function slowestTest(output) {
+  let top = null;
+  for (const line of output.split("\n")) {
+    // Playwright prints ok, x and - on Windows and ✓, ✘ and - on Linux.
+    const found = line.match(/^\s+(?:ok|x|-|✓|✘)\s+\d+\s+(.+)\s\((\d+(?:\.\d+)?)(ms|s|m)\)\s*$/);
+    if (!found) continue;
+    const seconds = Number(found[2]) * UNIT_SECONDS[found[3]];
+    if (!top || seconds > top.seconds) top = { title: found[1], seconds };
+  }
+  return top;
+}
+
 function runVariant(variant, work, pristine, base) {
   reset(pristine, base);
   for (const path of variant.remove ?? [])
@@ -140,7 +155,9 @@ function runVariant(variant, work, pristine, base) {
     }
   }
 
-  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}`);
+  const top = slowestTest(output);
+  const took = top ? `  (slowest test ${top.seconds.toFixed(1)} s: ${top.title})` : "";
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${variant.name}${took}`);
   if (problems.length === 0) return;
   failed++;
   for (const problem of problems) console.log(`     ${problem}`);

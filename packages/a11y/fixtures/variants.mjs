@@ -1,6 +1,7 @@
 // Each variant is the consumer fixture with a few files changed, the exit code
 // the run must end with and what its output must hold. scripts/consumer.mjs
 // runs them one after another.
+import { WALK_LIMIT } from "../src/checks/keyboard.ts";
 
 const THEME =
   '<script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "dark";</script>';
@@ -121,6 +122,32 @@ const RESIZE_STICKS = page({
         if (event.matches) document.querySelector("#top").innerHTML = '<button type="button">Meny</button>';
       });
     </script>`,
+});
+
+// A button whose focus style is taken away and nothing put in its place.
+const NO_FOCUS_STYLE = page({
+  body: '<main><h1>Om</h1><p><button id="quiet" type="button" style="outline: none; min-width: 44px; min-height: 44px">Lagre</button></p></main>',
+});
+
+// A button that cancels Tab, Shift+Tab, Escape and the arrow keys: focus
+// that reaches it never leaves.
+const TRAP = page({
+  body: `<main><h1>Om</h1><p><button id="trap" type="button" style="min-width: 44px; min-height: 44px">Fanget</button></p></main>
+    <script>
+      document.querySelector("#trap").addEventListener("keydown", (event) => {
+        if (["Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) event.preventDefault();
+      });
+    </script>`,
+});
+
+// One link more than the walk presses Tab, so the walk reaches its cap
+// before it leaves the page.
+const PAST_THE_CAP = page({
+  body: `<main><h1>Om</h1><ul>${Array.from(
+    { length: WALK_LIMIT + 1 },
+    (_, index) =>
+      `<li><a href="/" style="display: inline-block; min-width: 44px; min-height: 44px">Lenke ${index + 1}</a></li>`,
+  ).join("")}</ul></main>`,
 });
 
 // The cookie dialog of MODAL_AT_LOAD over the header of RESIZE_STICKS
@@ -865,5 +892,51 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 5 tab stops before the keyboard check resized it to 320 px and 3 after it put the size back/,
     ],
     absent: [/when its checks started/, /before the layout check/, /keyboard\/trap/],
+  },
+  {
+    // The WCAG 2.4.7 failure through the whole path: the finding, the label
+    // and the entry ready to paste. In the primary theme the same button
+    // shows nothing in forced colors either.
+    name: "focus-not-visible",
+    files: { "site/about/index.html": NO_FOCUS_STYLE },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 2 findings not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.4\.7 {2}focus\/not-visible {2}#quiet/,
+      /house rule {2}focus\/forced-colors {2}#quiet/,
+      /"rule": "focus\/not-visible"/,
+      /"target": "#quiet"/,
+      /"reason": ""/,
+    ],
+    absent: [/focus\/faint/, /suite\/walk-limit/],
+  },
+  {
+    // Stuck on one button, and no escape key moves focus out: a trap at
+    // 1280 px and at 320 px is one finding that names both widths.
+    name: "keyboard-trap",
+    files: { "site/about/index.html": TRAP },
+    exit: 1,
+    output: [
+      /\/about \(dark-nb\): 1 finding not in the baseline/,
+      /\/about \(light-nb\): 1 finding not in the baseline/,
+      /WCAG 2\.1\.2 {2}keyboard\/trap {2}#trap/,
+      /at 1280 px and at 320 px/,
+      /"rule": "keyboard\/trap"/,
+    ],
+    absent: [/suite\/walk-limit/, /keyboard\/focus-dropped/, /suite\/not-ready/],
+  },
+  {
+    // A walk that reaches its cap is a run error: no finding, no entry to
+    // paste. One theme, so the run holds one capped walk; its time is the
+    // closest a variant Ward keeps comes to the 120 s timeout.
+    name: "walk-limit",
+    files: {
+      "site/about/index.html": PAST_THE_CAP,
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+    },
+    exit: 1,
+    output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
+    absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
   },
 ];
