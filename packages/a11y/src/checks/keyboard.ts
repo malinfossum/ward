@@ -50,7 +50,8 @@ export type WalkEvent =
   // Only Shift+Tab left the stop with this index, so the walk moved focus
   // to the first element after it in document order and went on.
   | { kind: "jumped"; from: number; to: string }
-  // A key closed a modal, and the walk started over from the top.
+  // The walk started over from the top: a key closed a modal, or Tab left the
+  // page from a modal that traps nothing, with no key pressed.
   | { kind: "restarted"; after: number };
 
 export interface Walk {
@@ -893,8 +894,9 @@ async function resizeCounts(
   return { before: again, after: await stopsNow(page) };
 }
 
-// Whether a walk pressed a key other than Tab: an escape key, a jump or a
-// restart may have closed a dialog or moved a widget.
+// Whether a walk pressed a key other than Tab, jumped or started over: an
+// escape key, a jump or a restart may have closed a dialog or moved a widget.
+// A walk can start over with no key pressed, and that counts too.
 function changedBy(walk: Walk): boolean {
   return walk.events.some((event) => event.kind !== "dropped");
 }
