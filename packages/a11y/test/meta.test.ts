@@ -146,6 +146,14 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "fixtures/variants.mjs",
     'name: "walk-limit"',
   ],
+  "a scenario finding the test itself swallows": [
+    "fixtures/variants.mjs",
+    'name: "scenario-finding"',
+  ],
+  "a helper nobody awaits, a missing language, a title like a route, no page yet": [
+    "fixtures/variants.mjs",
+    'name: "scenario-errors"',
+  ],
   "a page name or build folder with a line break": [
     "test/global-setup.test.ts",
     "a page name with a line break",

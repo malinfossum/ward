@@ -180,7 +180,7 @@ export function summaryTable(reports: RouteReport[]): string {
   return [
     "### ward-a11y",
     "",
-    "| Route | Label | Rule | Count |",
+    "| Route or scenario | Label | Rule | Count |",
     "|---|---|---|---|",
     ...sorted.map(
       (row) =>
@@ -189,6 +189,17 @@ export function summaryTable(reports: RouteReport[]): string {
     ...doubled,
     "",
   ].join("\n");
+}
+
+// "on 2 routes", "in 1 scenario" or both: a where that starts with a slash is
+// a route.
+function placesOf(wheres: ReadonlySet<string>): string {
+  const routes = [...wheres].filter((where) => where.startsWith("/")).length;
+  const scenarios = wheres.size - routes;
+  return [
+    ...(routes > 0 ? [`on ${plural(routes, "route")}`] : []),
+    ...(scenarios > 0 ? [`in ${plural(scenarios, "scenario")}`] : []),
+  ].join(" and ");
 }
 
 // One annotation per rule, so a pull request shows ten rules and not three
@@ -205,7 +216,7 @@ export function annotations(reports: RouteReport[]): string[] {
   }
   return [...rules.values()].map(({ first, keys, routes }) => {
     const kind = first.label === "warning" ? "warning" : "error";
-    const text = `${labelText(first)}: ${plural(keys.size, "finding")} on ${plural(routes.size, "route")}. First: ${first.where} ${first.target}: ${first.message} Fix: ${first.help}`;
+    const text = `${labelText(first)}: ${plural(keys.size, "finding")} ${placesOf(routes)}. First: ${first.where} ${first.target}: ${first.message} Fix: ${first.help}`;
     return `::${kind} title=${escapeProperty(`ward-a11y ${first.rule}`)}::${escapeData(oneLine(text))}`;
   });
 }

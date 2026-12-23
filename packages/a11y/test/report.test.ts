@@ -272,3 +272,19 @@ test("a run red only from a double match never says No findings or No new findin
   const spoofed = summaryTable([report({ doubled: ["a\n::error::x"] })]);
   assert.doesNotMatch(spoofed, startsACommand);
 });
+
+test("an annotation counts scenarios apart from routes", () => {
+  const at = (where: string): RouteReport => ({
+    project: "dark-nb",
+    where,
+    failing: [finding("announce/repeated", where, "#status", "Twice.")],
+    known: [],
+    warnings: [],
+    doubled: [],
+  });
+  assert.match(annotations([at("saves")])[0] ?? "", /1 finding in 1 scenario\./);
+  assert.match(
+    annotations([at("saves"), at("/")])[0] ?? "",
+    /2 findings on 1 route and in 1 scenario\./,
+  );
+});

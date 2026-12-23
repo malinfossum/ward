@@ -320,6 +320,68 @@ const suite = (call) =>
 defineSuite((title, body) => ${call}(title, body));
 `;
 
+// The scenario variants run on one small page in one theme, so they add
+// seconds and not minutes: its button saves, its link opens a dialog.
+const STEPS = (lang, title, saved) =>
+  page({
+    lang,
+    title,
+    head: `${THEME}<style>button, a { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+    body: `<main><h1 tabindex="-1">${title}</h1><button id="save" type="button">OK</button> <button id="open" type="button">Dialog</button> <a href="#next">Next</a></main>
+    <dialog aria-label="${title}"><button type="button">OK</button></dialog>
+    <script>
+      const by = (css) => document.querySelector(css);
+      by("#save").addEventListener("click", () => { by('[role="status"]').textContent = "${saved}"; });
+      by("#open").addEventListener("click", () => by("dialog").showModal());
+      by("a").addEventListener("click", () => setTimeout(() => by("h1").focus(), 50));
+    </script>`,
+  });
+
+const SCENARIO = {
+  remove: ["site/about", "site/en/about.html", "e2e/a11y/lang.spec.ts"],
+  files: {
+    "site/index.html": STEPS("nb", "Forside", "Lagret"),
+    "site/en/index.html": STEPS("en", "Front page", "Saved"),
+    "playwright.a11y.config.ts": config({
+      build: "site",
+      themes: ["dark"],
+      languages: { nb: { routes: ["/"] }, en: { routes: ["/en/"] } },
+    }),
+  },
+};
+
+const scenarios = (body) => `import { test } from "@malinfossum/ward-a11y";
+
+const home = { nb: "/", en: "/en/" };
+const saved = { nb: "Lagret", en: "Saved" };
+${body}`;
+
+const SAVES = scenarios(`
+test("saving announces the result", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+});
+`);
+
+// Says it twice, and the scenario swallows whatever the helper throws.
+const TWICE = scenarios(`
+test("saving announces the result", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  try {
+    await a11y.expectAnnouncement(saved, async () => {
+      await page.locator("#save").click();
+      await page.waitForTimeout(100);
+      await page.locator("#save").click();
+    });
+  } catch {}
+});
+`);
+const TWICE_ENTRY = {
+  where: "saving announces the result",
+  rule: "announce/repeated",
+  target: "body > div",
+};
+
 // One theme, one language and two routes. A variant that proves one thing
 // about one page needs no more, and every route test it leaves out is about
 // four seconds of the node job. The others keep the consumer's own config,
@@ -955,5 +1017,104 @@ defineSuite((title, body) =>
     exit: 1,
     output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
     absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
+  },
+  {
+    // Every helper on a page that does it right, in both languages, with the
+    // page loaded by a hook, before the test itself has begun.
+    name: "scenario-clean",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": scenarios(`
+test.beforeEach(async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+});
+
+test("every helper passes", async ({ page, a11y }) => {
+  await a11y.audit();
+  await a11y.audit("main");
+  await a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+  await a11y.expectNoAnnouncement(() => page.keyboard.press("Tab"));
+  await a11y.auditDialog(() => page.locator("#open").click());
+  await a11y.expectRouteChange(() => page.getByRole("link").click());
+});
+`),
+    },
+    env: { CI: "1" },
+    exit: 0,
+    output: [/\b4 passed\b/],
+    summary: [/No findings\./],
+  },
+  {
+    // The finding fails the test after its last line, so a try around the
+    // helper hides nothing.
+    name: "scenario-finding",
+    ...SCENARIO,
+    files: { ...SCENARIO.files, "e2e/a11y/steps.spec.ts": TWICE },
+    args: ["steps.spec.ts", "--project", "dark-nb"],
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /saving announces the result \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}announce\/repeated {2}body > div/,
+      /"where": "saving announces the result"/,
+      /^::error title=ward-a11y announce\/repeated::house rule: 1 finding in 1 scenario\./m,
+    ],
+    summary: [/\| saving announces the result \| house rule \| announce\/repeated \| 1 \|/],
+  },
+  {
+    // One entry covers the scenario in both languages.
+    name: "scenario-known",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": TWICE,
+      "a11y-baseline.json": baseline(TWICE_ENTRY),
+    },
+    exit: 0,
+    output: [/\b4 passed\b/, /1 known finding, listed in the baseline/],
+  },
+  {
+    // What a scenario can get wrong about the package, one test each.
+    name: "scenario-errors",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": scenarios(`
+test("a helper nobody awaits", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+});
+
+test("a language with no text", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectAnnouncement({ en: "Saved" }, () => page.locator("#save").click());
+});
+
+test("/ as a title", async () => {});
+
+test("an error the scenario catches", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectNoAnnouncement(() => page.locator("#save").click());
+  await a11y.auditDialog(() => page.locator("#save").click(), { timeout: 200 }).catch(() => {});
+});
+
+test("no page yet", async ({ a11y }) => {
+  await a11y.expectNoAnnouncement(() => undefined);
+});
+`),
+    },
+    args: ["steps.spec.ts", "--project", "dark-nb"],
+    exit: 1,
+    output: [
+      /\b5 failed\b/,
+      /a11y\.auditDialog\(\) failed: .*no dialog opened.* The scenario caught that error/,
+      // What an earlier step found is still in the list.
+      /house rule {2}announce\/unexpected {2}body > div/,
+      /a11y\.expectAnnouncement\(\) was still running when the scenario ended/,
+      /a11y\.expectAnnouncement\(\) has no value for the language "nb"/,
+      /the scenario title \/ as a title starts with \//,
+      /no page is open yet/,
+    ],
   },
 ];

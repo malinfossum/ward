@@ -35,6 +35,8 @@ export interface RunRecord extends RouteReport {
   // unless the command line set --repeat-each. Each repeat keeps its own
   // record, so a later repeat never writes over what an earlier one found.
   repeat: number;
+  // The file and full title when this is a scenario. Missing for a route test.
+  scenario?: string;
 }
 
 const recordsDir = (configDir: string): string => join(configDir, "a11y-results", ".run");
@@ -52,9 +54,13 @@ function ifExists<T>(read: () => T): T | null {
 
 // A hash, because a scenario's title can hold what a file name cannot. The
 // repeat is part of it: --repeat-each runs a route more than once in one
-// project, and one file would keep only the repeat that wrote last.
-function recordFile({ configDir, project, where, repeat }: RecordAt): string {
-  const name = createHash("sha256").update(`${project}\n${where}\n${repeat}`).digest("hex");
+// project, and one file would keep only the repeat that wrote last. So is a
+// scenario's full title: two scenarios may share the last part, which the teardown
+// reports.
+function recordFile({ configDir, project, where, repeat, scenario = "" }: RecordAt): string {
+  const name = createHash("sha256")
+    .update(`${project}\n${where}\n${repeat}\n${scenario}`)
+    .digest("hex");
   return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
 }
 
@@ -63,7 +69,7 @@ export function writeRecord(configDir: string, record: RunRecord): void {
   writeFileSync(recordFile({ configDir, ...record }), JSON.stringify(record));
 }
 
-// Changes some fields of a record already written. A route that wrote no
+// Changes some fields of a record already written. A test that wrote no
 // record never started, so there is nothing to change.
 export function updateRecord(at: RecordAt, change: Partial<RunRecord>): void {
   const file = recordFile(at);
