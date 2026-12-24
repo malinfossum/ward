@@ -617,9 +617,11 @@ behaves. Focus gets 100 ms to be fetched back by a focus library. Escape is pres
 when the dialog opened, since on another control it may close a tooltip first.
 
 **Fields with an error** are those with `aria-invalid`, those the browser calls `:invalid` in the
-form that was submitted, and those the summary links to. A group of radio buttons is one field. A
-description that says the same as before the submit, numbers aside, is a hint and not the error text
-(a counter goes from "0 of 20" to "2 of 20"), and a label counts only when the submit changed it. A
+form that was submitted, and those the summary links to. In a new page the form is unknown, so only
+marks and links tell: a server blanks a password, and that is no error. A group of radio buttons is
+one field. A text that was tied to an unmarked field before the submit, numbers aside, is a hint and
+not the error text (a counter goes from "0 of 20" to "2 of 20"). Which field had it is not compared,
+since the page may draw them all anew. A label counts only when the submit added words to it. A
 native field that a library keeps hidden behind its own control is judged as that control. A link to
 a box around several fields links them all and does not say which one is wrong.
 

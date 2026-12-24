@@ -367,27 +367,42 @@ test("form: a submit button that is a div belongs to the form around it", async 
 });
 
 // The hint of a field is not its error text, whatever the submit adds or draws.
+const redraw = (more = ""): string =>
+  `at("form").innerHTML = ${more ? `'${more}' + ` : ""}at("form").innerHTML;`;
 for (const [what, html, script] of [
   [
-    "a hidden field that is put in above",
-    `<div id="zip-box"><input aria-describedby="hint"></div>`,
+    "a hidden field put in above",
+    `<input aria-describedby="hint">`,
     `at("form").insertAdjacentHTML("afterbegin", '<input type="hidden" name="token">');`,
   ],
+  ["a field drawn again", `<input name="zip" aria-describedby="hint">`, redraw()],
   [
-    "a field that is drawn again",
-    `<div id="zip-box"><input name="zip" aria-describedby="hint"></div>`,
-    `at("form").innerHTML = at("form").innerHTML;`,
+    "a field with no name drawn again below a box",
+    `<input aria-describedby="hint">`,
+    redraw("<div>Skjemaet har feil</div>"),
+  ],
+  [
+    "a drawn control with a name drawn again",
+    `<button type="button" role="combobox" aria-expanded="false" name="city" aria-describedby="hint">Velg</button>`,
+    redraw(),
   ],
   [
     "an editor that had no mark before",
-    `<div id="zip-box"><div role="textbox" contenteditable="true" aria-label="Felt" aria-describedby="hint"></div></div>`,
+    `<div role="textbox" contenteditable="true" aria-label="Felt" aria-describedby="hint"></div>`,
     "",
   ],
-]) {
+  [
+    "a group that had no mark before",
+    `<fieldset aria-describedby="hint"><label><input type="checkbox"> Mandag</label></fieldset>`,
+    "",
+  ],
+  ["one of its two hints gone", `<input aria-describedby="hint more">`, `at("#more").remove();`],
+] as const) {
   test(`form: a hint is no error text, with ${what}`, async ({ page }) => {
     await show(
       page,
-      `<h1>Skjema</h1>${summary("zip-box")}<form>${html}</form><span id="hint">Fire siffer</span>${button}${refuse(
+      `<h1>Skjema</h1>${summary("zip-box")}<form><div id="zip-box">${html}</div></form>
+      <span id="hint">Fire siffer</span> <span id="more">Uten mellomrom</span>${button}${refuse(
         `${script} at("#zip-box > *").setAttribute("aria-invalid", "true")`,
       )}`,
     );
@@ -395,6 +410,67 @@ for (const [what, html, script] of [
     expect(found.map((one) => one.rule)).toEqual(["forms/error-unlinked"]);
   });
 }
+
+test("form: two fields with one id keep a hint each when they are drawn again", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("box")}<form><div id="box"><input id="email" aria-describedby="hint"></div></form>
+    <span id="hint">Som navn@eksempel.no</span><input id="email" aria-label="Nyhetsbrev">${button}${refuse(
+      `${redraw()} at("#email").setAttribute("aria-invalid", "true")`,
+    )}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(found.map((one) => one.rule)).toEqual(["forms/error-unlinked"]);
+});
+
+test("form: an error text another field already showed is one for this field too", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("zip", "city")}<form>${field("zip")}${field("city")}${button}</form>${refuse(
+      `${wrong("zip")}; ${wrong("city")}`,
+    )}`,
+  );
+  await page.evaluate(() => {
+    document.querySelector("#zip")?.setAttribute("aria-invalid", "true");
+    const error = document.querySelector("#zip-error");
+    if (error) error.textContent = "Feil verdi";
+  });
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("form: an error text in the label ties it to the field, and a plain label does not", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("zip", "city")}<form><label>Postnummer <span></span><input id="zip"></label>
+    <label>By <input id="city"></label></form>${button}${refuse(
+      `${redraw()} at("span").textContent = "Feil verdi";
+       for (const one of document.querySelectorAll("input")) one.setAttribute("aria-invalid", "true")`,
+    )}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-unlinked #city"]);
+});
+
+test("form: an unmarked field in a form that is drawn again is still found", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("zip")}<div id="wrap"><form novalidate>${field("zip")}<label>Navn <input id="name" required></label>
+    <button id="send">Send</button></form></div><script>
+      const at = (css) => document.querySelector(css);
+      at("form").addEventListener("submit", (event) => {
+        event.preventDefault(); at("#wrap").innerHTML = at("#wrap").innerHTML;
+        ${wrong("zip")}; at("#summary").hidden = false; at("#summary").focus();
+      });</script>`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#send"), soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
 
 // Attaches a root of its own to each element the selector finds.
 const attach = (page: Page, css: string, mode: ShadowRootMode, html: string): Promise<void> =>
@@ -500,6 +576,34 @@ for (const mode of ["open", "closed"] as const) {
       )}`,
     );
     await attach(page, "#top", mode, '<div tabindex="-1"><a href="#zip">Feil i zip</a></div>');
+    expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+  });
+
+  test(`form: a summary component (${mode}) that takes focus on its host is a summary`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><div id="top" tabindex="-1"></div><form>${field("zip")}${button}</form>${onGo(
+        `${wrong("zip")}; at("#top").focus();`,
+      )}`,
+    );
+    await attach(page, "#top", mode, '<div><a href="#zip">Feil i zip</a></div>');
+    expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+  });
+
+  test(`form: a link in a component (${mode}) means the field in it, and not its twin outside`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><div id="host"></div><input id="zip" aria-label="Nyhetsbrev">${button}${onGo(`
+        const box = at("#host").inner;
+        box.querySelector("#zip").setAttribute("aria-invalid", "true");
+        box.querySelector("#zip-error").textContent = "Feil verdi";
+        box.querySelector("#summary").hidden = false; box.querySelector("#summary").focus();`)}`,
+    );
+    await attach(page, "#host", mode, `<div>${summary("zip")}<form>${field("zip")}</form></div>`);
     expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
   });
 

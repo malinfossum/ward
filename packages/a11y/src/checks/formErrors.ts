@@ -23,26 +23,19 @@ interface FormState {
   onSummary: boolean;
 }
 
-// What a field was tied to before the submit.
-interface Tied {
-  described: string;
-  label: string;
-  marked: boolean;
-}
-// The same by a key made of the field's id, or its form and name: plain text
-// and no elements, so it holds for a field the page draws anew and for a new
-// page a server answers with.
-type Before = Record<string, Tied>;
-
-declare global {
-  // The same by the element itself, which no box put in above it changes. The
-  // id and name tell a node that was reused for another field.
-  var __wardA11yFields: WeakMap<Element, Tied & { called: string }> | undefined;
+// The texts the page tied to its fields before the submit. What a field is
+// tied to afterwards is a hint when the text was one of them, and which field
+// had it does not matter: the page may have drawn every field anew.
+interface Before {
+  // Texts of fields that were not marked. An error text that was there already
+  // is still one.
+  hints: string[];
+  labels: string[];
 }
 
 // Runs inside the page, before the submit with `old` null and after it with
-// what the first run collected. `after` is null in a new page. One function, because a function that runs in
-// the page can use nothing from outside.
+// what the first run collected. `after` is null in a new page. One function,
+// because a function that runs in the page can use nothing from outside.
 function readForm([after, old]: readonly [number | null, Before | null]): {
   before: Before;
   state: FormState;
@@ -93,53 +86,43 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
   const shownText = (el: Element | null): string =>
     el?.checkVisibility({ visibilityProperty: true }) ? tidy(el.textContent) : "";
-  const join = (texts: string[]): string => tidy([...new Set(texts)].join(" "));
-  const described = (el: Element): string =>
-    join(
-      parts(el).flatMap((one) =>
+  // A text that counts, as "2 of 20" does, changes with the value and is the
+  // same text, so numbers are left out of every compare.
+  const words = (one: string): string => one.replace(/\d+/g, "#");
+  const tiedTo = (el: Element): string[] =>
+    parts(el)
+      .flatMap((one) =>
         ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
-          (one.getAttribute(name) ?? "").split(/\s+/).map((id) => shownText(byId(one, id))),
+          (one.getAttribute(name) ?? "").split(/\s+/).map((id) => words(shownText(byId(one, id)))),
         ),
-      ),
-    );
-  const label = (el: Element): string =>
-    join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
-  // An id counts once in each shadow root, and two forms may each have a field
-  // with the same name.
-  const keyOf = (el: Element): string => {
-    const root = el.getRootNode() as Document | ShadowRoot;
-    const at = root instanceof ShadowRoot ? `${recorder.nameOf(root.host)} >>> ` : "";
-    if (el.id !== "") return `${at}#${el.id}`;
-    const { name = "", form = null } = el as Partial<Field>;
-    if (name === "") return recorder.nameOf(el);
-    const twins = all.filter((other) => {
-      const { name: its, form: theirs = null } = other as Partial<Field>;
-      return its === name && theirs === form;
-    });
-    const nth = form ? [...root.querySelectorAll("form")].indexOf(form) : "no form";
-    return `${at}${nth} ${name} ${twins.indexOf(el)}`;
-  };
-  const calledOf = (el: Element): string => `${el.id} ${el.getAttribute("name") ?? ""}`;
+      )
+      .filter((text) => text !== "");
+  const labelsOf = (el: Element): string[] =>
+    parts(el)
+      .flatMap((one) => [...((one as Field).labels ?? [])].map((label) => words(shownText(label))))
+      .filter((text) => text !== "");
 
-  const before: Before = {};
-  if (old === null) {
-    const kept = new WeakMap<Element, Tied & { called: string }>();
-    globalThis.__wardA11yFields = kept;
-    // A drawn control may get its first mark from the submit.
-    for (const el of recorder.find(`${FIELDS}, ${DRAWN}`)) {
-      const [first] = drawn(el);
-      if (!first) continue;
-      const tied = { described: described(el), label: label(el), marked: marked(el) };
-      before[keyOf(first)] = tied;
-      kept.set(first, { ...tied, called: calledOf(first) });
-    }
-  }
-  const tiedBefore = (el: Element): Tied | undefined => {
-    const kept = globalThis.__wardA11yFields?.get(el);
-    return kept?.called === calledOf(el) ? kept : old?.[keyOf(el)];
-  };
+  const before: Before = { hints: [], labels: [] };
   const state: FormState = { fields: [], onSummary: false };
-  if (old === null) return { before, state };
+  if (old === null) {
+    // A group or a drawn control may get its first mark from the submit.
+    const TIED = "[aria-describedby], [aria-errormessage], [aria-labelledby]";
+    for (const el of recorder.find(`${FIELDS}, ${TIED}`)) {
+      if (!marked(el)) before.hints.push(...tiedTo(el));
+      before.labels.push(...labelsOf(el));
+    }
+    return { before, state };
+  }
+  const hints = new Set(old.hints);
+  const labels = new Set(old.labels);
+  // An error text inside the label adds words to one that was there. The plain
+  // label of a field ties it to nothing.
+  const grew = (label: string): boolean => {
+    const now = label.split(" ");
+    return (
+      !labels.has(label) && old.labels.some((was) => was.split(" ").every((w) => now.includes(w)))
+    );
+  };
 
   // A control in a shadow root, or a div that is a button, belongs to the form
   // around it.
@@ -147,22 +130,26 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     (el as Field).form ?? recorder.closest(el, "form");
   // The form that was submitted: the last thing with focus that belongs to
   // one. Unknown when the page is a new one, and then only marks and links tell.
-  const form =
-    after === null
-      ? null
-      : (recorder
-          .focusedSince(after)
-          .map(formOf)
-          .findLast((one) => one !== null) ?? null);
+  // A form that was drawn anew is the only one on the page, or unknown too.
+  const submitted = (): Element | null => {
+    if (after === null) return null;
+    const focused = recorder.focusedSince(after);
+    const form = focused.map(formOf).findLast((one) => one !== null) ?? null;
+    if (form?.isConnected || focused.every((el) => el.isConnected)) return form;
+    const forms = recorder.find("form");
+    return forms.length === 1 ? (forms[0] ?? null) : null;
+  };
+  const form = submitted();
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
   const targetOf = (link: Element): Element | null => {
     const { hash, pathname } = link as HTMLAnchorElement;
     if (hash.length < 2 || pathname !== location.pathname) return null;
     try {
-      // The browser looks in the document. A component may handle the click.
+      // The browser looks in the document. A component that has the id in its
+      // own root handles the click itself.
       const id = decodeURIComponent(hash.slice(1));
-      return document.getElementById(id) ?? byId(link, id);
+      return byId(link, id) ?? document.getElementById(id);
     } catch {
       return null;
     }
@@ -200,11 +187,12 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     for (let up = focus; up && !up.matches(END); up = recorder.parentOf(up)) around.push(up);
     const link = around.findIndex((up) => up.matches("a"));
     const list = around.findIndex((up, n) => n > link && up.matches("ul, ol, div, section"));
-    for (const up of around.slice(link < 0 || list < 0 ? 0 : list)) {
-      const links = [...up.querySelectorAll("a[href]")];
-      if (links.some((one) => all.some((field) => leadsTo(one, field)))) return links;
-    }
-    return [];
+    const every = recorder.find("a[href]");
+    const useful = every.filter((one) => all.some((field) => leadsTo(one, field)));
+    const top = around
+      .slice(link < 0 || list < 0 ? 0 : list)
+      .find((up) => useful.some((one) => recorder.holds(up, one)));
+    return top ? every.filter((one) => recorder.holds(top, one)) : [];
   };
   const links = summaryLinks();
 
@@ -218,20 +206,12 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
       links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    const was = tiedBefore(first);
-    const text = described(el);
-    // A hint that counts, as "2 of 20" does, changes with the value and is no
-    // error text, so numbers are left out of the compare. An error text inside
-    // the label counts when the label changed. The plain label of a field ties
-    // it to nothing.
-    const words = (one: string): string => one.replace(/\d+/g, "#");
-    const fresh =
-      (text !== "" && (was === undefined || was.marked || words(text) !== words(was.described))) ||
-      (was !== undefined && words(label(el)) !== words(was.label));
+    const texts = tiedTo(el);
+    const fresh = texts.some((text) => !hints.has(text)) || labelsOf(el).some(grew);
     state.fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
-      tied: fresh ? "error" : text === "" ? "nothing" : "hint",
+      tied: fresh ? "error" : texts.length === 0 ? "nothing" : "hint",
       linked: links.some((link) => leadsTo(link, el)),
     });
   }
@@ -243,7 +223,8 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
 // error is marked, tied to its error text and linked from a summary that has
 // focus. A field counts as wrong when it has aria-invalid, when the browser
 // says so (:invalid, in the form that was submitted) or when the summary
-// links to it.
+// links to it. In a new page only marks and links tell: a server blanks a
+// password, and that is no error.
 export async function expectFormErrors(
   page: Page,
   ctx: CheckContext,
