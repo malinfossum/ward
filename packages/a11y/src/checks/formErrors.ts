@@ -26,22 +26,23 @@ interface FormState {
 // What the page tied to its fields before the submit, as plain text and no
 // elements, so it holds for a field that is drawn anew and for a new page.
 interface Before {
-  // Texts that were tied to unmarked fields only. An error text that was there
-  // already is still one.
+  // Texts that were tied to a field with no mark.
   hints: string[];
-  // Each label, by its field's id or name.
-  labels: [field: string, text: string][];
+  // The labels, with the id and the name of the field.
+  labels: { id: string; name: string; text: string }[];
 }
 
 declare global {
-  // The same by element, for what the page keeps.
+  // The same for what the page keeps. It is read when the helper starts and
+  // again right before each press, so what a scenario opens or fills on the way
+  // is no part of the submit.
   var __wardA11yForm:
     | {
+        before: Before;
         fields: WeakSet<Element>;
-        // Every element that ties or labels a field, with its text.
-        texts: WeakMap<Element, string>;
-        // Those of them that were tied to a marked field.
-        errors: WeakSet<Element>;
+        // Every element that ties or labels a field, with the texts it had
+        // while a field it belongs to had no mark.
+        texts: WeakMap<Element, Set<string>>;
       }
     | undefined;
 }
@@ -57,9 +58,7 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const FIELDS = "input, select, textarea, [aria-invalid]";
-  const all = recorder.find(FIELDS);
-  const tidy = (text: string | null | undefined): string =>
-    (text ?? "").replace(/\s+/g, " ").trim();
+  let all = recorder.find(FIELDS);
 
   // The control a person meets. A library may draw its own checkbox or list
   // and keep the native one right after it, hidden, for the form's sake. A
@@ -98,72 +97,100 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   const marked = (el: Element): boolean =>
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
   const shownText = (el: Element | null): string =>
-    el?.checkVisibility({ visibilityProperty: true }) ? tidy(el.textContent) : "";
+    el?.checkVisibility({ visibilityProperty: true }) ? recorder.textOf(el) : "";
   // A text that counts, as "2 of 20" does, changes with the value and is the
   // same text, so numbers are left out of every compare.
   const words = (one: string): string => one.replace(/\d+/g, "#");
-  const tiedTo = (el: Element): Element[] =>
+  const named = (el: Element, attributes: string[]): Element[] =>
     parts(el).flatMap((one) =>
-      ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
+      attributes.flatMap((name) =>
         (one.getAttribute(name) ?? "").split(/\s+/).flatMap((id) => byId(one, id) ?? []),
       ),
     );
-  const labelsOf = (el: Element): Element[] =>
-    parts(el).flatMap((one) => [...((one as Field).labels ?? [])]);
+  const tiedTo = (el: Element): Element[] => named(el, ["aria-describedby", "aria-errormessage"]);
+  const labelsOf = (el: Element): Element[] => [
+    ...parts(el).flatMap((one) => [...((one as Field).labels ?? [])]),
+    ...named(el, ["aria-labelledby"]),
+  ];
   const says = (el: Element): string => words(shownText(el));
-  const calledOf = (el: Element): string =>
-    el.id === "" ? (el.getAttribute("name") ?? "") : el.id;
+  const nameOf = (el: Element): string => el.getAttribute("name") ?? "";
 
-  const before: Before = { hints: [], labels: [] };
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
     const kept = {
-      fields: new WeakSet(all),
-      texts: new WeakMap<Element, string>(),
-      errors: new WeakSet<Element>(),
+      before: { hints: [], labels: [] } as Before,
+      fields: new WeakSet<Element>(),
+      texts: new WeakMap<Element, Set<string>>(),
     };
     globalThis.__wardA11yForm = kept;
-    const hints = new Set<string>();
-    const errors = new Set<string>();
-    // A group or a drawn control may get its first mark from the submit.
-    const TIED = "[aria-describedby], [aria-errormessage], [aria-labelledby]";
-    for (const el of recorder.find(`${FIELDS}, ${TIED}`)) {
-      for (const one of tiedTo(el)) {
-        kept.texts.set(one, says(one));
-        if (marked(el)) kept.errors.add(one);
-        (marked(el) ? errors : hints).add(says(one));
+    const read = (): void => {
+      all = recorder.find(FIELDS);
+      for (const el of all) kept.fields.add(el);
+      const wrong = all.filter(marked);
+      // A group or a drawn control may get its first mark from the submit. A
+      // group is marked when a field in it is.
+      const TIED = "[aria-describedby], [aria-errormessage], [aria-labelledby]";
+      for (const el of recorder.find(`${FIELDS}, ${TIED}`)) {
+        const plain = !marked(el) && !wrong.some((one) => recorder.holds(el, one));
+        const keep = (one: Element): string => {
+          const texts = kept.texts.get(one) ?? new Set();
+          kept.texts.set(one, texts);
+          if (plain) texts.add(says(one));
+          return says(one);
+        };
+        for (const one of tiedTo(el)) {
+          const text = keep(one);
+          if (plain) kept.before.hints.push(text);
+        }
+        for (const one of labelsOf(el)) {
+          const text = keep(one);
+          kept.before.labels.push({ id: el.id, name: nameOf(el), text });
+        }
       }
-      for (const one of labelsOf(el)) {
-        kept.texts.set(one, says(one));
-        before.labels.push([calledOf(el), says(one)]);
-      }
-    }
-    before.hints = [...hints].filter((text) => !errors.has(text));
-    return { before, state };
+    };
+    read();
+    recorder.beforePress(read);
+    return { before: kept.before, state };
   }
+  recorder.beforePress(() => {});
   const kept = after === null ? undefined : globalThis.__wardA11yForm;
-  const hints = new Set(old.hints);
-  // An element the page kept is compared with its own text. One that is new
+  const { hints, labels } = kept?.before ?? old;
+  // Whether a text has a word that none of the others has.
+  const adds = (text: string, others: Iterable<string>): boolean => {
+    const known = new Set([...others].flatMap((one) => one.split(" ")));
+    return text.split(" ").some((word) => word !== "" && !known.has(word));
+  };
+  // An element the page kept is compared with its own texts. One that is new
   // says an error when no unmarked field was tied to those words before.
   const isError = (one: Element): boolean => {
-    const was = kept?.texts.get(one);
-    if (was === undefined) return !hints.has(says(one));
-    return was !== says(one) || (kept?.errors.has(one) ?? false);
+    const own = kept?.texts.get(one);
+    return own ? adds(says(one), own) : !hints.includes(says(one));
   };
-  // An error text inside the label counts when the label changed. The plain
-  // label of a field ties it to nothing, and neither does one with no label
-  // before it to compare with.
-  const changed = (el: Element, label: Element): boolean => {
-    const was = kept?.texts.get(label);
-    if (was !== undefined) return was !== says(label);
-    const mine = old.labels.filter(([field]) => field !== "" && field === calledOf(el));
-    return mine.length > 0 && !mine.some(([, text]) => text === says(label));
+  // A label ties its field to an error text when the submit added words to it.
+  // One that is new, or was only seen on a marked field, is compared with the
+  // labels of the field that had the same id or name.
+  const grew = (el: Element, label: Element): boolean => {
+    const text = says(label);
+    const own = kept?.texts.get(label);
+    const shown = [...(own ?? [])].filter((one) => one !== "");
+    if (shown.length > 0) return adds(text, shown);
+    const id = el.id;
+    const name = nameOf(el);
+    const mine = labels
+      .filter((one) =>
+        id === "" && name === ""
+          ? one.id === "" && one.name === "" && text.startsWith(one.text)
+          : (id !== "" && one.id === id) || (name !== "" && one.name === name),
+      )
+      .map((one) => one.text)
+      .filter((one) => one !== "");
+    return mine.length > 0 && adds(text, mine);
   };
 
-  // The form that was submitted, by what was clicked or had focus. The
-  // browser's own word on a field counts in that form, and only for a
-  // field that was there before: one that is drawn anew, or comes with a new
-  // page, may have lost its value, as a password does. Marks and links tell.
+  // The form that was submitted. The browser's own word on a field counts in
+  // that form, and only for a field that was there at the press: one that is
+  // drawn anew, or comes with a new page, may have lost its value, as a
+  // password does. Marks and links tell.
   const form = after === null ? null : recorder.formSince(after);
   const refused = (el: Element): boolean =>
     form !== null &&
@@ -234,7 +261,7 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
     const texts = tiedTo(el).filter((one) => says(one) !== "");
-    const fresh = texts.some(isError) || labelsOf(el).some((label) => changed(el, label));
+    const fresh = texts.some(isError) || labelsOf(el).some((label) => grew(el, label));
     state.fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
@@ -243,7 +270,7 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     });
   }
   state.onSummary = links.length > 0;
-  return { before, state };
+  return { before: old, state };
 }
 
 // Submits a form that has errors in it and checks that each field with an

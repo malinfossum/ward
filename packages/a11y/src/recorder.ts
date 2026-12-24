@@ -82,9 +82,16 @@ export interface PageRecorder {
   // The form an element belongs to: its own, or the one around it, as for a
   // control in a shadow root or a div that is a button.
   formOf(el: Element): Element | null;
-  // The form of the last element a person clicked, null when it was in none.
-  // With no click it is that of the last element with focus that had one.
+  // The form a person pressed something in since the mark, the last one. Null
+  // when what was pressed is in no form. With no press it is the form of the
+  // last element with focus that has one.
   formSince(after: number): Element | null;
+  // Runs before each press a person makes, ahead of the page's own handlers:
+  // the pointer, Enter or the space bar. One at a time.
+  beforePress(run: () => void): void;
+  // The text a screen reader gets from an element: no hidden parts, and a space
+  // between blocks.
+  textOf(el: Element): string;
   // Every element that matches, inside shadow roots too.
   find(selector: string): Element[];
   // selector() of an element, and its own path when it is in a shadow root.
@@ -605,15 +612,7 @@ function pageRecorder(): PageRecorder {
 
   // held: it had focus already when a mark was set. clicked: the pointer put
   // focus there, on what the person pressed.
-  interface Focus {
-    seq: number;
-    el: Element;
-    // A control that is drawn anew by its own click has no form afterwards.
-    form: Element | null;
-    held: boolean;
-    clicked: boolean;
-  }
-  const focused: Focus[] = [];
+  const focused: { seq: number; el: Element; held: boolean; clicked: boolean }[] = [];
   const formOf = (el: Element): Element | null =>
     (el as Partial<HTMLInputElement>).form ?? closest(el, "form");
   // The clock at each click and key press of a person, or of the test.
@@ -624,14 +623,24 @@ function pageRecorder(): PageRecorder {
   // moves between two elements of one root never reaches the window.
   let lastInput: Event | null = null;
   let lastFocus: Event | null = null;
+  // The form of what was pressed, by the clock at the press.
+  const presses: { seq: number; form: Element | null }[] = [];
+  let atPress = (): void => {};
   function onInput(event: Event): void {
     if (!event.isTrusted) return;
-    if (event !== lastInput) {
+    const again = event === lastInput;
+    lastInput = event;
+    if (!again) {
       inputs.push(seq);
       pressed = [];
     }
-    lastInput = event;
-    if (event.type === "pointerdown") pressed.push(...event.composedPath());
+    const path = event.composedPath();
+    if (event.type === "pointerdown") pressed.push(...path);
+    else if (!["Enter", " "].includes((event as KeyboardEvent).key)) return;
+    if (again) presses.pop();
+    else atPress();
+    const [el] = path;
+    presses.push({ seq, form: el instanceof Element ? formOf(el) : null });
   }
   function onFocus(event: Event): void {
     const [el] = event.composedPath();
@@ -639,14 +648,14 @@ function pageRecorder(): PageRecorder {
     if (event === lastFocus) focused.pop();
     else seq++;
     lastFocus = event;
-    focused.push({ seq, el, form: formOf(el), held: false, clicked: pressed.includes(el) });
+    focused.push({ seq, el, held: false, clicked: pressed.includes(el) });
   }
   function hear(from: Window | ShadowRoot): void {
     from.addEventListener("pointerdown", onInput, true);
+    from.addEventListener("keydown", onInput, true);
     from.addEventListener("focus", onFocus, true);
   }
   hear(window);
-  addEventListener("keydown", onInput, true);
   // The browser moves focus while the button is down. Focus a click handler
   // moves comes after it is up.
   addEventListener(
@@ -672,7 +681,7 @@ function pageRecorder(): PageRecorder {
     const el = focusedNow();
     marks.set(at, el);
     present.set(at, new WeakSet(everything(document)));
-    if (el) focused.push({ seq: ++seq, el, form: formOf(el), held: true, clicked: false });
+    if (el) focused.push({ seq: ++seq, el, held: true, clicked: false });
     return at;
   }
 
@@ -807,12 +816,19 @@ function pageRecorder(): PageRecorder {
     focus: focusedNow,
     focusNow,
     focusedSince,
+    textOf: (el) => textOf(el),
     formOf,
     formSince: (after) => {
-      const since = focused.filter((one) => one.seq > after);
-      const last =
-        since.findLast((one) => one.clicked) ?? since.findLast((one) => one.form !== null);
-      return last?.form ?? null;
+      const mine = presses.filter((one) => one.seq >= after);
+      if (mine.length > 0) return mine.findLast((one) => one.form !== null)?.form ?? null;
+      return (
+        focusedSince(after)
+          .map(formOf)
+          .findLast((form) => form !== null) ?? null
+      );
+    },
+    beforePress: (run) => {
+      atPress = run;
     },
     find: (css) => everything(document).filter((el) => el.matches(css)),
     nameOf,
