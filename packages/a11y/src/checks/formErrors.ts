@@ -23,14 +23,27 @@ interface FormState {
   onSummary: boolean;
 }
 
-// The texts the page tied to its fields before the submit. What a field is
-// tied to afterwards is a hint when the text was one of them, and which field
-// had it does not matter: the page may have drawn every field anew.
+// What the page tied to its fields before the submit, as plain text and no
+// elements, so it holds for a field that is drawn anew and for a new page.
 interface Before {
-  // Texts of fields that were not marked. An error text that was there already
-  // is still one.
+  // Texts that were tied to unmarked fields only. An error text that was there
+  // already is still one.
   hints: string[];
-  labels: string[];
+  // Each label, by its field's id or name.
+  labels: [field: string, text: string][];
+}
+
+declare global {
+  // The same by element, for what the page keeps.
+  var __wardA11yForm:
+    | {
+        fields: WeakSet<Element>;
+        // Every element that ties or labels a field, with its text.
+        texts: WeakMap<Element, string>;
+        // Those of them that were tied to a marked field.
+        errors: WeakSet<Element>;
+      }
+    | undefined;
 }
 
 // Runs inside the page, before the submit with `old` null and after it with
@@ -89,57 +102,74 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   // A text that counts, as "2 of 20" does, changes with the value and is the
   // same text, so numbers are left out of every compare.
   const words = (one: string): string => one.replace(/\d+/g, "#");
-  const tiedTo = (el: Element): string[] =>
-    parts(el)
-      .flatMap((one) =>
-        ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
-          (one.getAttribute(name) ?? "").split(/\s+/).map((id) => words(shownText(byId(one, id)))),
-        ),
-      )
-      .filter((text) => text !== "");
-  const labelsOf = (el: Element): string[] =>
-    parts(el)
-      .flatMap((one) => [...((one as Field).labels ?? [])].map((label) => words(shownText(label))))
-      .filter((text) => text !== "");
+  const tiedTo = (el: Element): Element[] =>
+    parts(el).flatMap((one) =>
+      ["aria-describedby", "aria-errormessage", "aria-labelledby"].flatMap((name) =>
+        (one.getAttribute(name) ?? "").split(/\s+/).flatMap((id) => byId(one, id) ?? []),
+      ),
+    );
+  const labelsOf = (el: Element): Element[] =>
+    parts(el).flatMap((one) => [...((one as Field).labels ?? [])]);
+  const says = (el: Element): string => words(shownText(el));
+  const calledOf = (el: Element): string =>
+    el.id === "" ? (el.getAttribute("name") ?? "") : el.id;
 
   const before: Before = { hints: [], labels: [] };
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
+    const kept = {
+      fields: new WeakSet(all),
+      texts: new WeakMap<Element, string>(),
+      errors: new WeakSet<Element>(),
+    };
+    globalThis.__wardA11yForm = kept;
+    const hints = new Set<string>();
+    const errors = new Set<string>();
     // A group or a drawn control may get its first mark from the submit.
     const TIED = "[aria-describedby], [aria-errormessage], [aria-labelledby]";
     for (const el of recorder.find(`${FIELDS}, ${TIED}`)) {
-      if (!marked(el)) before.hints.push(...tiedTo(el));
-      before.labels.push(...labelsOf(el));
+      for (const one of tiedTo(el)) {
+        kept.texts.set(one, says(one));
+        if (marked(el)) kept.errors.add(one);
+        (marked(el) ? errors : hints).add(says(one));
+      }
+      for (const one of labelsOf(el)) {
+        kept.texts.set(one, says(one));
+        before.labels.push([calledOf(el), says(one)]);
+      }
     }
+    before.hints = [...hints].filter((text) => !errors.has(text));
     return { before, state };
   }
+  const kept = after === null ? undefined : globalThis.__wardA11yForm;
   const hints = new Set(old.hints);
-  const labels = new Set(old.labels);
-  // An error text inside the label adds words to one that was there. The plain
-  // label of a field ties it to nothing.
-  const grew = (label: string): boolean => {
-    const now = label.split(" ");
-    return (
-      !labels.has(label) && old.labels.some((was) => was.split(" ").every((w) => now.includes(w)))
-    );
+  // An element the page kept is compared with its own text. One that is new
+  // says an error when no unmarked field was tied to those words before.
+  const isError = (one: Element): boolean => {
+    const was = kept?.texts.get(one);
+    if (was === undefined) return !hints.has(says(one));
+    return was !== says(one) || (kept?.errors.has(one) ?? false);
+  };
+  // An error text inside the label counts when the label changed. The plain
+  // label of a field ties it to nothing, and neither does one with no label
+  // before it to compare with.
+  const changed = (el: Element, label: Element): boolean => {
+    const was = kept?.texts.get(label);
+    if (was !== undefined) return was !== says(label);
+    const mine = old.labels.filter(([field]) => field !== "" && field === calledOf(el));
+    return mine.length > 0 && !mine.some(([, text]) => text === says(label));
   };
 
-  // A control in a shadow root, or a div that is a button, belongs to the form
-  // around it.
-  const formOf = (el: Element): Element | null =>
-    (el as Field).form ?? recorder.closest(el, "form");
-  // The form that was submitted: the last thing with focus that belongs to
-  // one. Unknown when the page is a new one, and then only marks and links tell.
-  // A form that was drawn anew is the only one on the page, or unknown too.
-  const submitted = (): Element | null => {
-    if (after === null) return null;
-    const focused = recorder.focusedSince(after);
-    const form = focused.map(formOf).findLast((one) => one !== null) ?? null;
-    if (form?.isConnected || focused.every((el) => el.isConnected)) return form;
-    const forms = recorder.find("form");
-    return forms.length === 1 ? (forms[0] ?? null) : null;
-  };
-  const form = submitted();
+  // The form that was submitted, by what was clicked or had focus. The
+  // browser's own word on a field counts in that form, and only for a
+  // field that was there before: one that is drawn anew, or comes with a new
+  // page, may have lost its value, as a password does. Marks and links tell.
+  const form = after === null ? null : recorder.formSince(after);
+  const refused = (el: Element): boolean =>
+    form !== null &&
+    recorder.formOf(el) === form &&
+    (kept?.fields.has(el) ?? false) &&
+    el.matches(":invalid");
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
   const targetOf = (link: Element): Element | null => {
@@ -200,14 +230,11 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   for (const el of all) {
     const [first] = drawn(el);
     if (!first || seen.has(first)) continue;
-    const invalid =
-      marked(el) ||
-      (form !== null && formOf(el) === form && el.matches(":invalid")) ||
-      links.some((link) => blames(link, el));
+    const invalid = marked(el) || refused(el) || links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    const texts = tiedTo(el);
-    const fresh = texts.some((text) => !hints.has(text)) || labelsOf(el).some(grew);
+    const texts = tiedTo(el).filter((one) => says(one) !== "");
+    const fresh = texts.some(isError) || labelsOf(el).some((label) => changed(el, label));
     state.fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
@@ -223,8 +250,8 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
 // error is marked, tied to its error text and linked from a summary that has
 // focus. A field counts as wrong when it has aria-invalid, when the browser
 // says so (:invalid, in the form that was submitted) or when the summary
-// links to it. In a new page only marks and links tell: a server blanks a
-// password, and that is no error.
+// links to it. Only marks and links tell in a new page and for a field that is
+// drawn anew.
 export async function expectFormErrors(
   page: Page,
   ctx: CheckContext,

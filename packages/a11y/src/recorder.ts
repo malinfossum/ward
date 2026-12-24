@@ -79,6 +79,12 @@ export interface PageRecorder {
   focusNow(after: number): FocusNow;
   // The elements that had focus at the mark or got it later, oldest first.
   focusedSince(after: number): Element[];
+  // The form an element belongs to: its own, or the one around it, as for a
+  // control in a shadow root or a div that is a button.
+  formOf(el: Element): Element | null;
+  // The form of the last element a person clicked, null when it was in none.
+  // With no click it is that of the last element with focus that had one.
+  formSince(after: number): Element | null;
   // Every element that matches, inside shadow roots too.
   find(selector: string): Element[];
   // selector() of an element, and its own path when it is in a shadow root.
@@ -599,7 +605,17 @@ function pageRecorder(): PageRecorder {
 
   // held: it had focus already when a mark was set. clicked: the pointer put
   // focus there, on what the person pressed.
-  const focused: { seq: number; el: Element; held: boolean; clicked: boolean }[] = [];
+  interface Focus {
+    seq: number;
+    el: Element;
+    // A control that is drawn anew by its own click has no form afterwards.
+    form: Element | null;
+    held: boolean;
+    clicked: boolean;
+  }
+  const focused: Focus[] = [];
+  const formOf = (el: Element): Element | null =>
+    (el as Partial<HTMLInputElement>).form ?? closest(el, "form");
   // The clock at each click and key press of a person, or of the test.
   const inputs: number[] = [];
   let pressed: EventTarget[] = [];
@@ -623,7 +639,7 @@ function pageRecorder(): PageRecorder {
     if (event === lastFocus) focused.pop();
     else seq++;
     lastFocus = event;
-    focused.push({ seq, el, held: false, clicked: pressed.includes(el) });
+    focused.push({ seq, el, form: formOf(el), held: false, clicked: pressed.includes(el) });
   }
   function hear(from: Window | ShadowRoot): void {
     from.addEventListener("pointerdown", onInput, true);
@@ -656,7 +672,7 @@ function pageRecorder(): PageRecorder {
     const el = focusedNow();
     marks.set(at, el);
     present.set(at, new WeakSet(everything(document)));
-    if (el) focused.push({ seq: ++seq, el, held: true, clicked: false });
+    if (el) focused.push({ seq: ++seq, el, form: formOf(el), held: true, clicked: false });
     return at;
   }
 
@@ -791,6 +807,13 @@ function pageRecorder(): PageRecorder {
     focus: focusedNow,
     focusNow,
     focusedSince,
+    formOf,
+    formSince: (after) => {
+      const since = focused.filter((one) => one.seq > after);
+      const last =
+        since.findLast((one) => one.clicked) ?? since.findLast((one) => one.form !== null);
+      return last?.form ?? null;
+    },
     find: (css) => everything(document).filter((el) => el.matches(css)),
     nameOf,
     holds,
