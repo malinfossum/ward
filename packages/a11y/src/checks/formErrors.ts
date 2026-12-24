@@ -23,22 +23,35 @@ interface FormState {
   onSummary: boolean;
 }
 
-// What each field was tied to before the submit, by the field's id, or by its
-// form and name: plain text and no elements, so it holds for a field the page renders anew
-// and for a new page a server answers with.
-type Before = Record<string, { described: string; label: string; marked: boolean }>;
+// What a field was tied to before the submit.
+interface Tied {
+  described: string;
+  label: string;
+  marked: boolean;
+}
+// The same by a key made of the field's id, or its form and name: plain text
+// and no elements, so it holds for a field the page draws anew and for a new
+// page a server answers with.
+type Before = Record<string, Tied>;
+
+declare global {
+  // The same by the element itself, which no box put in above it changes. The
+  // id and name tell a node that was reused for another field.
+  var __wardA11yFields: WeakMap<Element, Tied & { called: string }> | undefined;
+}
 
 // Runs inside the page, before the submit with `old` null and after it with
-// what the first run collected. One function, because a function that runs in
+// what the first run collected. `after` is null in a new page. One function, because a function that runs in
 // the page can use nothing from outside.
-function readForm([after, old]: readonly [number, Before | null]): {
+function readForm([after, old]: readonly [number | null, Before | null]): {
   before: Before;
   state: FormState;
 } {
   const { rendered } = globalThis.__wardA11y;
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-  const all = recorder.find("input, select, textarea, [aria-invalid]");
+  const FIELDS = "input, select, textarea, [aria-invalid]";
+  const all = recorder.find(FIELDS);
   const tidy = (text: string | null | undefined): string =>
     (text ?? "").replace(/\s+/g, " ").trim();
 
@@ -91,50 +104,65 @@ function readForm([after, old]: readonly [number, Before | null]): {
     );
   const label = (el: Element): string =>
     join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
-  // The same field before and after the submit, also when the page draws it
-  // anew or puts a box above it: by its id, its name or its tag, and its number
-  // among those that share it. An id counts once in each shadow root, and two
-  // forms may each have a field with the same name.
+  // An id counts once in each shadow root, and two forms may each have a field
+  // with the same name.
   const keyOf = (el: Element): string => {
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const at = root instanceof ShadowRoot ? `${recorder.nameOf(root.host)} >>> ` : "";
+    if (el.id !== "") return `${at}#${el.id}`;
     const { name = "", form = null } = el as Partial<Field>;
-    const own = name === "" ? CSS.escape(el.localName) : `[name="${CSS.escape(name)}"]`;
-    const css = el.id === "" ? own : `#${CSS.escape(el.id)}`;
-    const twins = recorder
-      .find(css)
-      .filter((one) => el.id !== "" || ((one as Partial<Field>).form ?? null) === form);
-    const at = el.id !== "" || !form ? "" : recorder.find("form").indexOf(form);
-    return `${css} ${at} ${twins.indexOf(el)}`;
+    if (name === "") return recorder.nameOf(el);
+    const twins = all.filter((other) => {
+      const { name: its, form: theirs = null } = other as Partial<Field>;
+      return its === name && theirs === form;
+    });
+    const nth = form ? [...root.querySelectorAll("form")].indexOf(form) : "no form";
+    return `${at}${nth} ${name} ${twins.indexOf(el)}`;
   };
+  const calledOf = (el: Element): string => `${el.id} ${el.getAttribute("name") ?? ""}`;
 
   const before: Before = {};
-  for (const el of all) {
-    const [first] = drawn(el);
-    if (!first) continue;
-    before[keyOf(first)] = { described: described(el), label: label(el), marked: marked(el) };
+  if (old === null) {
+    const kept = new WeakMap<Element, Tied & { called: string }>();
+    globalThis.__wardA11yFields = kept;
+    // A drawn control may get its first mark from the submit.
+    for (const el of recorder.find(`${FIELDS}, ${DRAWN}`)) {
+      const [first] = drawn(el);
+      if (!first) continue;
+      const tied = { described: described(el), label: label(el), marked: marked(el) };
+      before[keyOf(first)] = tied;
+      kept.set(first, { ...tied, called: calledOf(first) });
+    }
   }
+  const tiedBefore = (el: Element): Tied | undefined => {
+    const kept = globalThis.__wardA11yFields?.get(el);
+    return kept?.called === calledOf(el) ? kept : old?.[keyOf(el)];
+  };
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) return { before, state };
 
-  // A control in a shadow root belongs to the form around its host.
-  const formOf = (el: Element): HTMLFormElement | null => {
-    const own = (el as Field).form ?? null;
-    const inRoot = el.matches("button, input") && el.getRootNode() instanceof ShadowRoot;
-    return own ?? (inRoot ? (recorder.closest(el, "form") as HTMLFormElement | null) : null);
-  };
+  // A control in a shadow root, or a div that is a button, belongs to the form
+  // around it.
+  const formOf = (el: Element): Element | null =>
+    (el as Field).form ?? recorder.closest(el, "form");
   // The form that was submitted: the last thing with focus that belongs to
   // one. Unknown when the page is a new one, and then only marks and links tell.
   const form =
-    recorder
-      .focusedSince(after)
-      .map(formOf)
-      .findLast((one) => one !== null) ?? null;
+    after === null
+      ? null
+      : (recorder
+          .focusedSince(after)
+          .map(formOf)
+          .findLast((one) => one !== null) ?? null);
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
   const targetOf = (link: Element): Element | null => {
     const { hash, pathname } = link as HTMLAnchorElement;
     if (hash.length < 2 || pathname !== location.pathname) return null;
     try {
-      return byId(link, decodeURIComponent(hash.slice(1)));
+      // The browser looks in the document. A component may handle the click.
+      const id = decodeURIComponent(hash.slice(1));
+      return document.getElementById(id) ?? byId(link, id);
     } catch {
       return null;
     }
@@ -186,11 +214,11 @@ function readForm([after, old]: readonly [number, Before | null]): {
     if (!first || seen.has(first)) continue;
     const invalid =
       marked(el) ||
-      (form !== null && (el as Field).form === form && el.matches(":invalid")) ||
+      (form !== null && formOf(el) === form && el.matches(":invalid")) ||
       links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    const was = old[keyOf(first)];
+    const was = tiedBefore(first);
     const text = described(el);
     // A hint that counts, as "2 of 20" does, changes with the value and is no
     // error text, so numbers are left out of the compare. An error text inside
@@ -226,8 +254,7 @@ export async function expectFormErrors(
   const { before } = await page.evaluate(readForm, [mark.seq, null] as const);
   await submit();
   const read = async (): Promise<FormState> => {
-    // In a new page every focus counts, since the mark was set in the old one.
-    const after = (await reloadedSince(page, mark)) ? 0 : mark.seq;
+    const after = (await reloadedSince(page, mark)) ? null : mark.seq;
     return (await page.evaluate(readForm, [after, before] as const)).state;
   };
 

@@ -643,7 +643,7 @@ rule, and its help text names 3.3.1, 1.3.1 and 4.1.2.
 | `announce/silent` | house rule | the text is not announced, and WCAG does not settle it: it shows nowhere, it was there before the action, it came with a new page or a new view of a client router, it is in the element that has focus or a part of what that says, or something else was announced |
 | `announce/repeated` | house rule | it is announced more than once (a clear followed by a write counts as one) |
 | `announce/region-late` | house rule | the region did not exist before the action started |
-| `announce/region-prefilled` | house rule | the region was not empty before its first change |
+| `announce/region-prefilled` | house rule | the region was there before the action, and was not empty before its first change |
 | `announce/region-hidden` | house rule | the region was hidden when it changed, or was replaced by a new node |
 | `announce/rich-content` | house rule | the region holds a focusable or interactive element |
 | `announce/too-long` | house rule | the text is over 150 characters |

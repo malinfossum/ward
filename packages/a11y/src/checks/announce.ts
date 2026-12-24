@@ -119,7 +119,8 @@ function regionFindings(
       "The live region was hidden (display: none, visibility, inert, aria-hidden, or outside an open modal dialog) when its text changed. Keep it exposed and change only the text.",
     );
   }
-  if (one.prefilled) {
+  // One that did not exist was no region when the text came.
+  if (one.prefilled && one.existed) {
     add(
       "announce/region-prefilled",
       one.target,

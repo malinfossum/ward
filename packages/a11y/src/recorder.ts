@@ -357,29 +357,7 @@ function pageRecorder(): PageRecorder {
     region.announced++;
   }
 
-  // Whether an element of the page holds a text that this batch did not write.
-  function heldText(el: Element, records: MutationRecord[]): boolean {
-    const wrote = new Set<Node>();
-    // Texts that were moved. An element that was here is known by that.
-    const moved = new Set<Node>();
-    const old = (node: Node): boolean =>
-      node instanceof Element ? here.has(node) : moved.has(node);
-    for (const { type, target, addedNodes, removedNodes } of records) {
-      if (type === "characterData") wrote.add(target);
-      for (const node of removedNodes) if (old(target) && !wrote.has(node)) moved.add(node);
-      for (const node of addedNodes) if (!old(node)) wrote.add(node);
-    }
-    return [...partsOf(el)].some((part) => {
-      for (let up: Node | null = part; up && up !== el; up = flatParent(up)) {
-        if (wrote.has(up)) return false;
-        if (old(up)) return true;
-      }
-      return true;
-    });
-  }
-
-  // records: the batch that made an element of the page a region.
-  function register(el: Element, inserted: boolean, records?: MutationRecord[]): Region | null {
+  function register(el: Element, inserted: boolean): Region | null {
     const live = liveOf(el);
     if (live === null || live === "off") return null;
     const text = textOf(el);
@@ -400,7 +378,7 @@ function pageRecorder(): PageRecorder {
       parent,
       parts: partsOf(el),
       politeness: live,
-      startedFilled: !inserted && text !== "" && (!records || heldText(el, records)),
+      startedFilled: !inserted && text !== "",
       filled: inserted && text !== "",
       inserted: inserted && own !== "",
       announced: 0,
@@ -450,7 +428,7 @@ function pageRecorder(): PageRecorder {
     for (const { target, attributeName } of records) {
       if (attributeName !== "role" && attributeName !== "aria-live") continue;
       if (!(target instanceof Element) || !target.isConnected) continue;
-      if (here.has(target) && !regions.has(target)) register(target, false, records);
+      if (here.has(target) && !regions.has(target)) register(target, false);
     }
     for (const change of records) {
       if (!change.target.isConnected || change.type === "attributes") continue;
