@@ -360,15 +360,19 @@ function pageRecorder(): PageRecorder {
   // Whether an element of the page holds a text that this batch did not write.
   function heldText(el: Element, records: MutationRecord[]): boolean {
     const wrote = new Set<Node>();
-    for (const { type, target, addedNodes } of records) {
+    // Texts that were moved. An element that was here is known by that.
+    const moved = new Set<Node>();
+    const old = (node: Node): boolean =>
+      node instanceof Element ? here.has(node) : moved.has(node);
+    for (const { type, target, addedNodes, removedNodes } of records) {
       if (type === "characterData") wrote.add(target);
-      // An element that was here and was moved keeps the text it had.
-      for (const node of addedNodes)
-        if (!(node instanceof Element && here.has(node))) wrote.add(node);
+      for (const node of removedNodes) if (old(target) && !wrote.has(node)) moved.add(node);
+      for (const node of addedNodes) if (!old(node)) wrote.add(node);
     }
     return [...partsOf(el)].some((part) => {
       for (let up: Node | null = part; up && up !== el; up = flatParent(up)) {
         if (wrote.has(up)) return false;
+        if (old(up)) return true;
       }
       return true;
     });

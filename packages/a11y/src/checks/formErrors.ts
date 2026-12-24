@@ -91,19 +91,19 @@ function readForm([after, old]: readonly [number, Before | null]): {
     );
   const label = (el: Element): string =>
     join(parts(el).flatMap((one) => [...((one as Field).labels ?? [])].map(shownText)));
-  // Two forms may each have a field with the same name.
-  // An id counts once in each shadow root.
+  // The same field before and after the submit, also when the page draws it
+  // anew or puts a box above it: by its id, its name or its tag, and its number
+  // among those that share it. An id counts once in each shadow root, and two
+  // forms may each have a field with the same name.
   const keyOf = (el: Element): string => {
-    const root = el.getRootNode() as Document | ShadowRoot;
-    const at = root instanceof ShadowRoot ? `${recorder.nameOf(root.host)} >>> ` : "";
-    if (el.id !== "") return `${at}#${el.id}`;
     const { name = "", form = null } = el as Partial<Field>;
-    if (name === "") return recorder.nameOf(el);
-    const twins = all.filter((other) => {
-      const { name: its, form: theirs = null } = other as Partial<Field>;
-      return its === name && theirs === form;
-    });
-    return `${at}${form ? [...root.querySelectorAll("form")].indexOf(form) : "no form"} ${name} ${twins.indexOf(el)}`;
+    const own = name === "" ? CSS.escape(el.localName) : `[name="${CSS.escape(name)}"]`;
+    const css = el.id === "" ? own : `#${CSS.escape(el.id)}`;
+    const twins = recorder
+      .find(css)
+      .filter((one) => el.id !== "" || ((one as Partial<Field>).form ?? null) === form);
+    const at = el.id !== "" || !form ? "" : recorder.find("form").indexOf(form);
+    return `${css} ${at} ${twins.indexOf(el)}`;
   };
 
   const before: Before = {};
@@ -115,13 +115,18 @@ function readForm([after, old]: readonly [number, Before | null]): {
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) return { before, state };
 
+  // A control in a shadow root belongs to the form around its host.
+  const formOf = (el: Element): HTMLFormElement | null => {
+    const own = (el as Field).form ?? null;
+    const inRoot = el.matches("button, input") && el.getRootNode() instanceof ShadowRoot;
+    return own ?? (inRoot ? (recorder.closest(el, "form") as HTMLFormElement | null) : null);
+  };
   // The form that was submitted: the last thing with focus that belongs to
   // one. Unknown when the page is a new one, and then only marks and links tell.
   const form =
     recorder
       .focusedSince(after)
-      // A button in a shadow root has no form of its own.
-      .map((el) => (el as Field).form ?? (recorder.closest(el, "form") as HTMLFormElement | null))
+      .map(formOf)
       .findLast((one) => one !== null) ?? null;
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
@@ -138,7 +143,9 @@ function readForm([after, old]: readonly [number, Before | null]): {
     const target = targetOf(link);
     if (!target) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
-    return parts(field).some((one) => one === target || one === label || target.contains(one));
+    return parts(field).some(
+      (one) => one === target || one === label || recorder.holds(target, one),
+    );
   };
   // Whether a link says that this very field is wrong. A link to a box around
   // several fields does not tell which of them, and neither does one to a
@@ -151,7 +158,7 @@ function readForm([after, old]: readonly [number, Before | null]): {
     if (direct) return true;
     const inside = new Set(
       all
-        .filter((one) => one !== target && target.contains(one))
+        .filter((one) => one !== target && recorder.holds(target, one))
         .flatMap((one) => drawn(one)[0] ?? []),
     );
     return inside.size === 1 && !marked(target);
@@ -160,14 +167,14 @@ function readForm([after, old]: readonly [number, Before | null]): {
   // The summary is the nearest block around the focus that links to a field.
   // With focus on one of its links, the search starts at the list around it.
   const summaryLinks = (): Element[] => {
-    const link = focus && recorder.closest(focus, "a");
-    for (
-      let up = (link && recorder.closest(link, "ul, ol, div, section")) ?? focus;
-      up && !up.matches("form, fieldset, main, body, html, [role='dialog'], dialog");
-      up = recorder.parentOf(up)
-    ) {
+    const around: Element[] = [];
+    const END = "form, fieldset, main, body, html, [role='dialog'], dialog";
+    for (let up = focus; up && !up.matches(END); up = recorder.parentOf(up)) around.push(up);
+    const link = around.findIndex((up) => up.matches("a"));
+    const list = around.findIndex((up, n) => n > link && up.matches("ul, ol, div, section"));
+    for (const up of around.slice(link < 0 || list < 0 ? 0 : list)) {
       const links = [...up.querySelectorAll("a[href]")];
-      if (links.some((link) => all.some((field) => leadsTo(link, field)))) return links;
+      if (links.some((one) => all.some((field) => leadsTo(one, field)))) return links;
     }
     return [];
   };

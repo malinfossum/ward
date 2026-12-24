@@ -317,6 +317,32 @@ test("form: a summary that is one link outside any list or box is a summary", as
   expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
 });
 
+test("form: a new page with focus on a summary in the form blames no blanked password", async ({
+  page,
+}) => {
+  await show(page, `<h1>Skjema</h1><a id="go" href="/svar">Send</a>`, {
+    "/svar": `<h1>Skjema</h1><form>
+      <div id="summary" tabindex="-1"><ul><li><a href="#zip">Feil i zip</a></li></ul></div>
+      <label for="zip">Postnummer</label> <input id="zip" aria-invalid="true" aria-describedby="zip-error">
+      <span id="zip-error">Feil verdi</span>
+      <label>Passord <input type="password" name="password" required></label></form>
+      <script>document.querySelector("#summary").focus();</script>`,
+  });
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("form: a link after the summary that leads elsewhere is no summary", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><div id="root"><p><a href="#zip">Til postnummer</a></p>
+    <form>${field("zip")}${field("city")}<p><a id="terms" href="/terms">Vilkår</a></p>${button}</form></div>${onGo(
+      `${wrong("city")}; at("#terms").focus();`,
+    )}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-summary #terms"]);
+});
+
 // Attaches a root of its own to each element the selector finds.
 const attach = (page: Page, css: string, mode: ShadowRootMode, html: string): Promise<void> =>
   page.evaluate(
@@ -357,6 +383,46 @@ for (const mode of ["open", "closed"] as const) {
     await attach(page, "#submit", mode, "<button type=button>Send</button>");
     const found = await expectFormErrors(page, ctx, go(page), soon);
     expect(names(found)).toContain("forms/error-unmarked #name");
+  });
+
+  test(`form: a link to a component with the field in its root (${mode}) links to it`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1>${summary("zip")}<div id="zip"></div>${button}${onGo(`
+        const box = at("#zip").inner; box.querySelector("input").setAttribute("aria-invalid", "true");
+        box.querySelector("span").textContent = "Feil verdi";
+        at("#summary").hidden = false; at("#summary").focus();`)}`,
+    );
+    await attach(
+      page,
+      "#zip",
+      mode,
+      '<p><label for="input">Felt</label> <input id="input" aria-describedby="error"> <span id="error"></span></p>',
+    );
+    expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+  });
+
+  test(`form: a box put in above a component (${mode}) does not make its hint an error`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><div><div class="field"></div></div>${button}${onGo(`
+        at(".field").inner.querySelector("input").setAttribute("aria-invalid", "true");
+        at("h1").insertAdjacentHTML("afterend", "<div>Skjemaet har feil</div>");`)}`,
+    );
+    await attach(
+      page,
+      ".field",
+      mode,
+      '<p><label for="input">Felt</label> <input id="input" aria-describedby="hint"> <span id="hint">Fire siffer</span></p>',
+    );
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found)).toContain(
+      "forms/error-unlinked body > div:nth-of-type(2) > div >>> #input",
+    );
   });
 
   test(`form: two components with the same id inside (${mode}) are two fields`, async ({
@@ -613,6 +679,31 @@ for (const mode of ["open", "closed"]) {
       if (root) root.innerHTML = '<div role="status"><slot></slot></div>';
     }, mode);
     expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
+  });
+}
+
+for (const [what, html, script] of [
+  [
+    "an element",
+    "<span>Utkast</span>",
+    `const b = document.createElement("b"); b.append(at("#note span")); at("#note").append(b);`,
+  ],
+  [
+    "a text",
+    "Utkast",
+    `const b = document.createElement("b"); b.append(at("#note").firstChild); at("#note").append(b);`,
+  ],
+] as const) {
+  test(`announce: ${what} that is wrapped as its parent becomes a region was there`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Filter</h1>${button}<p id="note">${html}</p>${onGo(`
+        at("#note").setAttribute("role", "status"); ${script}`)}`,
+    );
+    const found = await expectAnnouncement(page, ctx, "Utkast", press(page, "#go"), soon);
+    expect(names(found)).toEqual(["announce/region-late #note", "announce/region-prefilled #note"]);
   });
 }
 
