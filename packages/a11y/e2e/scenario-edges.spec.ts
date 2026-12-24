@@ -635,6 +635,91 @@ test("form: a button a script clicks, drawn again by its own click, had a form",
   expect(names(found)).toContain("forms/error-unmarked #name");
 });
 
+// A field that is checked as it is left, before the button is pressed.
+const LEFT: [what: string, body: string, blur: string, submit: string, found: string[]][] = [
+  ["its error text and its mark", field("zip"), `${wrong("zip")}`, "", []],
+  [
+    "its error text, and its mark comes with the submit",
+    field("zip"),
+    `at("#zip-error").textContent = "Feil verdi"`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
+  ],
+  [
+    "a new error label, and its mark comes with the submit",
+    `<label for="zip">Postnummer</label><input id="zip">`,
+    `at("#zip").insertAdjacentHTML("afterend", '<label for="zip">Må fylles ut</label>')`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
+  ],
+  [
+    "its mark and no text, so its hint is still a hint",
+    `<input id="zip" aria-label="Postnummer" aria-describedby="hint"><span id="hint">Fire siffer</span>`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    "",
+    ["forms/error-unlinked #zip"],
+  ],
+];
+for (const [what, body, blur, submit, expected] of LEFT) {
+  test(`form: a field that shows ${what} as it is left`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1>${summary("zip")}<form>${body}<input id="next" aria-label="Sted">${button}</form>${refuse(submit)}
+      <script>at("#zip").addEventListener("blur", () => { ${blur}; }, { once: true });</script>`,
+    );
+    const act = async () => {
+      await page.locator("#zip").fill("1");
+      await page.locator("#next").fill("Moss");
+      await page.locator("#go").click();
+    };
+    expect(names(await expectFormErrors(page, ctx, act, soon))).toEqual(expected);
+  });
+}
+
+test("form: an error label with the words another field's error label has", async ({ page }) => {
+  const label = (id: string): string => `<label for="${id}">Må fylles ut</label>`;
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("zip", "city")}<form><label for="zip">Postnummer</label><input id="zip" aria-invalid="true">${label("zip")}
+    <label for="city">Sted</label><input id="city">${button}</form>${refuse(`
+      at("#city").setAttribute("aria-invalid", "true"); at("#city").insertAdjacentHTML("afterend", '${label("city")}')`)}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  // The label #zip had at the start looks like any plain one.
+  expect(names(found)).toEqual(["forms/error-unlinked #zip"]);
+});
+
+for (const [what, more, act] of [
+  [
+    "a confirm box outside it",
+    `<button id="yes">Ja</button>`,
+    `at("#yes").onclick = () => at("form").requestSubmit();`,
+  ],
+  ["the browser's own check", "", `at("#go").onclick = () => at("form").reportValidity();`],
+] as const) {
+  test(`form: a form that is submitted through ${what} is judged`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><form ${more ? "novalidate" : ""}><label>Navn <input id="name" required></label></form>${button}${more}
+      <script>const at = (css) => document.querySelector(css); ${act}
+        at("form").addEventListener("submit", (event) => event.preventDefault());</script>`,
+    );
+    const go = press(page, more ? "#yes" : "#go");
+    const found = await expectFormErrors(page, ctx, go, soon);
+    expect(names(found)).toContain("forms/error-unmarked #name");
+  });
+}
+
+test("form: a button in one form that names another submits the one it names", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form><input id="q" aria-label="Søk" required><button type="button" form="f" id="go"><span>Lagre</span></button></form>
+    <form id="f" novalidate><label>Navn <input id="name" required></label></form>${onGo("")}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect([...new Set(found.map((one) => one.target))]).toEqual(["#name", "#go"]);
+});
+
 // What the scenario does before it presses the button is no part of the submit.
 const OPENS = `<h1>Kunder</h1><button id="new">Ny kunde</button><div id="place"></div><script>
   const at = (css) => document.querySelector(css);
@@ -678,23 +763,6 @@ for (const [what, body, before, script] of UNTIED) {
     expect(names(found)).toEqual(["forms/error-unlinked #name"]);
   });
 }
-
-test("form: an error a field showed as it was left, before the button was pressed", async ({
-  page,
-}) => {
-  await show(
-    page,
-    `<h1>Skjema</h1>${summary("zip")}<form><label>Postnummer <span></span><input id="zip"></label><input id="next" aria-label="Sted">${button}</form>
-    ${refuse("")}<script>at("#zip").addEventListener("blur", () => {
-      at("#zip").setAttribute("aria-invalid", "true"); at("span").textContent = "Feil verdi"; });</script>`,
-  );
-  const act = async () => {
-    await page.locator("#zip").fill("1");
-    await page.locator("#next").fill("Moss");
-    await page.locator("#go").click();
-  };
-  expect(await expectFormErrors(page, ctx, act, soon)).toEqual([]);
-});
 
 // Attaches a root of its own to each element the selector finds.
 const attach = (page: Page, css: string, mode: ShadowRootMode, html: string): Promise<void> =>
