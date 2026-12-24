@@ -28,6 +28,8 @@ interface FormState {
 interface Before {
   hints: string[];
   labels: string[];
+  // Those that may be an error already, or belong to a field with a mark.
+  doubts: string[];
 }
 
 declare global {
@@ -37,8 +39,9 @@ declare global {
   var __wardA11yForm:
     | {
         before: Before;
-        // The fields a person could see at one of the reads.
         fields: WeakSet<Element>;
+        // The fields a person could see at one of the reads.
+        seen: WeakSet<Element>;
         // Every element that tied or labeled a field, with what it said the
         // first time its field could be seen. Null when that may be an error
         // already: its field had a mark, or was there without it before.
@@ -117,42 +120,45 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
     const kept = {
-      before: { hints: [], labels: [] } as Before,
+      before: { hints: [], labels: [], doubts: [] } as Before,
       fields: new WeakSet<Element>(),
+      seen: new WeakSet<Element>(),
       texts: new WeakMap<Element, string | null>(),
     };
     globalThis.__wardA11yForm = kept;
-    const read = (): void => {
+    // Reads all fields, or the one that gets focus, before the page checks it.
+    const read = (focused?: Element): void => {
       all = recorder.find(FIELDS);
       const wrong = all.filter(marked);
-      const first = new Map<Element, { doubt: boolean; wrong: boolean; list: string[] }>();
+      type First = { doubt: boolean; wrong: boolean; lists: Set<string[]> };
+      const first = new Map<Element, First>();
       const meet = (one: Element, doubt: boolean, isWrong: boolean, list: string[]): void => {
         if (kept.texts.has(one)) return;
-        const seen = first.get(one);
-        first.set(one, {
-          doubt: doubt || (seen?.doubt ?? false),
-          wrong: isWrong || (seen?.wrong ?? false),
-          list,
-        });
+        const met = first.get(one) ?? { doubt: false, wrong: false, lists: new Set() };
+        met.doubt ||= doubt;
+        met.wrong ||= isWrong;
+        met.lists.add(list);
+        first.set(one, met);
       };
       // A group or a drawn control may get its first mark from the submit. A
       // group is marked when a field in it is.
-      const TIED = "[aria-describedby], [aria-errormessage], [aria-labelledby]";
-      const met = recorder
-        .find(`${FIELDS}, ${TIED}`)
-        .filter((el) => drawn(el).some((one) => rendered(one)));
+      const TIED = `${FIELDS}, [aria-describedby], [aria-errormessage], [aria-labelledby]`;
+      const now = focused ? [focused].filter((el) => el.matches(TIED)) : recorder.find(TIED);
+      const met = now.filter((el) => drawn(el).some((one) => rendered(one)));
       for (const el of met) {
-        const late = kept.fields.has(el);
+        const late = kept.seen.has(el);
         const isWrong = marked(el) || wrong.some((one) => recorder.holds(el, one));
         for (const one of tiedTo(el)) meet(one, late || isWrong, isWrong, kept.before.hints);
         // The label of a marked field is a plain one as far as anyone can tell,
         // and its words are kept for that field alone.
         for (const one of labelsOf(el)) meet(one, late, isWrong, kept.before.labels);
       }
-      for (const el of met) kept.fields.add(el);
-      for (const [one, { doubt, wrong: isWrong, list }] of first) {
+      for (const el of met) kept.seen.add(el);
+      if (!focused) for (const el of all) kept.fields.add(el);
+      for (const [one, { doubt, wrong: isWrong, lists }] of first) {
         kept.texts.set(one, doubt ? null : says(one));
-        if (!doubt && !isWrong) list.push(says(one));
+        if (doubt || isWrong) kept.before.doubts.push(says(one));
+        else for (const list of lists) list.push(says(one));
       }
     };
     read();
@@ -161,14 +167,15 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   }
   recorder.beforePress(() => {});
   const kept = after === null ? undefined : globalThis.__wardA11yForm;
-  const { hints, labels } = kept?.before ?? old;
+  const { hints, labels, doubts } = kept?.before ?? old;
   // A finding needs proof that the submit tied the field to nothing new: every
   // text is one that was there. An element the page kept is compared with what
   // it said itself, and one that is drawn anew with what all of them said. In
   // doubt it is the error text.
   const wasThere = (one: Element, texts: string[]): boolean => {
     const own = kept?.texts.get(one);
-    return own === undefined ? texts.includes(says(one)) : own === says(one);
+    if (own !== undefined) return own === says(one);
+    return texts.includes(says(one)) && !doubts.includes(says(one));
   };
   const isError = (one: Element): boolean => says(one) !== "" && !wasThere(one, hints);
   const grew = (one: Element): boolean => says(one) !== "" && !wasThere(one, labels);

@@ -531,6 +531,12 @@ const RIGHT: [what: string, body: string, script: string][] = [
     `at("form").innerHTML = '<label>Navn på arbeidsgiver <input id="firm" aria-invalid="true"></label>'`,
   ],
   [
+    "an error drawn again with the words of another field's hint",
+    `${summary("zip")}<form><input id="zip" aria-label="Postnummer" aria-describedby="e" aria-invalid="true"><span id="e">Må fylles ut</span>
+     <input aria-label="Sted" aria-describedby="h"><span id="h">Må fylles ut</span></form>`,
+    `at("form").innerHTML = at("form").innerHTML`,
+  ],
+  [
     "another error text in a label that had one",
     `${summary("zip")}<form><label>Postnummer <span>Må fylles ut</span><input id="zip" aria-invalid="true"></label></form>`,
     `at("span").textContent = "Feil verdi"`,
@@ -653,6 +659,20 @@ const LEFT: [what: string, body: string, blur: string, submit: string, found: st
     [],
   ],
   [
+    "an error in its label",
+    `<label>Postnummer <span></span><input id="zip"></label>`,
+    `at("span").textContent = "Feil verdi"; at("#zip").setAttribute("aria-invalid", "true")`,
+    "",
+    [],
+  ],
+  [
+    "an error in its label, and its mark comes with the submit",
+    `<label>Postnummer <span></span><input id="zip"></label>`,
+    `at("span").textContent = "Feil verdi"`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
+  ],
+  [
     "its mark and no text, so its hint is still a hint",
     `<input id="zip" aria-label="Postnummer" aria-describedby="hint"><span id="hint">Fire siffer</span>`,
     `at("#zip").setAttribute("aria-invalid", "true")`,
@@ -661,6 +681,24 @@ const LEFT: [what: string, body: string, blur: string, submit: string, found: st
   ],
 ];
 for (const [what, body, blur, submit, expected] of LEFT) {
+  test(`form: a field the scenario opens, that shows ${what} as it is left`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1>${summary("zip")}<button id="new">Ny</button><div id="place"></div><template>${body}<input id="next" aria-label="Sted"></template>
+      ${button}${refuse(submit)}<script>at("#new").addEventListener("click", () => {
+        at("#place").append(at("template").content.cloneNode(true));
+        at("#zip").addEventListener("blur", () => { ${blur}; }, { once: true });
+      });</script>`,
+    );
+    const act = async () => {
+      await page.locator("#new").click();
+      await page.locator("#zip").fill("1");
+      await page.locator("#next").fill("Moss");
+      await page.locator("#go").click();
+    };
+    expect(names(await expectFormErrors(page, ctx, act, soon))).toEqual(expected);
+  });
+
   test(`form: a field that shows ${what} as it is left`, async ({ page }) => {
     await show(
       page,
@@ -709,6 +747,76 @@ for (const [what, more, act] of [
     expect(names(found)).toContain("forms/error-unmarked #name");
   });
 }
+
+test("form: a form with the id form is not what every button outside it submits", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form id="form"><input aria-label="Søk" required></form>
+    ${summary("zip")}${field("zip")}${button}${refuse(wrong("zip"))}`,
+  );
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("form: a press after a submit in another form is the one that counts", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form id="search" novalidate><input id="q" aria-label="Søk" required><button id="find">Søk</button></form>
+    <form id="f" novalidate><label>Navn <input id="name" required></label><button type="button" id="go">Lagre</button></form>${onGo("")}
+    <script>at("#search").addEventListener("submit", (event) => event.preventDefault());</script>`,
+  );
+  const act = async () => {
+    await page.locator("#find").click();
+    await page.locator("#go").click();
+  };
+  const found = await expectFormErrors(page, ctx, act, soon);
+  expect([...new Set(found.map((one) => one.target))]).toEqual(["#name", "#go"]);
+});
+
+test("form: a field that checks itself as it is left does not name the form", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form><input id="news" aria-label="Nyhetsbrev" required></form>
+    <form id="f" novalidate><label>Navn <input id="name" required></label><button type="button" id="go">Lagre</button></form>${onGo("")}
+    <script>at("#news").addEventListener("blur", () => at("#news").checkValidity());</script>`,
+  );
+  await page.locator("#news").focus();
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect([...new Set(found.map((one) => one.target))]).toEqual(["#name", "#go"]);
+});
+
+test("form: a hidden form a script opens and submits is judged", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form novalidate hidden><label>Navn <input id="name" required></label></form>
+    <script>document.querySelector("form").addEventListener("submit", (event) => event.preventDefault());</script>`,
+  );
+  const act = () =>
+    page.evaluate(() => {
+      const [form] = document.forms;
+      if (!form) return;
+      form.hidden = false;
+      form.requestSubmit();
+    });
+  const found = await expectFormErrors(page, ctx, act, soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
+test("form: a text that names one field and describes another is known in both roles", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("a", "b")}<form><span id="l">Periode</span><input id="a" aria-labelledby="l">
+    <input id="b" aria-label="Til" aria-describedby="l"></form>${button}${refuse(
+      `at("form").innerHTML = at("form").innerHTML;
+       for (const one of document.querySelectorAll("input")) one.setAttribute("aria-invalid", "true")`,
+    )}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-unlinked #a", "forms/error-unlinked #b"]);
+});
 
 test("form: a button in one form that names another submits the one it names", async ({ page }) => {
   await show(

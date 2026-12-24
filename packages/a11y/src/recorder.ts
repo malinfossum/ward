@@ -82,14 +82,15 @@ export interface PageRecorder {
   // The form an element belongs to: its own, or the one around it, as for a
   // control in a shadow root or a div that is a button.
   formOf(el: Element): Element | null;
-  // The form that was submitted since the mark: the one the last submit or
-  // invalid event names. With no such event it is the form of the last thing a
-  // person pressed, null when that is in none, and with no press the form of
-  // the last element with focus that has one.
+  // The form that was submitted since the mark: the one of the last press or
+  // submit event, whichever came last, null when a press was in none. When
+  // that names no form it is the one of the last field the browser refused,
+  // and with no press or submit the form of the last element with focus.
   formSince(after: number): Element | null;
   // Runs before each press a person makes, ahead of the page's own handlers:
-  // the pointer, Enter or the space bar. One at a time.
-  beforePress(run: () => void): void;
+  // the pointer, Enter or the space bar. And with the element that got focus,
+  // each time one does. One at a time.
+  beforePress(run: (focused?: Element) => void): void;
   // The text a screen reader gets from an element: no hidden parts, and a space
   // between blocks.
   textOf(el: Element): string;
@@ -632,9 +633,12 @@ function pageRecorder(): PageRecorder {
   // moves between two elements of one root never reaches the window.
   let lastInput: Event | null = null;
   let lastFocus: Event | null = null;
-  // The form of what was pressed, by the clock at the press.
-  const presses: { seq: number; form: Element | null }[] = [];
-  let atPress = (): void => {};
+  // The form of each press and submit, in order, and of each field the browser
+  // refused. A page may ask the browser about a field at any time, so that one
+  // counts last.
+  const acts: { seq: number; form: Element | null }[] = [];
+  const refusals: typeof acts = [];
+  let atPress = (_focused?: Element): void => {};
   function onInput(event: Event): void {
     if (!event.isTrusted) return;
     const again = event === lastInput;
@@ -646,17 +650,23 @@ function pageRecorder(): PageRecorder {
     const path = event.composedPath();
     if (event.type === "pointerdown") pressed.push(...path);
     else if (!["Enter", " "].includes((event as KeyboardEvent).key)) return;
-    if (again) presses.pop();
+    if (again) acts.pop();
     else atPress();
     // The button around a pressed span may name a form it is not in.
-    const own = path.map((el) => (el as Partial<HTMLInputElement>).form).find((form) => form);
-    const [el] = path;
-    presses.push({ seq, form: own ?? (el instanceof Element ? closest(el, "form") : null) });
+    const elements = path.filter((one) => one instanceof Element);
+    const own = elements
+      .map((el) => (el as Partial<HTMLInputElement>).form)
+      .find((form) => form instanceof HTMLFormElement);
+    const [el] = elements;
+    acts.push({ seq, form: own ?? (el ? closest(el, "form") : null) });
   }
-  const submits: { seq: number; form: Element | null }[] = [];
   function onSubmit(event: Event): void {
+    const [form] = event.composedPath();
+    if (form instanceof HTMLFormElement) acts.push({ seq, form });
+  }
+  function onInvalid(event: Event): void {
     const [el] = event.composedPath();
-    if (el instanceof Element) submits.push({ seq, form: el.matches("form") ? el : formOf(el) });
+    if (el instanceof Element) refusals.push({ seq, form: formOf(el) });
   }
   function onFocus(event: Event): void {
     const [el] = event.composedPath();
@@ -664,6 +674,7 @@ function pageRecorder(): PageRecorder {
     if (event === lastFocus) focused.pop();
     else seq++;
     lastFocus = event;
+    atPress(el);
     focused.push({ seq, el, form: formOf(el), held: false, clicked: pressed.includes(el) });
   }
   function hear(from: Window | ShadowRoot): void {
@@ -671,7 +682,7 @@ function pageRecorder(): PageRecorder {
     from.addEventListener("keydown", onInput, true);
     from.addEventListener("focus", onFocus, true);
     from.addEventListener("submit", onSubmit, true);
-    from.addEventListener("invalid", onSubmit, true);
+    from.addEventListener("invalid", onInvalid, true);
   }
   hear(window);
   // The browser moves focus while the button is down. Focus a click handler
@@ -837,9 +848,11 @@ function pageRecorder(): PageRecorder {
     textOf: (el) => textOf(el),
     formOf,
     formSince: (after) => {
-      const last = (from: typeof presses) => from.findLast((one) => one.seq >= after);
-      const named = last(submits) ?? last(presses);
-      if (named) return named.form;
+      const last = (from: typeof acts) => from.findLast((one) => one.seq >= after);
+      const act = last(acts);
+      if (act?.form) return act.form;
+      const refused = last(refusals);
+      if (act || refused) return refused?.form ?? null;
       return focused.findLast((one) => one.seq > after && one.form !== null)?.form ?? null;
     },
     beforePress: (run) => {
