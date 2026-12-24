@@ -612,7 +612,15 @@ function pageRecorder(): PageRecorder {
 
   // held: it had focus already when a mark was set. clicked: the pointer put
   // focus there, on what the person pressed.
-  const focused: { seq: number; el: Element; held: boolean; clicked: boolean }[] = [];
+  interface Focus {
+    seq: number;
+    el: Element;
+    // A control that is drawn anew by its own click has no form afterwards.
+    form: Element | null;
+    held: boolean;
+    clicked: boolean;
+  }
+  const focused: Focus[] = [];
   const formOf = (el: Element): Element | null =>
     (el as Partial<HTMLInputElement>).form ?? closest(el, "form");
   // The clock at each click and key press of a person, or of the test.
@@ -639,8 +647,9 @@ function pageRecorder(): PageRecorder {
     else if (!["Enter", " "].includes((event as KeyboardEvent).key)) return;
     if (again) presses.pop();
     else atPress();
-    const [el] = path;
-    presses.push({ seq, form: el instanceof Element ? formOf(el) : null });
+    // The span in a button has no form of its own, and the button may name one.
+    const forms = path.map((el) => (el instanceof Element ? formOf(el) : null));
+    presses.push({ seq, form: forms.find((form) => form !== null) ?? null });
   }
   function onFocus(event: Event): void {
     const [el] = event.composedPath();
@@ -648,7 +657,7 @@ function pageRecorder(): PageRecorder {
     if (event === lastFocus) focused.pop();
     else seq++;
     lastFocus = event;
-    focused.push({ seq, el, held: false, clicked: pressed.includes(el) });
+    focused.push({ seq, el, form: formOf(el), held: false, clicked: pressed.includes(el) });
   }
   function hear(from: Window | ShadowRoot): void {
     from.addEventListener("pointerdown", onInput, true);
@@ -681,7 +690,7 @@ function pageRecorder(): PageRecorder {
     const el = focusedNow();
     marks.set(at, el);
     present.set(at, new WeakSet(everything(document)));
-    if (el) focused.push({ seq: ++seq, el, held: true, clicked: false });
+    if (el) focused.push({ seq: ++seq, el, form: formOf(el), held: true, clicked: false });
     return at;
   }
 
@@ -819,13 +828,9 @@ function pageRecorder(): PageRecorder {
     textOf: (el) => textOf(el),
     formOf,
     formSince: (after) => {
-      const mine = presses.filter((one) => one.seq >= after);
-      if (mine.length > 0) return mine.findLast((one) => one.form !== null)?.form ?? null;
-      return (
-        focusedSince(after)
-          .map(formOf)
-          .findLast((form) => form !== null) ?? null
-      );
+      const press = presses.findLast((one) => one.seq >= after);
+      if (press) return press.form;
+      return focused.findLast((one) => one.seq > after && one.form !== null)?.form ?? null;
     },
     beforePress: (run) => {
       atPress = run;

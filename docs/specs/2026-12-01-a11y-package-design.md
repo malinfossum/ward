@@ -621,12 +621,15 @@ form that was submitted, and those the summary links to. The form is the one a p
 something in, and "before the submit" is the moment before that press, so what the scenario opens or
 fills on the way is no part of the submit. For a field that is drawn anew by the submit, or that comes
 with a new page, only marks and links tell: it may have lost its value, as a password does, and that
-is no error. A group of radio buttons is one field. A text that adds no word to what it said before
-the submit, numbers aside, is a hint and not the error text (a counter goes from "0 of 20" to "2 of
-20"). An element the page kept is compared with what it said while its field had no mark, and a new
-one with the texts unmarked fields were tied to. A label, `aria-labelledby` included, counts only when
-the submit added words to it. One that held the error text already looks like any plain label, so a
-second submit with the same error in it is reported. A
+is no error. A group of radio buttons is one field. A text that says the same as before the submit,
+numbers aside, is a hint and not the error text (a counter goes from "0 of 20" to "2 of 20"). An
+element the page kept is compared with what it said while its field had no mark, and a new one with
+what all of them said. A label, `aria-labelledby` included, counts only when its text was not there
+before. `forms/error-unlinked` needs that proof, and in doubt the helper says nothing: a false alarm
+stops a repo that is right. So it does not see a missing error text when a new field has a new label
+or a new hint, when a hint or a label lost some words, or when the field shares its hint with one that
+was marked already. One case goes the other way: a label that held the error text before looks like
+any plain label, so a second submit with the same error in it is reported. A
 native field that a library keeps hidden behind its own control is judged as that control. A link to
 a box around several fields links them all and does not say which one is wrong.
 

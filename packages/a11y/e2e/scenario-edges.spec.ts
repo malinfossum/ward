@@ -507,6 +507,30 @@ const RIGHT: [what: string, body: string, script: string][] = [
      at("#box input").setAttribute("aria-invalid", "true"); at("#box span").textContent = "Feil verdi"`,
   ],
   [
+    "an error text that says less than the hint in the same element",
+    `${summary("zip")}<form><input id="zip" aria-label="Passord" aria-describedby="help">
+     <p id="help">Passordet må ha minst 8 tegn og et tall</p></form>`,
+    `at("#zip").setAttribute("aria-invalid", "true"); at("#help").textContent = "Passordet må ha minst 8 tegn"`,
+  ],
+  [
+    "an error three fields share, that only one of them is marked for",
+    `${summary("day")}<form><input id="day" aria-label="Dag" aria-describedby="date" aria-invalid="true">
+     <input aria-label="Måned" aria-describedby="date"><input aria-label="År" aria-describedby="date"></form>
+     <span id="date">Datoen må ha en dag</span>`,
+    "",
+  ],
+  [
+    "an error text that joins the name in aria-labelledby",
+    `${summary("box")}<form><div id="box"><span id="l">Postnummer</span><input aria-labelledby="l err">
+     <span id="err" hidden>Feil verdi</span></div></form>`,
+    `at("#box input").setAttribute("aria-invalid", "true"); at("#err").hidden = false`,
+  ],
+  [
+    "a new field whose label was not there before",
+    `${summary("firm")}<form><label>Navn <input></label></form>`,
+    `at("form").innerHTML = '<label>Navn på arbeidsgiver <input id="firm" aria-invalid="true"></label>'`,
+  ],
+  [
     "another error text in a label that had one",
     `${summary("zip")}<form><label>Postnummer <span>Må fylles ut</span><input id="zip" aria-invalid="true"></label></form>`,
     `at("span").textContent = "Feil verdi"`,
@@ -571,6 +595,46 @@ test("form: a button that takes no focus, in no form, submits no form", async ({
   expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
 });
 
+test("form: the last button pressed says which form, also when it is in none", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form><input id="search" aria-label="Søk" required></form>
+    ${summary("zip")}${field("zip")}${button}${refuse(wrong("zip"))}`,
+  );
+  const act = async () => {
+    await page.locator("#search").click();
+    await page.locator("#go").click();
+  };
+  expect(await expectFormErrors(page, ctx, act, soon)).toEqual([]);
+});
+
+test("form: a button outside its form, with a span in it, submits that form", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form id="f" novalidate><label>Navn <input id="name" required></label></form>
+    <button form="f" id="go"><span>Lagre</span></button>${onGo("")}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
+test("form: a button a script clicks, drawn again by its own click, had a form", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form novalidate><label>Navn <input id="name" required></label><p>${button}</p></form>${onGo(
+      `at("p").innerHTML = at("p").innerHTML;`,
+    )}`,
+  );
+  const act = async () => {
+    await page.locator("#go").focus();
+    await page.locator("#go").dispatchEvent("click");
+  };
+  const found = await expectFormErrors(page, ctx, act, soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
 // What the scenario does before it presses the button is no part of the submit.
 const OPENS = `<h1>Kunder</h1><button id="new">Ny kunde</button><div id="place"></div><script>
   const at = (css) => document.querySelector(css);
@@ -602,20 +666,6 @@ const UNTIED: [what: string, body: string, act: string, script: string][] = [
     `document.querySelector("form").hidden = false`,
     `at("#name").setAttribute("aria-invalid", "true")`,
   ],
-  [
-    "a label that lost its hint",
-    `${summary("name")}<form><label>Navn <span>(for- og etternavn)</span><input id="name"></label></form>`,
-    "",
-    `at("#name").setAttribute("aria-invalid", "true"); at("span").remove()`,
-  ],
-  [
-    "a hint it shares with a field that was marked",
-    `${summary("name", "city")}<form><input id="name" aria-label="Navn" aria-describedby="hint">
-     <input id="city" aria-label="By" aria-describedby="hint city-error" aria-invalid="true">
-     <span id="city-error">Feil verdi</span></form><span id="hint">Alle felt er påkrevd</span>`,
-    "",
-    `at("#name").setAttribute("aria-invalid", "true")`,
-  ],
 ];
 for (const [what, body, before, script] of UNTIED) {
   test(`form: no error text, with ${what}`, async ({ page }) => {
@@ -628,18 +678,6 @@ for (const [what, body, before, script] of UNTIED) {
     expect(names(found)).toEqual(["forms/error-unlinked #name"]);
   });
 }
-
-test("form: a new field named by aria-labelledby and no error text is tied to nothing", async ({
-  page,
-}) => {
-  await show(page, `<h1>Skjema</h1><a id="go" href="/svar">Send</a>`, {
-    "/svar": `<h1>Skjema</h1><div id="summary" tabindex="-1"><a href="#firm">Feil i navn</a></div>
-      <span id="l">Navn på arbeidsgiver</span><input id="firm" aria-labelledby="l" aria-invalid="true">
-      <script>document.querySelector("#summary").focus();</script>`,
-  });
-  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
-  expect(names(found)).toEqual(["forms/error-unlinked #firm"]);
-});
 
 test("form: an error a field showed as it was left, before the button was pressed", async ({
   page,
@@ -656,18 +694,6 @@ test("form: an error a field showed as it was left, before the button was presse
     await page.locator("#go").click();
   };
   expect(await expectFormErrors(page, ctx, act, soon)).toEqual([]);
-});
-
-test("form: a new field with a longer label and no error text is tied to nothing", async ({
-  page,
-}) => {
-  await show(page, `<h1>Skjema</h1><label>Navn <input></label><a id="go" href="/svar">Send</a>`, {
-    "/svar": `<h1>Skjema</h1><div id="summary" tabindex="-1"><a href="#firm">Feil i navn</a></div>
-      <label>Navn på arbeidsgiver <input id="firm" aria-invalid="true"></label>
-      <script>document.querySelector("#summary").focus();</script>`,
-  });
-  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
-  expect(names(found)).toEqual(["forms/error-unlinked #firm"]);
 });
 
 // Attaches a root of its own to each element the selector finds.

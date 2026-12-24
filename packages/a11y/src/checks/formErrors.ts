@@ -23,13 +23,14 @@ interface FormState {
   onSummary: boolean;
 }
 
-// What the page tied to its fields before the submit, as plain text and no
-// elements, so it holds for a field that is drawn anew and for a new page.
+// The texts the page tied to its fields before the submit, as plain text and no
+// elements, so they hold for a field that is drawn anew and for a new page.
 interface Before {
-  // Texts that were tied to a field with no mark.
+  // Texts tied to a field with no mark.
   hints: string[];
-  // The labels, with the id and the name of the field.
-  labels: { id: string; name: string; text: string }[];
+  // Texts tied to a marked field, which may be the error already.
+  doubts: string[];
+  labels: string[];
 }
 
 declare global {
@@ -113,12 +114,11 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     ...named(el, ["aria-labelledby"]),
   ];
   const says = (el: Element): string => words(shownText(el));
-  const nameOf = (el: Element): string => el.getAttribute("name") ?? "";
 
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
     const kept = {
-      before: { hints: [], labels: [] } as Before,
+      before: { hints: [], doubts: [], labels: [] } as Before,
       fields: new WeakSet<Element>(),
       texts: new WeakMap<Element, Set<string>>(),
     };
@@ -138,14 +138,9 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
           if (plain) texts.add(says(one));
           return says(one);
         };
-        for (const one of tiedTo(el)) {
-          const text = keep(one);
-          if (plain) kept.before.hints.push(text);
-        }
-        for (const one of labelsOf(el)) {
-          const text = keep(one);
-          kept.before.labels.push({ id: el.id, name: nameOf(el), text });
-        }
+        const { hints, doubts, labels } = kept.before;
+        for (const one of tiedTo(el)) (plain ? hints : doubts).push(keep(one));
+        for (const one of labelsOf(el)) labels.push(keep(one));
       }
     };
     read();
@@ -154,38 +149,17 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   }
   recorder.beforePress(() => {});
   const kept = after === null ? undefined : globalThis.__wardA11yForm;
-  const { hints, labels } = kept?.before ?? old;
-  // Whether a text has a word that none of the others has.
-  const adds = (text: string, others: Iterable<string>): boolean => {
-    const known = new Set([...others].flatMap((one) => one.split(" ")));
-    return text.split(" ").some((word) => word !== "" && !known.has(word));
-  };
-  // An element the page kept is compared with its own texts. One that is new
-  // says an error when no unmarked field was tied to those words before.
-  const isError = (one: Element): boolean => {
+  const { hints, doubts, labels } = kept?.before ?? old;
+  // A finding needs proof that the submit tied the field to nothing new: every
+  // text is one that was there. An element the page kept is compared with what
+  // it said while its field had no mark, and one that is drawn anew with what
+  // all of them said. In doubt it is the error text.
+  const wasThere = (one: Element, texts: string[]): boolean => {
     const own = kept?.texts.get(one);
-    return own ? adds(says(one), own) : !hints.includes(says(one));
+    return own?.size ? own.has(says(one)) : texts.includes(says(one));
   };
-  // A label ties its field to an error text when the submit added words to it.
-  // One that is new, or was only seen on a marked field, is compared with the
-  // labels of the field that had the same id or name.
-  const grew = (el: Element, label: Element): boolean => {
-    const text = says(label);
-    const own = kept?.texts.get(label);
-    const shown = [...(own ?? [])].filter((one) => one !== "");
-    if (shown.length > 0) return adds(text, shown);
-    const id = el.id;
-    const name = nameOf(el);
-    const mine = labels
-      .filter((one) =>
-        id === "" && name === ""
-          ? one.id === "" && one.name === "" && text.startsWith(one.text)
-          : (id !== "" && one.id === id) || (name !== "" && one.name === name),
-      )
-      .map((one) => one.text)
-      .filter((one) => one !== "");
-    return mine.length > 0 && adds(text, mine);
-  };
+  const isError = (one: Element): boolean => doubts.includes(says(one)) || !wasThere(one, hints);
+  const grew = (label: Element): boolean => says(label) !== "" && !wasThere(label, labels);
 
   // The form that was submitted. The browser's own word on a field counts in
   // that form, and only for a field that was there at the press: one that is
@@ -261,7 +235,7 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
     const texts = tiedTo(el).filter((one) => says(one) !== "");
-    const fresh = texts.some(isError) || labelsOf(el).some((label) => grew(el, label));
+    const fresh = texts.some(isError) || labelsOf(el).some(grew);
     state.fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
