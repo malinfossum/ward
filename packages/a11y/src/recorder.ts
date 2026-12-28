@@ -84,8 +84,9 @@ export interface PageRecorder {
   formOf(el: Element): Element | null;
   // The form that was submitted since the mark: the one of the last press or
   // submit event, whichever came last, null when a press was in none. When
-  // that names no form it is the one of the last field the browser refused,
-  // and with no press or submit the form of the last element with focus.
+  // that names no form, or one that is gone from view, it is the one of the
+  // last field the browser refused after it, and with no press, submit or
+  // refusal the form of the last element with focus.
   formSince(after: number): Element | null;
   // Runs before each press a person makes, ahead of the page's own handlers:
   // the pointer, Enter or the space bar. And with the element that got focus,
@@ -635,14 +636,19 @@ function pageRecorder(): PageRecorder {
   let lastFocus: Event | null = null;
   // The form of each press and submit, in order, and of each field the browser
   // refused. A page may ask the browser about a field at any time, so that one
-  // counts last.
+  // counts last, and only when it came after the last press or submit: `acts`
+  // is how many there were.
   const acts: { seq: number; form: Element | null }[] = [];
-  const refusals: typeof acts = [];
+  const refusals: { seq: number; form: Element | null; acts: number }[] = [];
+  // A press takes focus from a field before its click. What the page asks about
+  // that field then is no answer to the press.
+  let leaving = false;
   let atPress = (_focused?: Element): void => {};
   function onInput(event: Event): void {
     if (!event.isTrusted) return;
     const again = event === lastInput;
     lastInput = event;
+    leaving = false;
     if (!again) {
       inputs.push(seq);
       pressed = [];
@@ -666,7 +672,12 @@ function pageRecorder(): PageRecorder {
   }
   function onInvalid(event: Event): void {
     const [el] = event.composedPath();
-    if (el instanceof Element) refusals.push({ seq, form: formOf(el) });
+    if (el instanceof Element && !leaving) {
+      refusals.push({ seq, form: formOf(el), acts: acts.length });
+    }
+  }
+  function onLeave(): void {
+    if (pressed.length > 0) leaving = true;
   }
   function onFocus(event: Event): void {
     const [el] = event.composedPath();
@@ -683,6 +694,9 @@ function pageRecorder(): PageRecorder {
     from.addEventListener("focus", onFocus, true);
     from.addEventListener("submit", onSubmit, true);
     from.addEventListener("invalid", onInvalid, true);
+    // A field that changed says so right before it loses focus.
+    from.addEventListener("change", onLeave, true);
+    from.addEventListener("blur", onLeave, true);
   }
   hear(window);
   // The browser moves focus while the button is down. Focus a click handler
@@ -691,6 +705,7 @@ function pageRecorder(): PageRecorder {
     "mouseup",
     () => {
       pressed = [];
+      leaving = false;
     },
     true,
   );
@@ -848,10 +863,16 @@ function pageRecorder(): PageRecorder {
     textOf: (el) => textOf(el),
     formOf,
     formSince: (after) => {
-      const last = (from: typeof acts) => from.findLast((one) => one.seq >= after);
-      const act = last(acts);
-      if (act?.form) return act.form;
-      const refused = last(refusals);
+      const act = acts.findLast((one) => one.seq >= after);
+      const refused = refusals.findLast(
+        (one) => one.seq >= after && (!act || one.acts === acts.length),
+      );
+      // The button of a dialog may have the page check the form behind it. A
+      // form that was refused is there to be corrected, so one that is gone
+      // from view gives way. Its box may be display: contents.
+      const inView = (form: Element): boolean =>
+        [form, ...form.querySelectorAll("*")].some((el) => el.checkVisibility());
+      if (act?.form && (!refused || inView(act.form))) return act.form;
       if (act || refused) return refused?.form ?? null;
       return focused.findLast((one) => one.seq > after && one.form !== null)?.form ?? null;
     },

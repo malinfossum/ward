@@ -33,9 +33,9 @@ interface Before {
 }
 
 declare global {
-  // The same for what the page keeps. It is read when the helper starts and
-  // again right before each press, so what a scenario opens or fills on the way
-  // is no part of the submit.
+  // The same for what the page keeps. It is read when the helper starts, for a
+  // field as it gets focus and for all of them right before each press, so what
+  // a scenario opens or fills on the way is no part of the submit.
   var __wardA11yForm:
     | {
         before: Before;
@@ -189,7 +189,8 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     form !== null &&
     recorder.formOf(el) === form &&
     (kept?.fields.has(el) ?? false) &&
-    el.matches(":invalid");
+    // A fieldset or a form is :invalid when a field in it is.
+    el.matches(":invalid:not(fieldset, form)");
 
   // Where an in-page link leads. A hash that is no valid address leads nowhere.
   const targetOf = (link: Element): Element | null => {
@@ -204,9 +205,14 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
       return null;
     }
   };
+  // A link to the form, or to the part of the page that holds it, is a way
+  // around the page and points at no field.
+  const PAGE = 'form, main, [role="main"], body, html';
+  const holdsForm = (target: Element): boolean =>
+    target.matches(PAGE) || target.querySelector(PAGE) !== null;
   const leadsTo = (link: Element, field: Element): boolean => {
     const target = targetOf(link);
-    if (!target) return false;
+    if (!target || holdsForm(target)) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
     return parts(field).some(
       (one) => one === target || one === label || recorder.holds(target, one),

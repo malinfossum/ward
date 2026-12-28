@@ -618,11 +618,13 @@ when the dialog opened, since on another control it may close a tooltip first.
 
 **Fields with an error** are those with `aria-invalid`, those the browser calls `:invalid` in the
 form that was submitted, and those the summary links to. The form is the one of the last press or
-`submit` event. When that press was outside every form, an `invalid` event may still name one. For a
-field that is drawn anew by the submit, or that comes with a new page, only marks and links tell: it
+`submit` event. When that press was outside every form, or its form is gone from view as with a dialog
+that closed, an `invalid` event after it may still name one. One that comes as the press takes focus
+from a field does not. For a field that is drawn anew by the submit, or that comes with a new page, only marks and links tell: it
 may have lost its value, as a password does, and that is no error. A group of radio buttons is one
 field. A native field that a library keeps hidden behind its own control is judged as that control.
-A link to a box around several fields links them all and does not say which one is wrong.
+A link to a box around several fields links them all and does not say which one is wrong. A link
+to the form, or to a part of the page that holds it, is a skip link and points at no field.
 
 **Hint or error text.** A text that says what it said the first time its field could be seen,
 numbers aside, is a hint and not the error text (a counter goes from "0 of 20" to "2 of 20"). An

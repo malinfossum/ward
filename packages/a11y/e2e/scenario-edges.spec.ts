@@ -786,6 +786,80 @@ test("form: a field that checks itself as it is left does not name the form", as
   expect([...new Set(found.map((one) => one.target))]).toEqual(["#name", "#go"]);
 });
 
+for (const [how, act] of [
+  ["a click", (page: Page) => page.locator("#go").click()],
+  [
+    "Tab and Enter",
+    async (page: Page) => {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+    },
+  ],
+] as const) {
+  test(`form: a field that checks itself as it is left with ${how} names no form for a button in none`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1>${summary("zip")}${field("zip")}
+      <form><input id="news" aria-label="Nyhetsbrev" required></form>${button}${refuse(wrong("zip"))}
+      <script>at("#news").addEventListener("blur", () => at("#news").checkValidity());</script>`,
+    );
+    await page.locator("#news").focus();
+    expect(await expectFormErrors(page, ctx, () => act(page), soon)).toEqual([]);
+  });
+}
+
+// A dialog with a form of its own, whose button has the page check the main form.
+const ASKS = (after: string): string => `<h1>Skjema</h1>
+  <form id="f"><label>Navn <input id="name" required></label></form>
+  <dialog aria-label="Lagre"><form method="dialog" id="ask"><input id="why" aria-label="Hvorfor" ${after === "" ? "" : "required"}><button id="yes" ${after === "" ? "" : "formnovalidate"}>Ja</button></form></dialog>
+  <script>const at = (css) => document.querySelector(css); at("dialog").showModal();
+    at("#ask").addEventListener("submit", (event) => { ${after} at("#f").reportValidity(); });</script>`;
+
+test("form: a press in the form of a dialog that closes leaves the form the browser refused", async ({
+  page,
+}) => {
+  await show(page, ASKS(""));
+  const found = await expectFormErrors(page, ctx, press(page, "#yes"), soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
+test("form: a press in the form of a dialog that stays open is about that form", async ({
+  page,
+}) => {
+  await show(page, ASKS("event.preventDefault();"));
+  const found = await expectFormErrors(page, ctx, press(page, "#yes"), soon);
+  expect(names(found)).toContain("forms/error-unmarked #why");
+  expect(names(found)).not.toContain("forms/error-unmarked #name");
+});
+
+for (const [what, open, close] of [
+  ["a box around the form", `<div id="content"><form>`, "</form></div>"],
+  ["the main part of the page", `<main id="content">`, "</main>"],
+  ["the form", `<form id="content">`, "</form>"],
+] as const) {
+  test(`form: a skip link to ${what} is no error summary`, async ({ page }) => {
+    await show(
+      page,
+      `<div id="top" tabindex="-1"><a href="#content">Hopp til innhold</a></div><h1>Skjema</h1>
+      ${open}${field("zip")}${field("city")}${button}${close}${onGo(`${wrong("zip")}; at("#top").focus();`)}`,
+    );
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found)).toEqual(["forms/error-summary #top"]);
+  });
+}
+
+test("form: a group that says it is right is no field with an error", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form novalidate>${summary("zip")}
+    <fieldset aria-invalid="false"><legend>Adresse</legend>${field("zip", "required")}${field("city")}</fieldset>
+    ${button}</form>${refuse(wrong("zip"))}`,
+  );
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
 test("form: a hidden form a script opens and submits is judged", async ({ page }) => {
   await show(
     page,
