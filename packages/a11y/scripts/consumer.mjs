@@ -117,8 +117,9 @@ async function runParts(npmCli, variant, args, base, env) {
     const shard = `${part}/${variant.parts}`;
     const result = run(args, { cwd: base, env: { ...env, WARD_A11Y_SHARD: shard } });
     stdout += `${result.stdout}\n${result.stderr}\n`;
-    // A part whose tests failed ends the variant: none of these seeds a finding.
-    if (result.status !== 0) return { ...result, stdout, stderr: `part ${shard} failed` };
+    // A part whose tests failed ends the variant, unless it seeds a finding.
+    if (result.status !== 0 && !variant.redParts)
+      return { ...result, stdout, stderr: `part ${shard} failed` };
     if (part !== variant.lostPart) cpSync(records, kept, { recursive: true });
   }
   rmSync(records, { recursive: true, force: true });

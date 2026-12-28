@@ -419,16 +419,20 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   );
 });
 
-test("a bump of what builds or ships in the package waits for me", () => {
+// The pins in packages/a11y/test/pack.test.ts hold such a bump until I have read
+// it. In the minor-and-patch group it would hold every other bump there too.
+test("a bump of what builds or ships in the package is not in the group that merges alone", () => {
   const config = readFileSync(".github/dependabot.yml", "utf8");
-  const group = config.match(/ {6}runtime:\r?\n {8}patterns: (\[.+\])/);
-  assert.ok(group, "no runtime group for packages/a11y");
+  const patterns = ["runtime", "compiler"].flatMap((name) => {
+    const group = config.match(new RegExp(` {6}${name}:\\r?\\n {8}patterns: (\\[.+\\])`));
+    assert.ok(group, `no ${name} group for packages/a11y`);
+    return JSON.parse(group[1]);
+  });
   const pkg = JSON.parse(readFileSync("packages/a11y/package.json", "utf8"));
-  const patterns = JSON.parse(group[1]);
   for (const name of [...Object.keys(pkg.dependencies), "typescript"]) {
     assert.ok(
       patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : p === name)),
-      `${name} would auto-merge`,
+      `${name} would hold the minor-and-patch group back`,
     );
   }
 });

@@ -28,12 +28,12 @@ const record = (where: string, title: string): RunRecord => ({
   repeat: 0,
 });
 
-function merge(fill: (dir: string) => void) {
+function merge(fill: (dir: string) => void, ci = "1") {
   const dir = mkdtempSync(join(tmpdir(), "ward-merge-"));
   try {
     fill(dir);
     const summary = join(dir, "summary.md");
-    const env = { ...process.env, CI: "1", GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: summary };
+    const env = { ...process.env, CI: ci, GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: summary };
     const result = spawnSync(process.execPath, [join(packageRoot, "src", "merge.ts")], {
       cwd: dir,
       encoding: "utf8",
@@ -89,6 +89,45 @@ test("a test whose worker died makes the merge red", () => {
   });
   assert.equal(status, 1, output);
   assert.match(output, /1 test failed in its own part/);
+});
+
+test("a test the suite file hid is blamed on the suite file, not on its part", () => {
+  const { status, output } = merge((dir) => {
+    const { status: _, ...unguarded } = record("/", "Forside");
+    writeRecord(dir, { ...unguarded, guarded: false });
+    writeRecord(dir, { ...record("/about", "Om"), status: "failed", expectedStatus: "failed" });
+    part(dir, 1);
+    part(dir, 2);
+  });
+  assert.equal(status, 1, output);
+  assert.match(output, /1 route test ran outside the package's test/);
+  assert.match(output, /1 route test ran marked as expected to fail/);
+  assert.doesNotMatch(output, /failed in/);
+});
+
+test("a merge judges the whole run without CI set too, and keeps the records", () => {
+  const { status, output, kept } = merge((dir) => {
+    writeRecord(dir, record("/", "Forside"));
+    part(dir, 1);
+    part(dir, 2);
+  }, "");
+  assert.equal(status, 1, output);
+  assert.match(output, /This run is incomplete: 1 of 2 route tests ran/);
+  assert.equal(kept, true);
+});
+
+test("a record that was cut off is named, and the merge is red without a stack trace", () => {
+  const { status, output, summary, kept } = merge((dir) => {
+    writeRecord(dir, record("/", "Forside"));
+    part(dir, 1);
+    part(dir, 2);
+    writeFileSync(join(dir, "a11y-results", ".run", "cut.json"), '{"project":"dark');
+  });
+  assert.equal(status, 1, output);
+  assert.match(output, /The file cut\.json in a11y-results\/\.run\/ is cut off/);
+  assert.doesNotMatch(output, /SyntaxError|at JSON\.parse/);
+  assert.match(summary, /The merged run failed/);
+  assert.equal(kept, true);
 });
 
 test("a red merge says so in the job summary and keeps the records", () => {

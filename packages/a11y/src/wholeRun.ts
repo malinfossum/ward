@@ -56,9 +56,16 @@ const firstOf = (runs: RunRecord[]): string => {
 };
 
 // A run in one piece fails by its own tests. The merge ran none, so it reads
-// their status from the records. No status means the worker died.
+// their status from the records. No status means the worker died. A test that
+// passed in its part because the suite file told it to fail, or that ran
+// outside the package's test, is guardErrors's to report. A test that fails
+// after the guard wrote its status (an afterAll hook, a page that will not
+// close) is red in its own part only.
 export function failedTests(records: RunRecord[]): string[] {
-  const failed = records.filter((run) => run.status !== "passed" && run.status !== "skipped");
+  const failed = records.filter(
+    ({ guarded, status, expectedStatus }) =>
+      guarded && (status === undefined || !["passed", "skipped", expectedStatus].includes(status)),
+  );
   if (failed.length === 0) return [];
   const where = failed.length === 1 ? "its own part" : "their own parts";
   return [

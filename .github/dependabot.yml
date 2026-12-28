@@ -32,9 +32,12 @@ updates:
     groups:
       # What ships in the package, and the compiler that writes dist/. Such a
       # bump stays red until I have read it, moved the pins in test/pack.test.ts
-      # and run npm run docs on its branch.
+      # and run npm run docs on its branch. The compiler is on its own, so a
+      # TypeScript major never holds an axe fix back.
       runtime:
-        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs", "typescript"]
+        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs"]
+      compiler:
+        patterns: ["typescript"]
       npm-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]

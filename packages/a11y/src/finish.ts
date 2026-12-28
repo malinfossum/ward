@@ -2,7 +2,7 @@ import { checkBaseline, utcDay } from "./baseline.ts";
 import { type ExpectedRoute, isCI } from "./options.ts";
 import { readBaselineText, readRecords } from "./records.ts";
 import { annotate } from "./report.ts";
-import { wholeRun } from "./wholeRun.ts";
+import { failedTests, wholeRun } from "./wholeRun.ts";
 
 // Each line gets its own annotation on GitHub, since the reporter only knows
 // what the tests attached.
@@ -14,18 +14,21 @@ export function failureText(heading: string, lines: string[]): string {
 }
 
 // The checks that need every record, for a run in one piece (the teardown)
-// and for one in parts (the merge, which adds the tests that failed there).
+// and for one in parts (the merge). The merge adds the tests that failed in
+// their parts, and it holds the run to CI's rules on my machine too: whoever
+// merges wants the whole run judged, and a green merge removes the records.
 // Null when nothing is wrong.
 export function finishRun(
   configDir: string,
   expected: ExpectedRoute[],
   filters: string[],
-  failedBefore: string[] = [],
+  merged = false,
 ): string | null {
   const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
   const records = readRecords(configDir);
-  const { errors: found, notes } = wholeRun({ expected, records, entries, ci: isCI(), filters });
-  const errors = [...failedBefore, ...found];
+  const ci = merged || isCI();
+  const { errors: found, notes } = wholeRun({ expected, records, entries, ci, filters });
+  const errors = [...(merged ? failedTests(records) : []), ...found];
   for (const note of notes) console.log(note);
   return errors.length > 0 ? failureText("ward-a11y whole-run checks failed", errors) : null;
 }

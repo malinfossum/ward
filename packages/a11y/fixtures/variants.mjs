@@ -1181,6 +1181,23 @@ test("no page yet", async ({ a11y }) => {
     output: [/whole-run checks failed/, /matches no finding/],
   },
   {
+    // The finding sits in one part, and the merge reads it from that record.
+    name: "parts-failed",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "site/about/index.html": SKIPPED_LEVEL,
+    },
+    redParts: true,
+    env: { CI: "1" },
+    exit: 1,
+    output: [
+      /1 test failed in its own part\. The first is \/about in dark-nb\./,
+      /whole-run checks failed/,
+    ],
+    absent: [/parts merged/, /This run is incomplete/],
+  },
+  {
     name: "parts-lost",
     parts: 2,
     files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },

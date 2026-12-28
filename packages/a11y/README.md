@@ -67,7 +67,7 @@ Then:
 
 A route has 120 s. Nothing is retried. With `CI` set, a filtered run fails, since it checked only a part.
 
-A long run can be split across machines. In a repo that uses Ward's workflow, that is the input `a11y-parts`. Elsewhere, set `WARD_A11Y_SHARD=1/4` to `4/4` on four machines, and gather the files from each one's `a11y-results/.run/` in that same folder on one machine, with the repo checked out and `npm ci` run. Empty the folder first, or an old file can stand in for a part that was lost. Then run `npm exec --no -- ward-a11y-merge` beside the config. The folder is hidden, so an upload must be told to include hidden files. The pipeline passes only when every part and the merge do.
+A long run can be split across machines. In a repo that uses Ward's workflow, that is the input `a11y-parts`. Elsewhere, set `WARD_A11Y_SHARD=1/4` to `4/4` on four machines, and gather the files from each one's `a11y-results/.run/` in that same folder on one machine, with the repo checked out and `npm ci` run. Empty the folder first, or an old file can stand in for a part that was lost. Then run `npm exec --no -- ward-a11y-merge` beside the config. A green merge removes the files, and a red one keeps them. The folder is hidden, so an upload must be told to include hidden files. The pipeline passes only when every part and the merge do.
 
 ---
 

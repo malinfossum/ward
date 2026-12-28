@@ -33,7 +33,8 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: Scenario }>({
       const at = leaveGuard(testInfo.testId);
       if (at) {
         updateRecord(at, {
-          status: testInfo.status,
+          // The guard throws below, after this is written.
+          status: misuse ? "failed" : testInfo.status,
           expectedStatus: testInfo.expectedStatus,
           retry: testInfo.retry,
         });

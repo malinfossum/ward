@@ -27,9 +27,11 @@ The caller template pins Ward's `codeql` and `automerge` jobs to the commit of a
 
 ## Publishing the accessibility package
 
+These steps are for every version after the first. The first one goes out from my machine, as [the design spec](specs/2026-12-01-a11y-package-design.md#release) says.
+
 1. Merge the new version in `packages/a11y/package.json` to `main`.
 2. Start it with `gh workflow run publish-a11y.yml --ref main`. It runs the whole contract, packs the tarball and stages the version on npm.
-3. On npmjs.com, compare the staged version's shasum with the one in the run's summary, then approve it with 2FA. Nothing is public before that.
+3. On npmjs.com, compare the staged version's shasum with the one in the run's summary and read its file list, then approve it with 2FA. Nothing is public before that.
 
 ## Folder layout
 
