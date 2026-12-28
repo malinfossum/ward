@@ -48,6 +48,10 @@ test("package.json says MIT, ships dist only and has Playwright as its one peer"
   assert.equal(pkg.dependencies?.["@playwright/test"], undefined);
   assert.match(pkg.devDependencies["@playwright/test"], /^\d+\.\d+\.\d+$/);
   assert.equal(pkg.type, "module");
+  assert.equal("private" in pkg, false);
+  assert.deepEqual(pkg.publishConfig, { access: "public" });
+  // Trusted publishing compares this with the repo that asks.
+  assert.equal(pkg.repository.url, "git+https://github.com/malinfossum/ward.git");
 });
 
 test("every dependency is pinned to an exact version", () => {

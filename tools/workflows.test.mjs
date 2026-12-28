@@ -435,3 +435,28 @@ test("the list of parts matches the count for every count the contract allows", 
   }
   assert.equal(Object.keys(table).length, 8);
 });
+
+test("only the stage job of publish-a11y.yml can ask for an identity, and it runs no code of mine", () => {
+  const publish = join(".github/workflows", "publish-a11y.yml");
+  for (const file of workflows) {
+    for (const job of jobsOf(file)) {
+      const may = file === publish && job.name === "stage";
+      assert.equal(/id-token: write/.test(job.body), may, `${file}: job ${job.name}`);
+    }
+  }
+  const text = readWorkflow(publish);
+  assert.match(text, /^on:\r?\n {2}workflow_dispatch:\r?\n\r?\n/m);
+  assert.doesNotMatch(text, /^\s+cache: |secrets\./m);
+  const stage = jobsOf(publish).find((job) => job.name === "stage").body;
+  assert.match(stage, /environment: npm-stage/);
+  assert.match(stage, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(stage, /npm stage publish \.\/tarball\/\*\.tgz --access public --ignore-scripts/);
+  assert.doesNotMatch(stage, /actions\/checkout|npm (ci|install|exec|run)|npx/);
+  assert.match(stage, /needs: pack\n/);
+  // The tarball is made where no test tool and no install script has run.
+  const pack = jobsOf(publish).find((job) => job.name === "pack").body;
+  assert.match(pack, /needs: contract\n/);
+  assert.match(pack, /npm ci --ignore-scripts\n/);
+  assert.match(pack, /npm pack --ignore-scripts /);
+  assert.doesNotMatch(pack, /node-contract|npm (test|exec)|npx/);
+});
