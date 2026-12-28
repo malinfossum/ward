@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md` (Reporting, Changes to Ward's core, Release, Testing the package, Docs, Not proven yet). Sharding is not in the spec: I decided it on 14.12.2026 (Varde's full run is sharded, never sampled) and 28.12.2026 (it lives in Ward's `ci.yml`). Task 5 adds it to the spec.
 
-**State:** Every task is written. Tasks 8 to 10 ran green as trial files on 28.12.2026, no code from the other tasks has run. Self-review and stress test are not done. Not ready to build.
+**State:** Every task is written. Tasks 8 to 10 ran green as trial files on 28.12.2026, no code from the other tasks has run. Self-reviewed by reading on 28.12.2026. The stress test is not done, so it is not ready to build.
 
 **Plan 5b, not here:** the `web-react-ts` scaffold and Varde in `strict`, Varde's `build` as the prerendered build, the Playwright bump to Varde's version, `1.0.0`.
 
@@ -494,7 +494,7 @@ const failure =
     ? failureText("ward-a11y cannot merge the run", problems)
     : finishRun(configDir, expected, filters);
 if (failure === null) {
-  console.log(`ward-a11y: ${plural(parts.length, "part")} merged, and the whole run is complete.`);
+  console.log(`ward-a11y: ${plural(parts.length, "part")} merged.`);
 } else {
   console.error(failure);
   process.exitCode = 1;
@@ -510,7 +510,7 @@ In `src/config.ts` import `shardFrom` from `./shards.ts`, add `const shard = sha
     ...(shard ? { shard } : {}),
 ```
 
-In `package.json` after `"exports"`: `"bin": { "ward-a11y-merge": "dist/merge.js" },`.
+In `package.json` after `"exports"`: `"bin": { "ward-a11y-merge": "dist/merge.js" },`. The lockfile repeats `bin`, so run `npm install --package-lock-only --ignore-scripts` and check that nothing else in it changed.
 
 - [ ] **Step 7: Run everything quick**
 
@@ -520,7 +520,7 @@ Expected: all pass, the pack test included.
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src test package.json
+git add src test package.json package-lock.json
 git commit -m "Merge the parts of a split run and judge them as one"
 ```
 
@@ -533,13 +533,14 @@ git commit -m "Merge the parts of a split run and judge them as one"
 - Consumes: the `ward-a11y-merge` command, `WARD_A11Y_SHARD`.
 - Produces: variant fields `parts: number` and `lostPart?: number`.
 
-- [ ] **Step 1: Add the variants** at the end of `VARIANTS`, using the file's own `baseline()` helper:
+- [ ] **Step 1: Add the variants** at the end of `VARIANTS`, using the file's own `baseline()`, `config()` and `BASE`. They run in one theme: `ward-a11y / node` took 19.5 of its 30 minutes on 28.12.2026, and each of these is a full run.
 
 ```js
   // The run split in two, the way ci.yml's a11y-parts does it. exit is the merge's.
   {
     name: "parts-clean",
     parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
     env: { CI: "1" },
     exit: 0,
     output: [/part 1 of 2/, /part 2 of 2/, /2 parts merged/],
@@ -548,7 +549,10 @@ git commit -m "Merge the parts of a split run and judge them as one"
   {
     name: "parts-stale-entry",
     parts: 2,
-    files: { "a11y-baseline.json": baseline() },
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "a11y-baseline.json": baseline(),
+    },
     env: { CI: "1" },
     exit: 1,
     output: [/whole-run checks failed/, /matches no finding/],
@@ -556,6 +560,7 @@ git commit -m "Merge the parts of a split run and judge them as one"
   {
     name: "parts-lost",
     parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
     lostPart: 2,
     env: { CI: "1" },
     exit: 1,
@@ -791,6 +796,7 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   assert.match(records, /include-hidden-files: true/);
   assert.match(records, /overwrite: true/);
   assert.doesNotMatch(records, /continue-on-error/);
+  assert.match(records, /retention-days: 14/);
   // A folder name never holds a dot here, so web.* cannot match web-2.1.
   assert.match(records, /name: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\$\{\{ matrix\.part \}\}/);
   const merge = jobs.find((job) => job.name === "a11y-merge").body;
@@ -906,7 +912,8 @@ After the `node` job:
           include-hidden-files: true
           if-no-files-found: ignore
           overwrite: true
-          retention-days: 1
+          # A failed job can be re-run days later, and it needs every part's records.
+          retention-days: 14
 
   # Stale baseline entries, duplicate titles and coverage need every part.
   a11y-merge:
@@ -964,7 +971,7 @@ After the `node` job:
 In `docs/modules.md`, after the `a11y` paragraph:
 
 ```markdown
-`a11y-parts` splits `test:a11y` across up to 8 machines, for a site whose run does not fit in one 30 minute job. It needs `@malinfossum/ward-a11y`. The `node` job then runs everything else, each part builds the site and runs its share, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it.
+`a11y-parts` splits `test:a11y` across up to 8 machines, for a site whose run does not fit in one 30 minute job. It needs `@malinfossum/ward-a11y`. The `node` job then runs everything else, each part builds the site and runs its share, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it. Two callers in one workflow that both split need two folders whose names differ in more than a slash or a sign, since the records are named after the folder.
 ```
 
 In the spec, at the end of "The baseline file", a `## Runs in parts` section that says the same, plus: a part is set by `WARD_A11Y_SHARD`, never by `--shard` (still a filter, still an error in CI); a part reports its own findings and leaves the whole-run checks to `ward-a11y-merge`; a part that left no records fails the merge.
@@ -1150,7 +1157,11 @@ test("the a11y group comes before the catch-all and takes majors, so Playwright 
 });
 
 test("Ward's own Dependabot config covers the accessibility package", () => {
-  assert.match(read(".github/dependabot.yml"), /directory: \/packages\/a11y\r?\n/);
+  const block = read(".github/dependabot.yml").split(/directory: \/packages\/a11y\r?\n/)[1];
+  assert.ok(block, "no block for /packages/a11y");
+  // The group of what ships comes first, or the catch-all takes its bumps.
+  assert.ok(block.indexOf("runtime:") > 0);
+  assert.ok(block.indexOf("runtime:") < block.indexOf("npm-minor-patch:"));
 });
 ```
 
@@ -1186,10 +1197,16 @@ Append to `.github/dependabot.yml`:
     cooldown:
       semver-major-days: 21
     groups:
+      # What ships in the package. Such a bump stays red until I have read it,
+      # moved the pins in test/pack.test.ts and run npm run docs on its branch.
+      runtime:
+        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs"]
       npm-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
 ```
+
+The stop is on purpose and not new: `test/pack.test.ts` already holds the four dependencies to their exact versions, and an axe bump that adds a rule is a major for the package. Their own group keeps that red PR from holding back Biome, TypeScript and Playwright, and it moves the two axe packages together.
 
 - [ ] **Step 3: Confirm the required check is really there**
 
@@ -2331,7 +2348,7 @@ In `ward.yml` after `ward-a11y`:
 
 Add `/fixtures/node-a11y-parts` to `.github/dependabot.yml` as its own npm block with the `a11y` group from the template.
 
-- [ ] **Step 3: Prove the red path once, on the branch.** Push a commit with a stale entry in the fixture's `a11y-baseline.json`. Expected: both parts green, `a11y-merge` red with "matches no finding", `ward-a11y-parts / gate` red. Then re-run only the failed jobs: `a11y-merge` finds the records again. Drop the commit.
+- [ ] **Step 3: Prove the red path once, on the branch.** Push a commit with a stale entry in the fixture's `a11y-baseline.json`. Expected: both parts green, `a11y-merge` red with "matches no finding", `ward-a11y-parts / gate` red. Then re-run only the failed jobs: `a11y-merge` finds the records again. Then re-run part 1 alone (`gh run rerun --job <id>`): its upload replaces the old records instead of failing on the name, and the merge runs after it. Drop the commit.
 - [ ] **Step 4:** Docs: the README's node row and `docs/development.md` say the package is on npm, `docs/project-note.md` no longer says it is what I build next. Version `0.1.1` in `packages/a11y`.
 - [ ] **Step 5:** `/code-review xhigh`, PR, green, merge on my yes. Add `ward-a11y-parts / gate` to the required checks on Ward's `main`.
 - [ ] **Step 6 (me):** the trusted publisher, stage only, then dispatch within two days:
