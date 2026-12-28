@@ -20,7 +20,7 @@ The idea was one public repo that holds the whole standard. Every repo, scaffold
 
 I open a pull request in one of my repos. Its caller, `.github/workflows/ward.yml`, calls `ci.yml@v1` in Ward with the folders that hold each stack. Ward starts one job per module. The identity module checks that every commit is mine or Dependabot's and carries no AI attribution. The node module runs the `lint`, `typecheck`, `test` and `build` scripts the repo defines, and fails if lint changes a tracked file. The dotnet module builds with warnings as errors, checks formatting, runs the tests and looks for pending EF Core migrations. The PowerShell module runs Pester 5. CodeQL runs beside them through the caller's own `codeql` job.
 
-At the end, the `gate` job reads every module's result. A failed or cancelled module fails the gate, and a module the repo doesn't use is skipped. The ruleset on `main` requires `ward / gate`, so the merge button stays locked until it is green.
+At the end, the `gate` job reads every module's result. A failed or canceled module fails the gate, and a module the repo doesn't use is skipped. The ruleset on `main` requires `ward / gate`, so the merge button stays locked until it is green.
 
 If the pull request is a Dependabot bump, a second workflow decides whether it may merge on its own. Patch and minor updates, majors of development dependencies and Ward bumps to a release tag merge when every check is green. Third-party actions and runtime-bound .NET packages wait for me.
 
