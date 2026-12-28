@@ -89,9 +89,8 @@ export interface PageRecorder {
   // refusal the form of the last element with focus.
   formSince(after: number): Element | null;
   // Runs before each press a person makes, ahead of the page's own handlers:
-  // the pointer, Enter or the space bar. And with the element that got focus,
-  // each time one does. One at a time.
-  beforePress(run: (focused?: Element) => void): void;
+  // the pointer, Enter or the space bar. One at a time.
+  beforePress(run: () => void): void;
   // The text a screen reader gets from an element: no hidden parts, and a space
   // between blocks.
   textOf(el: Element): string;
@@ -643,7 +642,7 @@ function pageRecorder(): PageRecorder {
   // A press takes focus from a field before its click. What the page asks about
   // that field then is no answer to the press.
   let leaving = false;
-  let atPress = (_focused?: Element): void => {};
+  let atPress = (): void => {};
   function onInput(event: Event): void {
     if (!event.isTrusted) return;
     const again = event === lastInput;
@@ -685,7 +684,6 @@ function pageRecorder(): PageRecorder {
     if (event === lastFocus) focused.pop();
     else seq++;
     lastFocus = event;
-    atPress(el);
     focused.push({ seq, el, form: formOf(el), held: false, clicked: pressed.includes(el) });
   }
   function hear(from: Window | ShadowRoot): void {

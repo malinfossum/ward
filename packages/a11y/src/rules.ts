@@ -113,7 +113,7 @@ export const RULES = {
   "forms/error-unmarked": { label: "house", title: "A field with an error has aria-invalid" },
   "forms/error-unlinked": {
     label: "house",
-    title: "A field with an error is tied to its error text",
+    title: "A field with an error is tied to a text",
   },
   "forms/error-summary": {
     label: "house",

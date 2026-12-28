@@ -586,7 +586,7 @@ it before the scenario's first load, as the route tests do.
 | `expectAnnouncement(text, action, options?)` | the action announces `text`, see the rules below |
 | `expectNoAnnouncement(action)` | nothing is announced; a change that is not a status message (content the user expanded, a toggled state) needs no announcement |
 | `expectRouteChange(action, options?)` | the URL changes and focus lands on the new page's `h1`, never on a container |
-| `expectFormErrors(submit, options?)` | each invalid field is marked and tied to its error text, and focus lands on an error summary that links to each field |
+| `expectFormErrors(submit, options?)` | each invalid field is marked and tied to a text, and focus lands on an error summary that links to each field |
 
 `options.timeout` is how long a helper waits for the result, 5 s by default.
 
@@ -626,18 +626,17 @@ field. A native field that a library keeps hidden behind its own control is judg
 A link to a box around several fields links them all and does not say which one is wrong. A link
 to the form, or to a part of the page that holds it, is a skip link and points at no field.
 
-**Hint or error text.** A text that says what it said the first time its field could be seen,
-numbers aside, is a hint and not the error text (a counter goes from "0 of 20" to "2 of 20"). An
-element that is new is compared with what all of them said. A label, `aria-labelledby` included, is
-judged the same way. The fields are read when the helper starts, when one gets focus and right
-before each press, so what the scenario opens or fills on the way is no part of the submit.
+**Tied to a text.** A field is tied when `aria-describedby` or `aria-errormessage` points at a text a
+person can see. Whether that text is a hint or the error is not told apart, since the two look the
+same in the page. So a field that is tied to its hint alone passes.
 
-`forms/error-unlinked` needs that proof, and in doubt the helper says nothing, since a false alarm
-stops a repo that is right. So it does not see a missing error text when a new field has a new label
-or a new hint, when a hint or a label changed in another way, or when the field was marked from the
-start and is drawn anew or shares its hint. One case goes the other way: a label that held the error
-text from the start looks like any plain label, so a second submit with the same error in it is
-reported.
+An error text may also stand in the label, `aria-labelledby` included. The helper notes the whole
+label of every field once, when it starts, numbers aside (a counter goes from "0 of 20" to "2 of
+20"). After the submit a label counts as the error text when no field had that whole label then. In
+doubt the helper says nothing, since a false alarm stops a repo that is right. So it does not see a
+missing error text when a label changed in another way, or when the field was new or hidden at the
+start. One case goes the other way: a label that held the error text from the start looks like any
+plain label, so a second submit with the same error in it is reported.
 
 The dialog scan is scoped to the dialog because axe's page-level rules fire on the inert background.
 The dialog rules (`dialog/focus-in`, `dialog/focus-escapes`, `dialog/escape`, `dialog/focus-return`)

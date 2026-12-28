@@ -256,15 +256,15 @@ const FORMS: [what: string, body: string, found: string[]][] = [
     ["forms/error-unmarked #zip", "forms/error-unlinked #zip"],
   ],
   [
-    "a counter that counts is not the error text",
-    `<form>${summary("name")}<label for="name">Navn</label> <input id="name" aria-describedby="count">
-      <span id="count">0 av 20</span> <span id="name-error"></span>${button}</form>${refuse(`at("#name").value = "ab"; at("#count").textContent = "2 av 20"; ${wrong("name")}`)}`,
+    "a counter that counts in the label is not the error text",
+    `<form>${summary("name")}<label for="name">Navn <span id="count">0 av 20</span></label> <input id="name">
+      <span id="name-error"></span>${button}</form>${refuse(`at("#name").value = "ab"; at("#count").textContent = "2 av 20"; ${wrong("name")}`)}`,
     ["forms/error-unlinked #name"],
   ],
   [
-    "a field with the same name in another form does not lend its hint",
-    `<form>${summary("first")}<div id="first"><label>E-post <input name="email" aria-describedby="hint"></label></div>
-      <span id="hint">Som navn@eksempel.no</span>${button}</form>
+    "a field with the same name in another form does not lend its label",
+    `<form>${summary("first")}<div id="first"><label>E-post <input name="email"></label></div>
+      ${button}</form>
       <form><label>Nyhetsbrev <input name="email"></label></form>${refuse(`at("input").setAttribute("aria-invalid", "true")`)}`,
     ["forms/error-unlinked #first > label > input"],
   ],
@@ -366,43 +366,47 @@ test("form: a submit button that is a div belongs to the form around it", async 
   expect(names(found)).toContain("forms/error-unmarked #name");
 });
 
-// The hint of a field is not its error text, whatever the submit adds or draws.
+// The label a field had is not its error text, whatever the submit adds or draws.
 const redraw = (more = ""): string =>
   `at("form").innerHTML = ${more ? `'${more}' + ` : ""}at("form").innerHTML;`;
 for (const [what, html, script] of [
   [
     "a hidden field put in above",
-    `<input aria-describedby="hint">`,
+    `<input aria-labelledby="l">`,
     `at("form").insertAdjacentHTML("afterbegin", '<input type="hidden" name="token">');`,
   ],
-  ["a field drawn again", `<input name="zip" aria-describedby="hint">`, redraw()],
+  ["a field drawn again", `<input name="zip" aria-labelledby="l">`, redraw()],
   [
     "a field with no name drawn again below a box",
-    `<input aria-describedby="hint">`,
+    `<input aria-labelledby="l">`,
     redraw("<div>Skjemaet har feil</div>"),
   ],
   [
     "a drawn control with a name drawn again",
-    `<button type="button" role="combobox" aria-expanded="false" name="city" aria-describedby="hint">Velg</button>`,
+    `<button type="button" role="combobox" aria-expanded="false" name="city" aria-labelledby="l">Velg</button>`,
     redraw(),
   ],
   [
+    "a drawn control that gets its first mark",
+    `<button type="button" role="combobox" aria-expanded="false" id="drawn">Velg</button>`,
+    "",
+  ],
+  [
     "an editor that had no mark before",
-    `<div role="textbox" contenteditable="true" aria-label="Felt" aria-describedby="hint"></div>`,
+    `<div role="textbox" contenteditable="true" aria-labelledby="l"></div>`,
     "",
   ],
   [
     "a group that had no mark before",
-    `<fieldset aria-describedby="hint"><label><input type="checkbox"> Mandag</label></fieldset>`,
+    `<fieldset aria-labelledby="l"><label><input type="checkbox"> Mandag</label></fieldset>`,
     "",
   ],
-  ["one of its two hints gone", `<input aria-describedby="hint more">`, `at("#more").remove();`],
 ] as const) {
-  test(`form: a hint is no error text, with ${what}`, async ({ page }) => {
+  test(`form: a plain label is no error text, with ${what}`, async ({ page }) => {
     await show(
       page,
       `<h1>Skjema</h1>${summary("zip-box")}<form><div id="zip-box">${html}</div></form>
-      <span id="hint">Fire siffer</span> <span id="more">Uten mellomrom</span>${button}${refuse(
+      <label id="l" for="drawn">Postnummer</label>${button}${refuse(
         `${script} at("#zip-box > *").setAttribute("aria-invalid", "true")`,
       )}`,
     );
@@ -411,13 +415,13 @@ for (const [what, html, script] of [
   });
 }
 
-test("form: two fields with one id keep a hint each when they are drawn again", async ({
+test("form: two fields with one id keep a label each when they are drawn again", async ({
   page,
 }) => {
   await show(
     page,
-    `<h1>Skjema</h1>${summary("box")}<form><div id="box"><input id="email" aria-describedby="hint"></div></form>
-    <span id="hint">Som navn@eksempel.no</span><input id="email" aria-label="Nyhetsbrev">${button}${refuse(
+    `<h1>Skjema</h1>${summary("box")}<form><div id="box"><input id="email" aria-labelledby="l"></div></form>
+    <span id="l">E-post</span><input id="email" aria-label="Nyhetsbrev">${button}${refuse(
       `${redraw()} at("#email").setAttribute("aria-invalid", "true")`,
     )}`,
   );
@@ -459,6 +463,18 @@ test("form: an error text in the label ties it to the field, and a plain label d
 
 // A field that is right in every way, whatever stands around it.
 const RIGHT: [what: string, body: string, script: string][] = [
+  [
+    "an error text on a field that is drawn again and gets focus before its mark",
+    `${summary("zip")}<form>${field("zip")}</form>`,
+    `at("form").innerHTML = at("form").innerHTML; at("#zip-error").textContent = "Feil verdi";
+     at("#zip").focus(); at("#zip").setAttribute("aria-invalid", "true")`,
+  ],
+  [
+    "an error in the label of a field that is drawn again and gets focus before its mark",
+    `${summary("zip")}<form><label>Postnummer <span></span><input id="zip"></label></form>`,
+    `at("form").innerHTML = at("form").innerHTML; at("span").textContent = "Feil verdi";
+     at("#zip").focus(); at("#zip").setAttribute("aria-invalid", "true")`,
+  ],
   [
     "an error text with the words of another field's hint",
     `${summary("name")}<form>${field("name")}<input aria-label="Passord" aria-describedby="hint">
@@ -673,11 +689,32 @@ const LEFT: [what: string, body: string, blur: string, submit: string, found: st
     [],
   ],
   [
-    "its mark and no text, so its hint is still a hint",
-    `<input id="zip" aria-label="Postnummer" aria-describedby="hint"><span id="hint">Fire siffer</span>`,
+    "the first text it is tied to, on an editor",
+    `<div id="zip" role="textbox" contenteditable="true" aria-label="Postnummer"></div><span id="err"></span>`,
+    `at("#err").textContent = "Feil verdi"; at("#zip").setAttribute("aria-describedby", "err")`,
     `at("#zip").setAttribute("aria-invalid", "true")`,
-    "",
-    ["forms/error-unlinked #zip"],
+    [],
+  ],
+  [
+    "an error in the name of an editor",
+    `<span id="l">Postnummer</span><div id="zip" role="textbox" contenteditable="true" aria-labelledby="l"></div><span id="err"></span>`,
+    `at("#err").textContent = "Feil verdi"; at("#zip").setAttribute("aria-labelledby", "l err")`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
+  ],
+  [
+    "an error text and a new field in its place",
+    field("zip"),
+    `at("#zip-error").textContent = "Feil verdi"; at("#zip-box").outerHTML = at("#zip-box").outerHTML`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
+  ],
+  [
+    "an error in its label and a new field in its place",
+    `<p id="zip-box"><label>Postnummer <span></span><input id="zip"></label></p>`,
+    `at("#zip-box span").textContent = "Feil verdi"; at("#zip-box").outerHTML = at("#zip-box").outerHTML`,
+    `at("#zip").setAttribute("aria-invalid", "true")`,
+    [],
   ],
 ];
 for (const [what, body, blur, submit, expected] of LEFT) {
@@ -877,7 +914,7 @@ test("form: a hidden form a script opens and submits is judged", async ({ page }
   expect(names(found)).toContain("forms/error-unmarked #name");
 });
 
-test("form: a text that names one field and describes another is known in both roles", async ({
+test("form: a text that names one field and describes another ties only the second", async ({
   page,
 }) => {
   await show(
@@ -889,7 +926,7 @@ test("form: a text that names one field and describes another is known in both r
     )}`,
   );
   const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
-  expect(names(found)).toEqual(["forms/error-unlinked #a", "forms/error-unlinked #b"]);
+  expect(names(found)).toEqual(["forms/error-unlinked #a"]);
 });
 
 test("form: a button in one form that names another submits the one it names", async ({ page }) => {
@@ -925,24 +962,25 @@ for (const [how, submit] of [
   });
 }
 
-// A field with no error text, whatever changed around it.
-const UNTIED: [what: string, body: string, act: string, script: string][] = [
-  [
-    "a label that was hidden when the scenario started",
-    `${summary("name")}<form hidden><label>Navn <input id="name"></label></form>`,
-    `document.querySelector("form").hidden = false`,
-    `at("#name").setAttribute("aria-invalid", "true")`,
-  ],
-];
-for (const [what, body, before, script] of UNTIED) {
-  test(`form: no error text, with ${what}`, async ({ page }) => {
-    await show(page, `<h1>Skjema</h1>${body}${button}${refuse(script)}`);
+// The labels are read once, at the start. One that was not in view then may
+// hold the error text, and in doubt the helper says nothing.
+for (const [hidden, expected] of [
+  ["", ["forms/error-unlinked #name"]],
+  ["hidden", []],
+] as const) {
+  test(`form: a plain label in a form that starts ${hidden || "in view"} gives ${expected.join() || "nothing"}`, async ({
+    page,
+  }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1>${summary("name")}<form ${hidden}><label>Navn <input id="name"></label></form>
+      ${button}${refuse(`at("#name").setAttribute("aria-invalid", "true")`)}`,
+    );
     const act = async () => {
-      await page.evaluate(before);
+      await page.evaluate(() => document.querySelector("form")?.removeAttribute("hidden"));
       await page.locator("#go").click();
     };
-    const found = await expectFormErrors(page, ctx, act, soon);
-    expect(names(found)).toEqual(["forms/error-unlinked #name"]);
+    expect(names(await expectFormErrors(page, ctx, act, soon))).toEqual(expected);
   });
 }
 
@@ -1007,7 +1045,7 @@ for (const mode of ["open", "closed"] as const) {
     expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
   });
 
-  test(`form: a box put in above a component (${mode}) does not make its hint an error`, async ({
+  test(`form: a box put in above a component (${mode}) does not make its label an error`, async ({
     page,
   }) => {
     await show(
@@ -1016,12 +1054,7 @@ for (const mode of ["open", "closed"] as const) {
         at(".field").inner.querySelector("input").setAttribute("aria-invalid", "true");
         at("h1").insertAdjacentHTML("afterend", "<div>Skjemaet har feil</div>");`)}`,
     );
-    await attach(
-      page,
-      ".field",
-      mode,
-      '<p><label for="input">Felt</label> <input id="input" aria-describedby="hint"> <span id="hint">Fire siffer</span></p>',
-    );
+    await attach(page, ".field", mode, '<p><label for="input">Felt</label> <input id="input"></p>');
     const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
     expect(names(found)).toContain(
       "forms/error-unlinked body > div:nth-of-type(2) > div >>> #input",
@@ -1081,14 +1114,13 @@ for (const mode of ["open", "closed"] as const) {
     expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
   });
 
-  test(`form: a component (${mode}) put in above another does not make its hint an error`, async ({
+  test(`form: a component (${mode}) put in above another does not make its label an error`, async ({
     page,
   }) => {
-    const inner =
-      '<p><label for="input">Felt</label> <input id="input" aria-describedby="hint"> <span id="hint"></span></p>';
+    const inner = '<p><label for="input"></label> <input id="input"></p>';
     await show(
       page,
-      `<h1>Skjema</h1><div class="field" id="zip" title="Fire siffer"></div><div class="field" id="city" title="Minst to tegn"></div>${button}${onGo(`
+      `<h1>Skjema</h1><div class="field" id="zip" title="Postnummer"></div><div class="field" id="city" title="Sted"></div>${button}${onGo(`
         const late = document.createElement("div");
         late.attachShadow({ mode: "${mode}" }).innerHTML = '${inner}';
         at("#zip").before(late);
@@ -1097,8 +1129,8 @@ for (const mode of ["open", "closed"] as const) {
     await attach(page, ".field", mode, inner);
     await page.evaluate(() => {
       for (const host of document.querySelectorAll<HTMLElement>(".field")) {
-        const hint = (Reflect.get(host, "inner") as Element).querySelector("span");
-        if (hint) hint.textContent = host.title;
+        const label = (Reflect.get(host, "inner") as Element).querySelector("label");
+        if (label) label.textContent = host.title;
       }
     });
     const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
@@ -1110,19 +1142,14 @@ for (const mode of ["open", "closed"] as const) {
   }) => {
     await show(
       page,
-      `<h1>Skjema</h1><div class="field" title="Fire siffer"></div><div class="field" title="Minst to tegn"></div>${button}${onGo(`
+      `<h1>Skjema</h1><div class="field" title="Postnummer"></div><div class="field" title="Sted"></div>${button}${onGo(`
         document.querySelectorAll(".field")[0].inner.querySelector("input").setAttribute("aria-invalid", "true");`)}`,
     );
-    await attach(
-      page,
-      ".field",
-      mode,
-      '<p><label for="input">Felt</label> <input id="input" aria-describedby="hint"> <span id="hint"></span></p>',
-    );
+    await attach(page, ".field", mode, '<p><label for="input"></label> <input id="input"></p>');
     await page.evaluate(() => {
       for (const host of document.querySelectorAll<HTMLElement>(".field")) {
-        const hint = (Reflect.get(host, "inner") as Element).querySelector("span");
-        if (hint) hint.textContent = host.title;
+        const label = (Reflect.get(host, "inner") as Element).querySelector("label");
+        if (label) label.textContent = host.title;
       }
     });
     const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);

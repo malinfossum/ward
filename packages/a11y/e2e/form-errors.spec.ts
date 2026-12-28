@@ -37,10 +37,24 @@ for (const [rule, name, expected] of FORMS) {
   });
 }
 
-test("a hint that was there before the submit is not the error text", async ({ page }) => {
+// The helper does not guess whether a tied text is a hint or the error.
+test("a field that is tied to its hint alone passes", async ({ page }) => {
   await open(page, "/forms/error-unlinked/fail");
-  const [found] = await expectFormErrors(page, ctx, press(page, "#go"), soon);
-  expect(found?.message).toContain("the same as before the submit");
+  await page.evaluate(() => {
+    document.querySelector("#email")?.setAttribute("aria-describedby", "email-hint");
+  });
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("a tie to a text that is empty is no tie", async ({ page }) => {
+  await open(page, "/forms/error-unlinked/fail");
+  await page.evaluate(() => {
+    const field = document.querySelector("#email");
+    field?.setAttribute("aria-describedby", "email-none gone");
+    field?.insertAdjacentHTML("afterend", '<span id="email-none"> </span>');
+  });
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-unlinked #email"]);
 });
 
 // A server that renders the errors answers the submit with a new page.

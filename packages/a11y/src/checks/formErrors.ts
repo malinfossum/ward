@@ -11,8 +11,9 @@ interface BadField {
   target: string;
   // aria-invalid is on it, or on the group it belongs to.
   marked: boolean;
-  // What it is tied to by aria-describedby, aria-errormessage or its label.
-  tied: "error" | "hint" | "nothing";
+  // aria-describedby or aria-errormessage points at a text, or its label says
+  // more than any label did before the submit.
+  tied: boolean;
   // The error summary links to it.
   linked: boolean;
 }
@@ -23,45 +24,24 @@ interface FormState {
   onSummary: boolean;
 }
 
-// The texts the page tied to its fields before the submit, as plain text and no
-// elements, so they hold for a field that is drawn anew and for a new page.
-interface Before {
-  hints: string[];
-  labels: string[];
-  // Those that may be an error already, or belong to a field with a mark.
-  doubts: string[];
-}
-
 declare global {
-  // The same for what the page keeps. It is read when the helper starts, for a
-  // field as it gets focus and for all of them right before each press, so what
-  // a scenario opens or fills on the way is no part of the submit.
-  var __wardA11yForm:
-    | {
-        before: Before;
-        fields: WeakSet<Element>;
-        // The fields a person could see at one of the reads.
-        seen: WeakSet<Element>;
-        // Every element that tied or labeled a field, with what it said the
-        // first time its field could be seen. Null when that may be an error
-        // already: its field had a mark, or was there without it before.
-        texts: WeakMap<Element, string | null>;
-      }
-    | undefined;
+  // The fields that were on the page when the helper started or at a press
+  // since, so one the scenario opens on the way counts.
+  var __wardA11yFields: WeakSet<Element> | undefined;
 }
 
 // Runs inside the page, before the submit with `old` null and after it with
-// what the first run collected. `after` is null in a new page. One function,
+// the labels the first run found. `after` is null in a new page. One function,
 // because a function that runs in the page can use nothing from outside.
-function readForm([after, old]: readonly [number | null, Before | null]): {
-  before: Before;
+function readForm([after, old]: readonly [number | null, string[] | null]): {
+  labels: string[];
   state: FormState;
 } {
   const { rendered } = globalThis.__wardA11y;
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const FIELDS = "input, select, textarea, [aria-invalid]";
-  let all = recorder.find(FIELDS);
+  const all = recorder.find(FIELDS);
 
   // The control a person meets. A library may draw its own checkbox or list
   // and keep the native one right after it, hidden, for the form's sake. A
@@ -101,9 +81,6 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
   const shownText = (el: Element | null): string =>
     el?.checkVisibility({ visibilityProperty: true }) ? recorder.textOf(el) : "";
-  // A text that counts, as "2 of 20" does, changes with the value and is the
-  // same text, so numbers are left out of every compare.
-  const words = (one: string): string => one.replace(/\d+/g, "#");
   const named = (el: Element, attributes: string[]): Element[] =>
     parts(el).flatMap((one) =>
       attributes.flatMap((name) =>
@@ -111,74 +88,39 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
       ),
     );
   const tiedTo = (el: Element): Element[] => named(el, ["aria-describedby", "aria-errormessage"]);
-  const labelsOf = (el: Element): Element[] => [
-    ...parts(el).flatMap((one) => [...((one as Field).labels ?? [])]),
-    ...named(el, ["aria-labelledby"]),
-  ];
-  const says = (el: Element): string => words(shownText(el));
+  // All a field's labels say, as one text. A label that counts, as "2 of 20"
+  // does, changes with the value and is the same label, so numbers are left out.
+  const labelOf = (el: Element): string => {
+    const labels = new Set([
+      ...parts(el).flatMap((one) => [...((one as Field).labels ?? [])]),
+      ...named(el, ["aria-labelledby"]),
+    ]);
+    return [...labels].map(shownText).join(" ").replace(/\d+/g, "#").trim();
+  };
 
   const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
-    const kept = {
-      before: { hints: [], labels: [], doubts: [] } as Before,
-      fields: new WeakSet<Element>(),
-      seen: new WeakSet<Element>(),
-      texts: new WeakMap<Element, string | null>(),
+    const known = new WeakSet<Element>();
+    globalThis.__wardA11yFields = known;
+    const note = (): void => {
+      for (const el of recorder.find(FIELDS)) known.add(el);
     };
-    globalThis.__wardA11yForm = kept;
-    // Reads all fields, or the one that gets focus, before the page checks it.
-    const read = (focused?: Element): void => {
-      all = recorder.find(FIELDS);
-      const wrong = all.filter(marked);
-      type First = { doubt: boolean; wrong: boolean; lists: Set<string[]> };
-      const first = new Map<Element, First>();
-      const meet = (one: Element, doubt: boolean, isWrong: boolean, list: string[]): void => {
-        if (kept.texts.has(one)) return;
-        const met = first.get(one) ?? { doubt: false, wrong: false, lists: new Set() };
-        met.doubt ||= doubt;
-        met.wrong ||= isWrong;
-        met.lists.add(list);
-        first.set(one, met);
-      };
-      // A group or a drawn control may get its first mark from the submit. A
-      // group is marked when a field in it is.
-      const TIED = `${FIELDS}, [aria-describedby], [aria-errormessage], [aria-labelledby]`;
-      const now = focused ? [focused].filter((el) => el.matches(TIED)) : recorder.find(TIED);
-      const met = now.filter((el) => drawn(el).some((one) => rendered(one)));
-      for (const el of met) {
-        const late = kept.seen.has(el);
-        const isWrong = marked(el) || wrong.some((one) => recorder.holds(el, one));
-        for (const one of tiedTo(el)) meet(one, late || isWrong, isWrong, kept.before.hints);
-        // The label of a marked field is a plain one as far as anyone can tell,
-        // and its words are kept for that field alone.
-        for (const one of labelsOf(el)) meet(one, late, isWrong, kept.before.labels);
-      }
-      for (const el of met) kept.seen.add(el);
-      if (!focused) for (const el of all) kept.fields.add(el);
-      for (const [one, { doubt, wrong: isWrong, lists }] of first) {
-        kept.texts.set(one, doubt ? null : says(one));
-        if (doubt || isWrong) kept.before.doubts.push(says(one));
-        else for (const list of lists) list.push(says(one));
-      }
-    };
-    read();
-    recorder.beforePress(read);
-    return { before: kept.before, state };
+    note();
+    recorder.beforePress(note);
+    // A group or a drawn control may get its first mark from the submit.
+    const labeled = recorder.find(`${FIELDS}, ${DRAWN}, [aria-labelledby]`);
+    return { labels: [...new Set(labeled.map(labelOf))], state };
   }
   recorder.beforePress(() => {});
-  const kept = after === null ? undefined : globalThis.__wardA11yForm;
-  const { hints, labels, doubts } = kept?.before ?? old;
-  // A finding needs proof that the submit tied the field to nothing new: every
-  // text is one that was there. An element the page kept is compared with what
-  // it said itself, and one that is drawn anew with what all of them said. In
-  // doubt it is the error text.
-  const wasThere = (one: Element, texts: string[]): boolean => {
-    const own = kept?.texts.get(one);
-    if (own !== undefined) return own === says(one);
-    return texts.includes(says(one)) && !doubts.includes(says(one));
+  const known = after === null ? undefined : globalThis.__wardA11yFields;
+  // Whether a tied text is a hint or the error is not told apart. A label is
+  // the error text when no field had that label before the submit: it is held
+  // against all of them, since a field may be drawn anew.
+  const isTied = (el: Element): boolean => {
+    if (tiedTo(el).some((one) => shownText(one) !== "")) return true;
+    const label = labelOf(el);
+    return label !== "" && !old.includes(label);
   };
-  const isError = (one: Element): boolean => says(one) !== "" && !wasThere(one, hints);
-  const grew = (one: Element): boolean => says(one) !== "" && !wasThere(one, labels);
 
   // The form that was submitted. The browser's own word on a field counts in
   // that form, and only for a field that was there at the press: one that is
@@ -188,7 +130,7 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
   const refused = (el: Element): boolean =>
     form !== null &&
     recorder.formOf(el) === form &&
-    (kept?.fields.has(el) ?? false) &&
+    (known?.has(el) ?? false) &&
     // A fieldset or a form is :invalid when a field in it is.
     el.matches(":invalid:not(fieldset, form)");
 
@@ -259,21 +201,19 @@ function readForm([after, old]: readonly [number | null, Before | null]): {
     const invalid = marked(el) || refused(el) || links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    const texts = tiedTo(el).filter((one) => says(one) !== "");
-    const fresh = texts.some(isError) || labelsOf(el).some(grew);
     state.fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
-      tied: fresh ? "error" : texts.length === 0 ? "nothing" : "hint",
+      tied: isTied(el),
       linked: links.some((link) => leadsTo(link, el)),
     });
   }
   state.onSummary = links.length > 0;
-  return { before: old, state };
+  return { labels: old, state };
 }
 
 // Submits a form that has errors in it and checks that each field with an
-// error is marked, tied to its error text and linked from a summary that has
+// error is marked, tied to a text and linked from a summary that has
 // focus. A field counts as wrong when it has aria-invalid, when the browser
 // says so (:invalid, in the form that was submitted) or when the summary
 // links to it. Only marks and links tell in a new page and for a field that is
@@ -285,16 +225,16 @@ export async function expectFormErrors(
   { timeout = PATIENCE_MS }: WaitOptions = {},
 ): Promise<Finding[]> {
   const mark = await setMark(page);
-  const { before } = await page.evaluate(readForm, [mark.seq, null] as const);
+  const { labels } = await page.evaluate(readForm, [mark.seq, null] as const);
   await submit();
   const read = async (): Promise<FormState> => {
     const after = (await reloadedSince(page, mark)) ? null : mark.seq;
-    return (await page.evaluate(readForm, [after, before] as const)).state;
+    return (await page.evaluate(readForm, [after, labels] as const)).state;
   };
 
   const isGood = async (): Promise<true | null> => {
     const { fields, onSummary } = await read();
-    const fine = fields.every((one) => one.marked && one.tied === "error" && one.linked);
+    const fine = fields.every((one) => one.marked && one.tied && one.linked);
     return onSummary && fields.length > 0 && fine ? true : null;
   };
   if ((await poll(timeout, isGood)) && (await lasts(page, isGood))) return [];
@@ -317,17 +257,13 @@ export async function expectFormErrors(
         ),
       );
     }
-    if (tied !== "error") {
-      const why =
-        tied === "hint"
-          ? "The text it is tied to is the same as before the submit, numbers aside, so it is a hint and not the error."
-          : "Nothing ties it to a text.";
+    if (!tied) {
       out.push(
         finding(
           "forms/error-unlinked",
           ctx.where,
           target,
-          `This field has an error. ${why} Point aria-describedby at the error text (WCAG 3.3.1, 1.3.1 and 4.1.2).`,
+          "This field has an error and is tied to no text. Point aria-describedby at the error text (WCAG 3.3.1, 1.3.1 and 4.1.2).",
         ),
       );
     }
