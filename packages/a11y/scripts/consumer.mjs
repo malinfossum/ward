@@ -118,7 +118,8 @@ async function runParts(npmCli, variant, args, base, env) {
     const result = run(args, { cwd: base, env: { ...env, WARD_A11Y_SHARD: shard } });
     stdout += `${result.stdout}\n${result.stderr}\n`;
     // A part whose tests failed ends the variant, unless it seeds a finding. One
-    // that left no records folder never started, and its own output says why.
+    // that left no records folder stopped before the setup, and its own output
+    // says why. A refused setup leaves the folder, and the merge names the part.
     if (result.status !== 0 && !(variant.redParts && existsSync(records)))
       return { ...result, stdout, stderr: `part ${shard} failed` };
     if (part !== variant.lostPart) cpSync(records, kept, { recursive: true });

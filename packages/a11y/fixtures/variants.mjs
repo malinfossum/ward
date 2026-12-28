@@ -1201,8 +1201,9 @@ test("no page yet", async ({ a11y }) => {
     absent: [/parts merged/, /This run is incomplete/],
   },
   {
-    // Each test runs two clean routes and catches the guard's error. Playwright
-    // still has it as passed when the guard writes the status.
+    // Each test runs / and is refused the other routes, and it catches that.
+    // Playwright still has it as passed when the guard writes the status. The
+    // merge is red either way, so the output below is what proves the guard.
     name: "parts-two-routes",
     parts: 2,
     files: {
