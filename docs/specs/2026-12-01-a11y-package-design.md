@@ -822,6 +822,18 @@ itself fails the run. One declared with `test.skip("title", ...)`, `test.fixme()
 `describe.skip` never starts, so it leaves no record and Ward cannot see it. A scenario marked with
 `test.fail()` or run again by a retry fails the run, as a route test does.
 
+## Runs in parts
+
+A site whose run does not fit in one 30 minute job sets `a11y-parts` in its Ward caller, up to 8. The `node` job runs everything but `test:a11y`, each part builds the site and runs its share on a machine of its own, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it.
+
+- A part is set by `WARD_A11Y_SHARD` (`2/4`), never by `--shard`, which is still a filter and still an error in CI.
+- A part reports its own findings and leaves the whole-run checks to `ward-a11y-merge`.
+- A part that left no records fails the merge, which names it.
+- A test that failed in its part fails the merge too, so a pipeline that reads only the merge is not green on findings. A test that leaves no record, or fails after its status is written (an `afterAll` hook, a page that will not close), is seen only in its own part, so every part must pass as well.
+- The merge holds the run to the rules of CI on any machine: a missing route or a filter is an error, never a note.
+- A baseline file with an error, such as an expired entry, fails the merge too. Each part's setup refuses one, but the merge can run days later.
+- A green merge removes the records, so they cannot stand in for a lost part of the next run. A red one keeps them.
+
 ## Reporting
 
 - **Terminal:** findings grouped by route, each with its label, rule, element and fix link.
@@ -849,8 +861,8 @@ only, and the docs say so.
 - `tools/drift.mjs`: `a11y-baseline.json`, `playwright.a11y.config.*` and
   `e2e/a11y/suite.spec.ts` join the guarded list, so a pull request that edits what the package
   checks gets the warning.
-- `templates/dependabot.yml`: an `a11y` group ahead of `npm-minor-patch`, holding the package and
-  `@playwright/test`, with majors included so the two move together. The existing policy merges a
+- `templates/dependabot.yml`: an `a11y` group ahead of `npm-minor-patch`, holding the package,
+  `@playwright/test`, `playwright` and `playwright-core`, with majors included so they move together. The existing policy merges a
   green dev-dependency major after the 21-day cooldown and holds a red one. The template's opening
   comment calls Ward's own pins "the one exception" to "majors are never grouped". This group is a
   second exception, and the comment is updated to say so.
@@ -887,10 +899,12 @@ only, and the docs say so.
   follows inside that window. I also switch the package to "Require two-factor authentication and
   disallow tokens".
 - **Later versions:** `.github/workflows/publish-a11y.yml`, with `workflow_dispatch` as its only
-  trigger, no cache, no stored token and no `pull_request_target`. It has two jobs, so no
-  dependency's code runs where the npm identity can be requested:
-  - `build` has no `id-token`. It installs, builds, runs the tests, runs `npm pack`, prints the
-    tarball's SHASUM and uploads the `.tgz`.
+  trigger, no cache, no stored token and no `pull_request_target`. It has three jobs, so no
+  dependency's code runs where the npm identity can be requested, and no test tool runs where the
+  tarball is made:
+  - `contract` has no `id-token`. It installs and runs the same checks as `ward-a11y / gate`.
+  - `pack` has no `id-token` either. It installs without install scripts, builds, runs `npm pack`,
+    prints the tarball's SHASUM and uploads the `.tgz`. TypeScript is the only dependency it runs.
   - `stage` has `id-token: write` and nothing else to run: no checkout and no install. It
     downloads the `.tgz` and calls `npm stage publish` on it with `--ignore-scripts`. It runs in
     the GitHub environment `npm-stage`, which only `main` may deploy to. npm's trusted publisher
@@ -898,7 +912,8 @@ only, and the docs say so.
     environment is what holds "on `main` only". The job fails when npm is older than 11.15.0, the
     first version with staging.
 - **Approving.** The version is public only after I approve it with 2FA on npmjs.com. Before I do, I
-  compare the SHASUM on the staged version with the one the `build` job printed. The 2FA prompt by
+  compare the SHASUM on the staged version with the one the `pack` job printed, which shows that npm
+  holds the tarball that job made, and I read the file list of the staged version. The 2FA prompt by
   itself says nothing about what is in the tarball. Provenance is automatic for a public repo and
   package.
 - **Fallback:** the local publish from the first step, with the same clean checkout and file list.
@@ -971,8 +986,8 @@ only, and the docs say so.
 - On 4.1.1: WCAG 2.2 removed it, and the Norwegian regulation still lists it, because it points to
   WCAG 2.0 for private sites and WCAG 2.1 for public ones. W3C's note on WCAG 2.1 now says the
   criterion "should be considered as always satisfied for any content using HTML or XML". The
-  README links both, with the date I read them: uutilsynet.no's list of requirements in the
-  regulation and its page on newer WCAG versions (read 01.12.2026), and `w3.org/TR/WCAG21/#parsing`.
+  README links both, with the date I read them: uutilsynet.no's page on
+  4.1.1 in the regulation and its page on newer WCAG versions (read 28.12.2026), and `w3.org/TR/WCAG21/#parsing`.
 - A manual checklist for those, with NVDA.
 - Named follow-ups: the real screen reader spike, the WPF spec, the rollout plan.
 - Ward's README node row is updated when the package ships.
@@ -1038,7 +1053,10 @@ The plan proves these with a failing test first, before anything is built on the
   a new trusted publisher from expiring; and that a pending staged version blocks its version
   number.
 - That none of the five dependencies sends usage data at run time. The registry shows no install
-  script on any of them at the listed versions. The plan reads their sources for network calls
-  before the first install in a repo.
+  script on any of them at the listed versions. Read on 28.12.2026 in the pinned versions, by
+  searching the sources: `@axe-core/playwright`, `pixelmatch` and `pngjs` make no network calls.
+  `axe-core` has one request, for a stylesheet the page under test already links. Playwright 1.65.2
+  has one match for telemetry, analytics or `sendBeacon`, among the Firefox preferences that turn
+  Firefox's own reporting off.
 
 > Stress-tested 2026-12-01 (skill 963c211): 30 applied, 6 adapted, 2 decided by me.

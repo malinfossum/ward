@@ -270,7 +270,7 @@ test("Ward runs the accessibility package through its own gate in strict", () =>
 test("the gate fails on a failed or cancelled module and lets a skipped one through", () => {
   const gate = jobsOf(".github/workflows/ci.yml").find((job) => job.name === "gate");
   assert.ok(gate, "no gate job in ci.yml");
-  assert.match(gate.body, /needs: \[identity, node, dotnet, powershell\]/);
+  assert.match(gate.body, /needs: \[identity, node, a11y-part, a11y-merge, dotnet, powershell\]/);
   assert.match(gate.body, /if: always\(\)/);
   assert.match(
     gate.body,
@@ -373,4 +373,114 @@ test("only Ward's own ward.yml calls codeql.yml by local path, with what analyze
   for (const line of ["actions: read", "contents: read", "security-events: write"]) {
     assert.match(job.body, new RegExp(`^ {6}${line}$`, "m"), line);
   }
+});
+
+test("a split accessibility run is merged and gated, and leaves no part out", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const part = jobs.find((job) => job.name === "a11y-part");
+  const merge = jobs.find((job) => job.name === "a11y-merge");
+  assert.ok(part && merge, "ci.yml has no a11y-part or a11y-merge job");
+  const split = "inputs.node != '' && inputs.a11y != 'off' && inputs.a11y-parts > 1";
+  assert.ok(part.body.includes(`if: ${split}\n`));
+  // The merge runs after a part failed too, or a stale entry would hide behind it.
+  assert.ok(merge.body.includes(`if: \${{ !cancelled() && ${split} }}\n`));
+  assert.match(merge.body, /needs: a11y-part/);
+  assert.match(part.body, /fail-fast: false/);
+  assert.match(
+    part.body,
+    /WARD_A11Y_SHARD: \$\{\{ matrix\.part \}\}\/\$\{\{ inputs\.a11y-parts \}\}/,
+  );
+  const node = jobs.find((job) => job.name === "node");
+  assert.match(node.body, /A11Y_RUN: \$\{\{ inputs\.a11y-parts > 1 && 'rest' \|\| 'all' \}\}/);
+});
+
+test("the records of a part survive a hidden folder, a re-run and a neighbor's name", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const part = jobs.find((job) => job.name === "a11y-part").body;
+  const records = part.slice(part.indexOf("- name: Hand the records to the merge"));
+  assert.match(records, /include-hidden-files: true/);
+  assert.match(records, /overwrite: true/);
+  // In strict a failed upload is red. In warn the merge names the lost part, softly.
+  assert.match(records, /continue-on-error: \$\{\{ inputs\.a11y == 'warn' \}\}\n/);
+  assert.match(records, /retention-days: 14/);
+  // A folder name never holds a dot here, so web.* cannot match web-2.1.
+  assert.match(
+    records,
+    /name: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\$\{\{ matrix\.part \}\}/,
+  );
+  const merge = jobs.find((job) => job.name === "a11y-merge").body;
+  assert.match(merge, /pattern: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\*/);
+  assert.match(merge, /merge-multiple: true/);
+  // In warn a failed download leaves no parts, and the merge says that softly.
+  const fetch = merge.slice(merge.indexOf("- name: Fetch the records of every part"));
+  assert.match(
+    fetch.slice(0, fetch.indexOf("- name: Judge")),
+    /continue-on-error: \$\{\{ inputs\.a11y == 'warn' \}\}\n/,
+  );
+});
+
+// The pins in packages/a11y/test/pack.test.ts hold such a bump until I have read
+// it. In the minor-and-patch group it would hold every other bump there too.
+test("a bump of what builds or ships in the package is not in the group that merges alone", () => {
+  const config = readFileSync(".github/dependabot.yml", "utf8");
+  const patterns = ["runtime", "compiler"].flatMap((name) => {
+    const group = config.match(new RegExp(` {6}${name}:\\r?\\n {8}patterns: (\\[.+\\])`));
+    assert.ok(group, `no ${name} group for packages/a11y`);
+    return JSON.parse(group[1]);
+  });
+  const pkg = JSON.parse(readFileSync("packages/a11y/package.json", "utf8"));
+  for (const name of [...Object.keys(pkg.dependencies), "typescript"]) {
+    assert.ok(
+      patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : p === name)),
+      `${name} would hold the minor-and-patch group back`,
+    );
+  }
+});
+
+test("a part and the merge name the records alike, and two folders never share a name", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const naming = ["a11y-part", "a11y-merge"].map((name) => {
+    const { body } = jobs.find((job) => job.name === name);
+    const from = body.indexOf("- name: Name the artifacts after the folder");
+    return body.slice(from, body.indexOf("      - name:", from));
+  });
+  assert.equal(naming[0], naming[1]);
+  assert.match(naming[0], /sha256sum/);
+});
+
+test("the list of parts matches the count for every count the contract allows", () => {
+  const text = readWorkflow(".github/workflows/ci.yml");
+  const table = JSON.parse(text.match(/fromJSON\('(\{"1".+?\})'\)/)[1]);
+  for (let count = 1; count <= 8; count++) {
+    assert.deepEqual(
+      table[count],
+      Array.from({ length: count }, (_, index) => index + 1),
+    );
+  }
+  assert.equal(Object.keys(table).length, 8);
+});
+
+test("only the stage job of publish-a11y.yml can ask for an identity, and it runs no code of mine", () => {
+  const publish = join(".github/workflows", "publish-a11y.yml");
+  for (const file of workflows) {
+    for (const job of jobsOf(file)) {
+      const may = file === publish && job.name === "stage";
+      assert.equal(/id-token: write/.test(job.body), may, `${file}: job ${job.name}`);
+    }
+  }
+  const text = readWorkflow(publish);
+  assert.match(text, /^on:\r?\n {2}workflow_dispatch:\r?\n\r?\n/m);
+  assert.doesNotMatch(text, /^\s+cache: |secrets\./m);
+  const stage = jobsOf(publish).find((job) => job.name === "stage").body;
+  assert.match(stage, /environment: npm-stage/);
+  assert.match(stage, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(stage, /npm stage publish \.\/tarball\/\*\.tgz --access public --ignore-scripts/);
+  assert.doesNotMatch(stage, /actions\/checkout|npm (ci|install|exec|run)|npx/);
+  assert.match(stage, /needs: pack\n/);
+  // The tarball is made where no test tool and no install script has run.
+  const pack = jobsOf(publish).find((job) => job.name === "pack").body;
+  assert.match(pack, /needs: contract\n/);
+  assert.match(pack, /npm ci --ignore-scripts\n/);
+  assert.match(pack, /npm pack --ignore-scripts /);
+  assert.doesNotMatch(pack, /node-contract|npm (test|exec)|npx/);
 });

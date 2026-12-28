@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -52,6 +52,18 @@ test("updateRecord for a route that wrote no record does nothing", () => {
       { threw: true },
     );
     assert.deepEqual(readRecords(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// U+2028 stands in for a line break, which Windows does not allow in a name.
+test("the name of a file that was cut off is printed on one line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-a11y-records-"));
+  try {
+    mkdirSync(join(dir, "a11y-results", ".run"), { recursive: true });
+    writeFileSync(join(dir, "a11y-results", ".run", "x\u2028y.json"), "{");
+    assert.throws(() => readRecords(dir), /The file x y\.json in /);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

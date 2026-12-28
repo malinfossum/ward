@@ -33,6 +33,8 @@ test("the tarball holds dist, the README, the license and package.json, and noth
   for (const needed of ["README.md", "LICENSE", "package.json"]) {
     assert.ok(paths.includes(needed), `the tarball has no ${needed}`);
   }
+  assert.ok(paths.includes("dist/merge.js"), "the tarball has no ward-a11y-merge command");
+  assert.deepEqual(pkg.bin, { "ward-a11y-merge": "dist/merge.js" });
   assert.ok(
     paths.some((path) => path.startsWith("dist/")),
     "the tarball has no dist/ file",
@@ -46,6 +48,10 @@ test("package.json says MIT, ships dist only and has Playwright as its one peer"
   assert.equal(pkg.dependencies?.["@playwright/test"], undefined);
   assert.match(pkg.devDependencies["@playwright/test"], /^\d+\.\d+\.\d+$/);
   assert.equal(pkg.type, "module");
+  assert.equal("private" in pkg, false);
+  assert.deepEqual(pkg.publishConfig, { access: "public" });
+  // Trusted publishing compares this with the repo that asks.
+  assert.equal(pkg.repository.url, "git+https://github.com/malinfossum/ward.git");
 });
 
 test("every dependency is pinned to an exact version", () => {
@@ -61,6 +67,11 @@ test("the axe packages, pixelmatch and pngjs are the only dependencies, each exa
     pixelmatch: "8.0.0",
     pngjs: "7.0.0",
   });
+});
+
+// It writes the code in dist/, so its bump waits for me like the ones above.
+test("TypeScript is the version I have read", () => {
+  assert.equal(pkg.devDependencies.typescript, "6.0.3");
 });
 
 test("the package's LICENSE is Ward's, byte for byte", () => {

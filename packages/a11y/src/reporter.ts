@@ -7,6 +7,7 @@ import {
   summaryTable,
   terminalLines,
 } from "./report.ts";
+import { shardFrom } from "./shards.ts";
 
 // Prints what the route tests found. It reads the report each test attached
 // and decides nothing: --reporter on the command line replaces it, and the
@@ -62,6 +63,11 @@ export default class WardA11yReporter implements Reporter {
     // The replacement already points at the log, so it needs no second line.
     if (red && !replaced && (this.#unreported || !this.#routeFailed)) {
       text += "\nSome failures are not in this table. See the log and the annotations.\n";
+    }
+    // A part can be clean while the merge is red, so it never speaks for the run.
+    const shard = shardFrom();
+    if (shard) {
+      text += `\nPart ${shard.current} of ${shard.total}. The checks that need the whole run come in the merge.\n`;
     }
     appendFileSync(path, text);
   }

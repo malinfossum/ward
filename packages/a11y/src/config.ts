@@ -11,6 +11,7 @@ import {
   validateOptions,
 } from "./options.ts";
 import { oneLine } from "./rules.ts";
+import { shardFrom } from "./shards.ts";
 
 // A file next to this one: .ts when the package runs from its source, .js
 // when it runs from dist.
@@ -57,6 +58,7 @@ const SUITE_FILES = EXTENSIONS.map((extension) => `**/suite.spec.${extension}`);
 export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
   validateOptions(options);
   setRunOptions(options);
+  const shard = shardFrom();
   const [primary] = options.themes;
   return {
     testDir: "e2e/a11y",
@@ -66,6 +68,8 @@ export function defineA11yConfig(options: A11yOptions): PlaywrightTestConfig {
     forbidOnly: isCI(),
     retries: 0,
     fullyParallel: true,
+    // Not --shard on the command line, which the whole-run checks refuse as a filter.
+    ...(shard ? { shard } : {}),
     globalSetup: sibling("globalSetup"),
     globalTeardown: sibling("globalTeardown"),
     reporter: [

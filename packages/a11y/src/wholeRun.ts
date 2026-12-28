@@ -55,6 +55,24 @@ const firstOf = (runs: RunRecord[]): string => {
   return `${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}`;
 };
 
+// A run in one piece fails by its own tests. The merge ran none, so it reads
+// their status from the records. No status means the worker died. A test that
+// passed in its part because the suite file told it to fail, or that ran
+// outside the package's test, is guardErrors's to report. A test that fails
+// after the guard wrote its status (an afterAll hook, a page that will not
+// close) is red in its own part only.
+export function failedTests(records: RunRecord[]): string[] {
+  const failed = records.filter(
+    ({ guarded, status, expectedStatus }) =>
+      guarded && (status === undefined || !["passed", "skipped", expectedStatus].includes(status)),
+  );
+  if (failed.length === 0) return [];
+  const where = failed.length === 1 ? "its own part" : "their own parts";
+  return [
+    `${plural(failed.length, "test")} failed in ${where}. The first is ${firstOf(failed)}. The log of that part says why.`,
+  ];
+}
+
 const isScenario = (run: RunRecord): boolean => run.scenario !== undefined;
 
 // One error for all the tests of a kind that did the same wrong thing.
@@ -206,7 +224,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     }
     return {
       errors: [
-        `This run is incomplete: ${ran}. The first one missing is ${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}. In CI every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
+        `This run is incomplete: ${ran}. The first one missing is ${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}. In CI and in a merge every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
       ],
       notes: [],
     };
@@ -221,7 +239,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     }
     return {
       errors: [
-        `This run was filtered (${what}), so a scenario may have been left out. In CI every scenario runs: no --grep, --project, --shard or file filter.`,
+        `This run was filtered (${what}), so a scenario may have been left out. In CI and in a merge every scenario runs: no --grep, --project, --shard or file filter.`,
       ],
       notes: [],
     };
@@ -234,7 +252,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
       [unfinished.filter(isScenario).length, "scenario"],
     ] as const;
     const what = kinds.filter(([count]) => count > 0).map(([count, kind]) => plural(count, kind));
-    const note = `ward-a11y: whole-run checks skipped, because ${what.join(" and ")} did not finish. Their own errors are above.`;
+    const note = `ward-a11y: whole-run checks skipped, because ${what.join(" and ")} did not finish. Their own errors say why.`;
     return { errors: [], notes: [note] };
   }
 
@@ -242,7 +260,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   const notes: string[] = [];
   if (asleep.length > 0) {
     const what = `${plural(asleep.length, "scenario")} skipped itself. The first is ${firstOf(asleep)}.`;
-    if (ci) errors.push(`${what} In CI every scenario runs in every language.`);
+    if (ci) errors.push(`${what} In CI and in a merge every scenario runs in every language.`);
     else notes.push(`ward-a11y: ${what}`);
   }
   const matched = new Set(records.flatMap((run) => run.matched));

@@ -1,7 +1,6 @@
 {
   "name": "@malinfossum/ward-a11y",
   "version": "0.1.0",
-  "private": true,
   "description": "Accessibility checks for my web repos: one Playwright suite, a baseline file and three labels.",
   "license": "MIT",
   "type": "module",
@@ -13,6 +12,9 @@
   "engines": {
     "node": ">=24"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "dist"
   ],
@@ -22,12 +24,16 @@
       "default": "./dist/index.js"
     }
   },
+  "bin": {
+    "ward-a11y-merge": "dist/merge.js"
+  },
   "scripts": {
     "lint": "biome ci .",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "prepack": "npm run build",
+    "docs": "node scripts/docs.ts",
     "test:e2e": "playwright test",
     "test:a11y": "node scripts/consumer.mjs"
   },

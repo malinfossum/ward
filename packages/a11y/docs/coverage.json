@@ -1,0 +1,340 @@
+{
+  "criteria": [
+    {
+      "id": "1.1.1",
+      "name": "Non-text Content",
+      "level": "A",
+      "status": "partly",
+      "note": "That an image has a text alternative, not that it says the right thing."
+    },
+    {
+      "id": "1.2.1",
+      "name": "Audio-only and Video-only (Prerecorded)",
+      "level": "A",
+      "status": "not tested",
+      "note": "The checklist assumes a site with no audio or video."
+    },
+    {
+      "id": "1.2.2",
+      "name": "Captions (Prerecorded)",
+      "level": "A",
+      "status": "partly",
+      "note": "Only warns: axe asks for a look at a video without a captions track."
+    },
+    {
+      "id": "1.2.3",
+      "name": "Audio Description or Media Alternative (Prerecorded)",
+      "level": "A",
+      "status": "not tested",
+      "note": "As for 1.2.1."
+    },
+    {
+      "id": "1.2.4",
+      "name": "Captions (Live)",
+      "level": "AA",
+      "status": "not tested",
+      "note": "As for 1.2.1."
+    },
+    {
+      "id": "1.2.5",
+      "name": "Audio Description (Prerecorded)",
+      "level": "AA",
+      "status": "not tested",
+      "note": "As for 1.2.1."
+    },
+    {
+      "id": "1.3.1",
+      "name": "Info and Relationships",
+      "level": "A",
+      "status": "partly",
+      "note": "Lists, table headers and ARIA parents and children. Text that only looks like a heading, a list or a table is not found."
+    },
+    { "id": "1.3.2", "name": "Meaningful Sequence", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "1.3.3",
+      "name": "Sensory Characteristics",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
+    { "id": "1.3.4", "name": "Orientation", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "1.3.5",
+      "name": "Identify Input Purpose",
+      "level": "AA",
+      "status": "partly",
+      "note": "That an `autocomplete` value is valid. `forms/autocomplete` asks for one on email, phone and password fields, and no rule asks for it on a name or an address."
+    },
+    {
+      "id": "1.4.1",
+      "name": "Use of Color",
+      "level": "A",
+      "status": "partly",
+      "note": "Links in running text only. Color as the only signal in a chart, a status or a field is not found."
+    },
+    {
+      "id": "1.4.2",
+      "name": "Audio Control",
+      "level": "A",
+      "status": "partly",
+      "note": "Only warns: axe asks for a look at sound that starts by itself."
+    },
+    {
+      "id": "1.4.3",
+      "name": "Contrast (Minimum)",
+      "level": "AA",
+      "status": "partly",
+      "note": "The page as it loads, in every theme. Text on an image or a gradient gets a warning, and a hover state is not seen."
+    },
+    {
+      "id": "1.4.4",
+      "name": "Resize Text",
+      "level": "AA",
+      "status": "partly",
+      "note": "That the viewport tag allows zoom. `layout/zoom-200` warns about content cut off at the size of 200 % zoom, which is not real zoom."
+    },
+    { "id": "1.4.5", "name": "Images of Text", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "1.4.10",
+      "name": "Reflow",
+      "level": "AA",
+      "status": "partly",
+      "note": "At 320 px wide. Text cut off with an ellipsis or a line clamp is never counted, and tables, images, code blocks and toolbars only warn."
+    },
+    {
+      "id": "1.4.11",
+      "name": "Non-text Contrast",
+      "level": "AA",
+      "status": "manual",
+      "note": "The focus ring's contrast included."
+    },
+    {
+      "id": "1.4.12",
+      "name": "Text Spacing",
+      "level": "AA",
+      "status": "partly",
+      "note": "Content that is cut off with the spacing on. Text that overlaps with it on is not found."
+    },
+    {
+      "id": "1.4.13",
+      "name": "Content on Hover or Focus",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "2.1.1",
+      "name": "Keyboard",
+      "level": "A",
+      "status": "partly",
+      "note": "Scroll areas and frames the keyboard cannot reach. A control that works only with a pointer is not found."
+    },
+    {
+      "id": "2.1.2",
+      "name": "No Keyboard Trap",
+      "level": "A",
+      "status": "automated",
+      "note": "The page as it loads. A component that tells the user its own exit key fails too, although WCAG allows it. Not inside an iframe."
+    },
+    {
+      "id": "2.1.4",
+      "name": "Character Key Shortcuts",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "2.2.1",
+      "name": "Timing Adjustable",
+      "level": "A",
+      "status": "partly",
+      "note": "A timed refresh in a `meta` tag only. A session that runs out is not found."
+    },
+    {
+      "id": "2.2.2",
+      "name": "Pause, Stop, Hide",
+      "level": "A",
+      "status": "partly",
+      "note": "`blink` and `marquee`. `motion/long` warns about long animations, and a canvas or an animation run by a script is not seen."
+    },
+    {
+      "id": "2.3.1",
+      "name": "Three Flashes or Below Threshold",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "2.4.1",
+      "name": "Bypass Blocks",
+      "level": "A",
+      "status": "partly",
+      "note": "Only warns, when a page has no heading, no main landmark and no skip link. `structure/main` and `keyboard/skip-link` are stricter."
+    },
+    {
+      "id": "2.4.2",
+      "name": "Page Titled",
+      "level": "A",
+      "status": "partly",
+      "note": "That there is a title, not that it describes the page."
+    },
+    {
+      "id": "2.4.3",
+      "name": "Focus Order",
+      "level": "A",
+      "status": "manual",
+      "note": "`keyboard/order` warns and the dialog rules come close. Whether the order makes sense is for a person."
+    },
+    {
+      "id": "2.4.4",
+      "name": "Link Purpose (In Context)",
+      "level": "A",
+      "status": "partly",
+      "note": "That a link has a name, not that the name says where it goes."
+    },
+    { "id": "2.4.5", "name": "Multiple Ways", "level": "AA", "status": "manual", "note": "" },
+    { "id": "2.4.6", "name": "Headings and Labels", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "2.4.7",
+      "name": "Focus Visible",
+      "level": "AA",
+      "status": "automated",
+      "note": "The page as it loads. A field that draws an error when it loses focus can pass on that change alone. Not inside an iframe."
+    },
+    {
+      "id": "2.4.11",
+      "name": "Focus Not Obscured (Minimum)",
+      "level": "AA",
+      "status": "partly",
+      "note": "Fixed and sticky content only, and none that ignores the pointer."
+    },
+    { "id": "2.5.1", "name": "Pointer Gestures", "level": "A", "status": "manual", "note": "" },
+    { "id": "2.5.2", "name": "Pointer Cancellation", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "2.5.3",
+      "name": "Label in Name",
+      "level": "A",
+      "status": "partly",
+      "note": "Text in the page only. Text in an image is not read."
+    },
+    {
+      "id": "2.5.4",
+      "name": "Motion Actuation",
+      "level": "A",
+      "status": "not tested",
+      "note": "The checklist assumes a site that does not react to the device being moved."
+    },
+    { "id": "2.5.7", "name": "Dragging Movements", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "2.5.8",
+      "name": "Target Size (Minimum)",
+      "level": "AA",
+      "status": "automated",
+      "note": "At 1280 by 720. A target that something else partly covers may get a warning. `layout/target-44` asks for 44 px, at 320 px wide too."
+    },
+    {
+      "id": "3.1.1",
+      "name": "Language of Page",
+      "level": "A",
+      "status": "automated",
+      "note": "Against the language the route is listed under, as the page loads. A switch on an open page is on the checklist."
+    },
+    {
+      "id": "3.1.2",
+      "name": "Language of Parts",
+      "level": "AA",
+      "status": "partly",
+      "note": "That a `lang` value is valid. A quote in another language with no `lang` is not found."
+    },
+    {
+      "id": "3.2.1",
+      "name": "On Focus",
+      "level": "A",
+      "status": "manual",
+      "note": "The keyboard walk stops with an error when focus alone leaves the page."
+    },
+    { "id": "3.2.2", "name": "On Input", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.2.3",
+      "name": "Consistent Navigation",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "3.2.4",
+      "name": "Consistent Identification",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
+    { "id": "3.2.6", "name": "Consistent Help", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.3.1",
+      "name": "Error Identification",
+      "level": "A",
+      "status": "manual",
+      "note": "The `forms/error-*` rules check how an error is marked and tied to its field. Whether the text says what is wrong is for a person."
+    },
+    {
+      "id": "3.3.2",
+      "name": "Labels or Instructions",
+      "level": "A",
+      "status": "partly",
+      "note": "Only warns, about a field with more than one label. A field with no label at all fails under 4.1.2."
+    },
+    { "id": "3.3.3", "name": "Error Suggestion", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "3.3.4",
+      "name": "Error Prevention (Legal, Financial, Data)",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
+    { "id": "3.3.7", "name": "Redundant Entry", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.3.8",
+      "name": "Accessible Authentication (Minimum)",
+      "level": "AA",
+      "status": "manual",
+      "note": "`forms/paste-blocked` finds a password field that refuses a paste."
+    },
+    {
+      "id": "4.1.2",
+      "name": "Name, Role, Value",
+      "level": "A",
+      "status": "partly",
+      "note": "The page as it loads. A state that does not follow what the control does is not found."
+    },
+    {
+      "id": "4.1.3",
+      "name": "Status Messages",
+      "level": "AA",
+      "status": "partly",
+      "note": "Only the messages a scenario asks about, with `expectAnnouncement()`."
+    }
+  ],
+  "ruleNotes": {
+    "structure/lang": "Read as the page loads.",
+    "motion/reduced": "A canvas and an animation run by a script are not seen.",
+    "motion/long": "A canvas and an animation run by a script are not seen.",
+    "forms/autocomplete": "A field in a shadow root is not read.",
+    "forms/paste-blocked": "A field in a shadow root is not read, and a handler that ignores events made by a script passes.",
+    "layout/reflow": "An ellipsis and a line clamp are never counted.",
+    "layout/text-spacing": "Text that overlaps with the spacing on is not found.",
+    "layout/zoom-200": "The size of the page at that zoom, not real zoom.",
+    "keyboard/focus-dropped": "Focus in a shadow root is one stop on its host.",
+    "keyboard/trap": "Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found.",
+    "keyboard/positive-tabindex": "Focus in a shadow root is one stop on its host.",
+    "keyboard/invisible-stop": "Focus in a shadow root is one stop on its host.",
+    "keyboard/hidden-attribute": "Focus in a shadow root is one stop on its host.",
+    "keyboard/order": "Focus in a shadow root is one stop on its host. Fixed and sticky stops are left out.",
+    "keyboard/skip-link": "Focus in a shadow root is one stop on its host. A page without a skip link gets no finding.",
+    "focus/not-visible": "The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass.",
+    "focus/faint": "The contrast of the ring is not measured.",
+    "focus/forced-colors": "Chromium's emulation, not a real Windows contrast theme.",
+    "focus/obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
+    "focus/partly-obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
+    "forms/error-unlinked": "A field tied to its hint alone passes."
+  }
+}

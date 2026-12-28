@@ -382,6 +382,25 @@ const TWICE_ENTRY = {
   target: "body > div",
 };
 
+// A suite file that runs every route in one test and catches what they throw.
+const ONE_TEST_SUITE = `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+const bodies = [];
+defineSuite((_title, body) => {
+  bodies.push(body);
+});
+
+test("every route", async ({ page }, testInfo) => {
+  for (const body of bodies) {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }
+});
+`;
+
 // One theme, one language and two routes. A variant that proves one thing
 // about one page needs no more, and every route test it leaves out is about
 // four seconds of the node job. The others keep the consumer's own config,
@@ -788,23 +807,7 @@ defineSuite((title, body) =>
     name: "suite-one-test",
     files: {
       "site/about/index.html": SKIPPED_LEVEL,
-      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
-
-const bodies = [];
-defineSuite((_title, body) => {
-  bodies.push(body);
-});
-
-test("every route", async ({ page }, testInfo) => {
-  for (const body of bodies) {
-    try {
-      await body({ page }, testInfo);
-    } catch {
-      // Swallowed.
-    }
-  }
-});
-`,
+      "e2e/a11y/suite.spec.ts": ONE_TEST_SUITE,
     },
     exit: 1,
     output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
@@ -1158,5 +1161,68 @@ test("no page yet", async ({ a11y }) => {
       /1 scenario ran marked as expected to fail/,
       /Two scenarios have the title "saving announces the result"/,
     ],
+  },
+  // The run split in two, the way ci.yml's a11y-parts does it. exit is the merge's.
+  {
+    name: "parts-clean",
+    parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
+    env: { CI: "1" },
+    exit: 0,
+    output: [/part 1 of 2/, /part 2 of 2/, /2 parts merged/],
+    absent: [/whole-run checks failed/, /This run is incomplete/],
+  },
+  {
+    name: "parts-stale-entry",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "a11y-baseline.json": baseline(),
+    },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/whole-run checks failed/, /matches no finding/],
+  },
+  {
+    // The finding sits in one part, and the merge reads it from that record.
+    name: "parts-failed",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "site/about/index.html": SKIPPED_LEVEL,
+    },
+    redParts: true,
+    env: { CI: "1" },
+    exit: 1,
+    output: [
+      /1 test failed in its own part\. The first is \/about in dark-nb\./,
+      /whole-run checks failed/,
+    ],
+    absent: [/parts merged/, /This run is incomplete/],
+  },
+  {
+    // Each test runs / and is refused the other routes, and it catches that.
+    // Playwright still has it as passed when the guard writes the status. The
+    // merge is red either way, so the output below is what proves the guard.
+    name: "parts-two-routes",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "e2e/a11y/suite.spec.ts": ONE_TEST_SUITE,
+    },
+    redParts: true,
+    env: { CI: "1" },
+    exit: 1,
+    output: [/2 tests failed in their own parts\. The first is /],
+    absent: [/parts merged/],
+  },
+  {
+    name: "parts-lost",
+    parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
+    lostPart: 2,
+    env: { CI: "1" },
+    exit: 1,
+    output: [/Part 2 of 2 left no records/],
   },
 ];

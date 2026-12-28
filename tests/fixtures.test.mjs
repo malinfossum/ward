@@ -447,6 +447,21 @@ const REJECTS = {
       expect: /::error::npm run lint changed tracked files: src\.js\. A lint that fixes/,
     },
   ],
+  "a11y-part": [
+    {
+      name: "node-ok as one part of a split run without test:a11y",
+      run: () => copied("node-ok", { env: { A11Y: "strict", A11Y_RUN: "part" } }),
+      expect: /no "test:a11y" script/,
+    },
+  ],
+  // The merge command comes with the package, which node-ok does not have.
+  "a11y-merge": [
+    {
+      name: "node-ok without the package that holds the merge command",
+      run: () => copied("node-ok", { env: { A11Y: "strict", A11Y_RUN: "merge" } }),
+      expect: /::error::a11y merge failed/,
+    },
+  ],
   dotnet: [
     {
       name: "dotnet-broken: a warning fails the build",
