@@ -21,3 +21,19 @@ updates:
       npm-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+  # The package's own pins. ward-a11y / gate is a required check, so a bump
+  # that breaks the fixture suite cannot merge.
+  - package-ecosystem: npm
+    directory: /packages/a11y
+    schedule:
+      interval: weekly
+    cooldown:
+      semver-major-days: 21
+    groups:
+      # What ships in the package. Such a bump stays red until I have read it,
+      # moved the pins in test/pack.test.ts and run npm run docs on its branch.
+      runtime:
+        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs"]
+      npm-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]

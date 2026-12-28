@@ -273,3 +273,28 @@ test(".NET majors are ignored until I move to the next runtime", () => {
   assert.deepEqual(ignores("dotnet-sdk"), ["*"]);
   assert.deepEqual(ignores("npm"), []);
 });
+
+test("the a11y group comes before the catch-all and takes majors, so Playwright and the package move together", () => {
+  const template = read("templates/dependabot.yml").replaceAll("\r\n", "\n");
+  const npm = template.slice(
+    template.indexOf("package-ecosystem: npm"),
+    template.indexOf("package-ecosystem: nuget"),
+  );
+  const group = npm.match(/ {6}a11y:\n {8}patterns:\n((?: {10}- .+\n)+)/);
+  assert.ok(group, "no a11y group in the npm block");
+  assert.deepEqual(group[1].match(/"(.+?)"/g), ['"@malinfossum/ward-a11y"', '"@playwright/test"']);
+  // Dependabot puts a package in the first group that matches it.
+  assert.ok(npm.indexOf("a11y:") < npm.indexOf("npm-minor-patch:"));
+  assert.doesNotMatch(
+    npm.slice(npm.indexOf("a11y:"), npm.indexOf("npm-minor-patch:")),
+    /update-types/,
+  );
+});
+
+test("Ward's own Dependabot config covers the accessibility package", () => {
+  const block = read(".github/dependabot.yml").split(/directory: \/packages\/a11y\r?\n/)[1];
+  assert.ok(block, "no block for /packages/a11y");
+  // The group of what ships comes first, or the catch-all takes its bumps.
+  assert.ok(block.indexOf("runtime:") > 0);
+  assert.ok(block.indexOf("runtime:") < block.indexOf("npm-minor-patch:"));
+});
