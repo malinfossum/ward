@@ -22,6 +22,9 @@
       "default": "./dist/index.js"
     }
   },
+  "bin": {
+    "ward-a11y-merge": "dist/merge.js"
+  },
   "scripts": {
     "lint": "biome ci .",
     "typecheck": "tsc --noEmit",

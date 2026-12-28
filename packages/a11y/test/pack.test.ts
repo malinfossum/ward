@@ -33,6 +33,8 @@ test("the tarball holds dist, the README, the license and package.json, and noth
   for (const needed of ["README.md", "LICENSE", "package.json"]) {
     assert.ok(paths.includes(needed), `the tarball has no ${needed}`);
   }
+  assert.ok(paths.includes("dist/merge.js"), "the tarball has no ward-a11y-merge command");
+  assert.deepEqual(pkg.bin, { "ward-a11y-merge": "dist/merge.js" });
   assert.ok(
     paths.some((path) => path.startsWith("dist/")),
     "the tarball has no dist/ file",

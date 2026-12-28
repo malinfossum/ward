@@ -143,3 +143,16 @@ test("the preview starts through the package's script, with the build folder as 
   assert.throws(() => previewCommand("dist", '/opt/a"b/node'), /cannot quote/);
   assert.throws(() => previewCommand("dist", undefined, "/opt/$x/preview.js"), /cannot quote/);
 });
+
+test("the part of a split run goes to Playwright, and a whole run has none", () => {
+  const before = process.env.WARD_A11Y_SHARD;
+  try {
+    process.env.WARD_A11Y_SHARD = "2/3";
+    assert.deepEqual(defineA11yConfig(options).shard, { current: 2, total: 3 });
+    delete process.env.WARD_A11Y_SHARD;
+    assert.equal("shard" in defineA11yConfig(options), false);
+  } finally {
+    if (before === undefined) delete process.env.WARD_A11Y_SHARD;
+    else process.env.WARD_A11Y_SHARD = before;
+  }
+});
