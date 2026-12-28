@@ -1159,4 +1159,34 @@ test("no page yet", async ({ a11y }) => {
       /Two scenarios have the title "saving announces the result"/,
     ],
   },
+  // The run split in two, the way ci.yml's a11y-parts does it. exit is the merge's.
+  {
+    name: "parts-clean",
+    parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
+    env: { CI: "1" },
+    exit: 0,
+    output: [/part 1 of 2/, /part 2 of 2/, /2 parts merged/],
+    absent: [/whole-run checks failed/, /This run is incomplete/],
+  },
+  {
+    name: "parts-stale-entry",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "a11y-baseline.json": baseline(),
+    },
+    env: { CI: "1" },
+    exit: 1,
+    output: [/whole-run checks failed/, /matches no finding/],
+  },
+  {
+    name: "parts-lost",
+    parts: 2,
+    files: { "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }) },
+    lostPart: 2,
+    env: { CI: "1" },
+    exit: 1,
+    output: [/Part 2 of 2 left no records/],
+  },
 ];

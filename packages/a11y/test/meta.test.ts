@@ -167,6 +167,8 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "test/global-setup.test.ts",
     "a page name with a line break",
   ],
+  "a part of a split run that left no records": ["fixtures/variants.mjs", 'name: "parts-lost"'],
+  "a stale entry in a split run": ["fixtures/variants.mjs", 'name: "parts-stale-entry"'],
 };
 
 test("every guard outside the rule list has its red case", () => {

@@ -69,6 +69,9 @@ function install(npmCli, work, pristine, base) {
   for (const file of ["dist/index.js", "dist/index.d.ts", "LICENSE", "README.md"]) {
     if (!existsSync(join(installed, file))) throw new Error(`The tarball has no ${file}`);
   }
+  if (!existsSync(join(base, "node_modules", ".bin", "ward-a11y-merge"))) {
+    throw new Error("The tarball gives no ward-a11y-merge command");
+  }
   const tsc = join(base, "node_modules", "typescript", "bin", "tsc");
   must(run([tsc, "--noEmit", "-p", "tsconfig.json"], { cwd: base }), "The consumer's typecheck");
 }
@@ -103,7 +106,29 @@ function slowestTest(output) {
   return top;
 }
 
-function runVariant(variant, work, pristine, base) {
+// The run in parts, the way ci.yml does it: each part starts from an empty
+// records folder on its own machine, then the merge reads all of them.
+async function runParts(variant, args, base, env) {
+  const records = join(base, "a11y-results", ".run");
+  const kept = join(base, "kept-records");
+  let stdout = "";
+  for (let part = 1; part <= variant.parts; part++) {
+    if (!(await waitForPort(PORT_WAIT_MS))) throw new Error(`port ${PREVIEW_PORT} is still taken`);
+    const shard = `${part}/${variant.parts}`;
+    const result = run(args, { cwd: base, env: { ...env, WARD_A11Y_SHARD: shard } });
+    stdout += `${result.stdout}\n${result.stderr}\n`;
+    // A part whose tests failed ends the variant: none of these seeds a finding.
+    if (result.status !== 0) return { ...result, stdout, stderr: `part ${shard} failed` };
+    if (part !== variant.lostPart) cpSync(records, kept, { recursive: true });
+  }
+  rmSync(records, { recursive: true, force: true });
+  cpSync(kept, records, { recursive: true });
+  const command = join(base, "node_modules", "@malinfossum", "ward-a11y", "dist", "merge.js");
+  const merged = run([command], { cwd: base, env });
+  return { ...merged, stdout: stdout + merged.stdout };
+}
+
+async function runVariant(variant, work, pristine, base) {
   reset(pristine, base);
   for (const path of variant.remove ?? [])
     rmSync(join(base, path), { recursive: true, force: true });
@@ -114,14 +139,18 @@ function runVariant(variant, work, pristine, base) {
 
   // The run sees CI and GitHub only when the variant asks for them.
   const env = { ...process.env, FORCE_COLOR: "0" };
-  for (const name of ["CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"]) delete env[name];
+  for (const name of ["CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "WARD_A11Y_SHARD"])
+    delete env[name];
   Object.assign(env, variant.env);
   const summary = join(work, `${variant.name}-summary.md`);
   if (variant.summary) env.GITHUB_STEP_SUMMARY = summary;
 
   const cli = join(base, "node_modules", "@playwright", "test", "cli.js");
   const config = variant.config ?? "playwright.a11y.config.ts";
-  const result = run([cli, "test", "-c", config, ...(variant.args ?? [])], { cwd: base, env });
+  const args = [cli, "test", "-c", config, ...(variant.args ?? [])];
+  const result = variant.parts
+    ? await runParts(variant, args, base, env)
+    : run(args, { cwd: base, env });
   const output = `${result.stdout}\n${result.stderr}`;
 
   // Ward's own gate uploads what a run wrote next to package.json. The
@@ -187,7 +216,7 @@ async function main() {
           `     port ${PREVIEW_PORT} was still taken ${PORT_WAIT_MS / 1000} s after the variant was due to start. ${holder}`,
         );
       } else {
-        runVariant(variant, work, pristine, base);
+        await runVariant(variant, work, pristine, base);
         // Only a variant that ran can have left the port bound.
         previous = variant.name;
       }
