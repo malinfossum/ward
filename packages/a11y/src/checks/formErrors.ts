@@ -105,8 +105,9 @@ function readForm([after, old]: readonly [number | null, string[] | null]): Form
     };
     note();
     recorder.beforePress(note);
-    // A group or a drawn control may get its first mark from the submit.
-    const labeled = recorder.find(`${FIELDS}, ${DRAWN}, [aria-labelledby]`);
+    // A group, a drawn control or a button that opens a picker may get its
+    // first mark from the submit.
+    const labeled = recorder.find(`input, ${FIELDS}, ${DRAWN}, [aria-labelledby]`);
     return { labels: [...new Set(labeled.map(labelOf))], fields: [], onSummary: false };
   }
   recorder.beforePress(() => {});
@@ -145,22 +146,36 @@ function readForm([after, old]: readonly [number | null, string[] | null]): Form
       return null;
     }
   };
-  const fieldsIn = (box: Element): Set<Element> =>
-    new Set(
-      all
-        .filter((one) => one !== box && recorder.holds(box, one))
+  // A radio group with a mark on what holds it is one field, not two.
+  const fieldsIn = (box: Element): Set<Element> => {
+    const inside = all.filter((one) => one !== box && recorder.holds(box, one));
+    const holders = new Set(inside.flatMap((one) => parts(one).slice(drawn(one).length)));
+    return new Set(
+      inside
+        .filter((one) => !holders.has(one))
         .flatMap((one) => drawn(one)[0] ?? [])
         .filter(rendered),
     );
-  // A link to the main part of the page, or to a field's whole form when it has
-  // more fields, is a way around the page and points at no field.
+  };
+  const focus = recorder.focus();
   const pages = recorder.find('main, [role="main"], body');
-  const isSkip = (target: Element, field: Element): boolean =>
+  const forms = recorder.find("form");
+  const holdsForm = (target: Element): boolean =>
+    forms.some((one) => rendered(one) && recorder.holds(target, one));
+  // A link to the main part of the page is a way around the page and points at
+  // no field. So is one to a box with a whole form in it, when the box has more
+  // than one field or the link leads from outside it to where the focus is.
+  const isSkip = (link: Element, target: Element): boolean =>
     pages.some((one) => recorder.holds(target, one)) ||
-    (recorder.holds(target, recorder.formOf(field)) && fieldsIn(target).size > 1);
+    (holdsForm(target) &&
+      (fieldsIn(target).size > 1 ||
+        (recorder.holds(target, focus) && !recorder.holds(target, link))));
   const leadsTo = (link: Element, field: Element): boolean => {
     const target = targetOf(link);
-    if (!target || isSkip(target, field)) return false;
+    if (!target || isSkip(link, target)) return false;
+    // A link to a form with one field may be a way to the search. It says
+    // nothing about a field that has no error of its own.
+    if (holdsForm(target) && !marked(field) && !refused(field)) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
     return parts(field).some((one) => one === label || recorder.holds(target, one));
   };
@@ -176,7 +191,6 @@ function readForm([after, old]: readonly [number | null, string[] | null]): Form
       (fieldsIn(target).size === 1 && !marked(target))
     );
   };
-  const focus = recorder.focus();
   // The summary is the nearest block around the focus that links to a field.
   // With focus on one of its links, the search starts at the list around it.
   const summaryLinks = (): Element[] => {

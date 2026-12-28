@@ -625,9 +625,13 @@ an answer to the press. For a field that is drawn anew by the submit, or that co
 may have lost its value, as a password does, and that is no error. A group of radio buttons is one
 field. A native field that a library keeps hidden behind its own control is judged as that control.
 A link to a box around several fields links them all and does not say which one is wrong. A link
-to the main part of the page, or to a box that holds a field's whole form and more than one field, is
-a skip link and points at no field. When the fields are in no form, a skip link to a box around them
-looks like a link to a group, so the helper takes it for a summary when focus is on it.
+to the main part of the page is a skip link and points at no field. So is one to a box that holds a
+whole form, when the box has more than one field or when the link leads from outside the box to where
+the focus is. A link to a box with a whole form and one field counts only when that field has an
+error by its own mark or by the browser's word, since it may as well be a way to the search. So the
+helper does not see that such a field lacks its mark. Two skip links still pass for a summary: one to
+a box around fields in no form, and one to a form whose one field is wrong while the focus is outside
+it, both only when the block with the focus holds the link.
 
 **Tied to a text.** A field is tied when `aria-describedby` or `aria-errormessage` points at a text a
 person can see. Whether that text is a hint or the error is not told apart, since the two look the

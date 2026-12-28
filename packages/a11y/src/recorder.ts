@@ -700,12 +700,14 @@ function pageRecorder(): PageRecorder {
     from.addEventListener("blur", onLeave, true);
   }
   hear(window);
-  // A button may act as the pointer comes up, before the mouse button does. On
-  // a touch screen the press takes focus after this, and mouseup ends it.
+  // A button may act as the pointer comes up, before the mouse button does. A
+  // mouse has moved focus by then, so what loses it next is the page's doing.
+  // On a touch screen the press takes focus after this, and mouseup ends it.
   addEventListener(
     "pointerup",
-    () => {
+    (event) => {
       leaving = false;
+      if (event.pointerType === "mouse") pressed = [];
     },
     true,
   );

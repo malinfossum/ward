@@ -872,6 +872,94 @@ for (const [what, body] of [
   });
 }
 
+// An app wrapper that holds a skip link, where the page puts focus on the
+// heading and shows no summary.
+const APP = (inner: string, link = `<a href="#content">Hopp til innhold</a>`): string =>
+  `<div id="app">${link}<div id="content"><h1 id="h" tabindex="-1">Skjema</h1>${inner}</div></div>`;
+const toHeading = (script: string): string => onGo(`${script}; at("#h").focus();`);
+
+for (const [what, body, want] of [
+  [
+    "the content with a one-field form and the focus in it",
+    APP(`<form>${field("zip")}${button}</form>`) + toHeading(wrong("zip")),
+    ["forms/error-summary #h"],
+  ],
+  [
+    "a search form with one field that is right",
+    APP(
+      `<form id="find"><input id="q" aria-label="Søk"></form><form>${field("zip")}${field("city")}${button}</form>`,
+      `<a href="#find">Hopp til søk</a>`,
+    ) + toHeading(wrong("zip")),
+    ["forms/error-summary #h"],
+  ],
+  [
+    "the content with a form and a field in no form",
+    APP(
+      `<label><input type="checkbox" id="dark"> Mørk modus</label><form>${field("zip")}${field("city")}${button}</form>`,
+    ) + toHeading(`${wrong("zip")}; ${wrong("city")}`),
+    ["forms/error-summary #h"],
+  ],
+  [
+    "a form with drawn controls and one native field that is right",
+    `<div id="app"><a href="#content">Hopp til innhold</a><h1 id="h" tabindex="-1">Skjema</h1><div id="content"><form><input id="name" aria-label="Navn">
+      <div role="combobox" tabindex="0" aria-expanded="false" aria-label="Land"></div>${button}</form></div></div>
+     <form>${field("zip")}</form>${toHeading(wrong("zip"))}`,
+    ["forms/error-summary #h"],
+  ],
+] as const) {
+  test(`form: a skip link in an app wrapper to ${what} is no summary`, async ({ page }) => {
+    await show(page, body);
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found)).toEqual(want);
+  });
+}
+
+test("form: a summary inside the one-field form it links to is a summary", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form id="box"><div id="summary" tabindex="-1" hidden><a href="#box">Feil verdi</a></div>${field("zip")}${button}</form>${refuse(wrong("zip"))}`,
+  );
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("form: a summary that links to a form with one marked radio group is a summary", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><div id="summary" tabindex="-1" hidden><a href="#box">Velg en dag</a></div>
+    <form id="box"><fieldset id="days" aria-describedby="err"><legend>Dag</legend>
+      <label><input type="radio" name="day" value="1">Mandag</label><label><input type="radio" name="day" value="2">Tirsdag</label>
+      <span id="err"></span></fieldset>${button}</form>
+    ${refuse(`at("#days").setAttribute("aria-invalid", "true"); at("#err").textContent = "Velg en dag"`)}`,
+  );
+  expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+});
+
+test("form: the label of a picker built on an input button is no error text", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("date")}<form><label for="date">Dato</label><input type="button" id="date" value="Velg dato">${button}</form>
+    ${refuse(`at("#date").setAttribute("aria-invalid", "true")`)}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-unlinked #date"]);
+});
+
+test("form: a dialog button that closes and checks as the pointer comes up names the main form", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form id="f"><label>Navn <input id="name" required></label></form>
+    <dialog aria-label="Lagre"><form method="dialog"><input aria-label="Hvorfor"><button type="button" id="yes">Ja</button></form></dialog>
+    <script>const at = (css) => document.querySelector(css); at("dialog").showModal();
+      at("#yes").addEventListener("pointerup", () => { at("dialog").close(); at("#f").reportValidity(); });</script>`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#yes"), soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
 test("form: a button that acts as the pointer comes up names the form it checks", async ({
   page,
 }) => {
