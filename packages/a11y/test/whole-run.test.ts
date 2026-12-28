@@ -417,6 +417,31 @@ test("a scenario that skips itself fails CI and is a note on my machine", () => 
   assert.match(local.notes[0] ?? "", /1 scenario skipped itself/);
 });
 
+// --repeat-each runs a scenario more than once, and any of them can skip.
+test("a scenario that skips itself in one repeat only fails CI, and the other checks still run", () => {
+  for (const skips of [0, 1]) {
+    const runs = [0, 1].map((repeat) =>
+      repeat === skips ? { ...asleep, repeat } : scenario({ repeat }),
+    );
+    const input = { ...withScenario(...runs), entries: [entry()] };
+    const { errors } = wholeRun(input);
+    assert.equal(errors.length, 2, errors.join("\n"));
+    assert.match(errors[0] ?? "", /1 scenario skipped itself\. The first is saves a filter/);
+    assert.match(errors[1] ?? "", /matches no finding/);
+  }
+});
+
+test("an entry matched in the repeat that ran is not stale because another repeat skipped", () => {
+  for (const skips of [0, 1]) {
+    const runs = [0, 1].map((repeat) =>
+      repeat === skips ? { ...asleep, repeat } : scenario({ repeat, matched: [entryKey(listed)] }),
+    );
+    const { errors, notes } = wholeRun({ ...withScenario(...runs), ci: false });
+    assert.deepEqual(errors, []);
+    assert.match(notes[0] ?? "", /1 scenario skipped itself/);
+  }
+});
+
 test("a scenario's rule listed on a route covers nothing and is stale", () => {
   const wrong = entry({ where: "/about", rule: "dialog/escape", target: "#dialog" });
   // What a route test says it ran holds no scenario rule.

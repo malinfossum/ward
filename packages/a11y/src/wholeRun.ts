@@ -202,7 +202,7 @@ export function mergeRepeats(records: RunRecord[]): RunRecord[] {
 // repeat and always count; the rest read one merged record per route and only
 // mean something when every route ran in every project.
 export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
-  const rest = afterRun({ ...input, records: mergeRepeats(input.records) });
+  const rest = afterRun(input);
   return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
 }
 
@@ -210,9 +210,12 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   errors: string[];
   notes: string[];
 } {
-  // A scenario that skipped itself checked nothing, so it did not run.
-  const asleep = all.filter((run) => isScenario(run) && run.status === "skipped");
-  const records = all.filter((run) => !asleep.includes(run));
+  // A scenario that skipped itself checked nothing, so it did not run. Taken
+  // out before the repeats are merged: one skipped repeat would else make the
+  // scenario look unfinished, and that stops the checks without an error.
+  const skips = (run: RunRecord): boolean => isScenario(run) && run.status === "skipped";
+  const asleep = mergeRepeats(all.filter(skips));
+  const records = mergeRepeats(all.filter((run) => !skips(run)));
   const started = new Set(records.map((run) => `${run.project}\n${run.where}`));
   const missing = expected.filter((route) => !started.has(`${route.project}\n${route.where}`));
   if (missing.length > 0) {
