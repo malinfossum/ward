@@ -2,7 +2,7 @@
 
 A summary of what Ward is, how it works, how it is built and where it stands.
 
-**Last updated:** 25.11.2026 · **Version:** v1.11.0 · **Status:** finished and in daily use
+**Last updated:** 28.12.2026 · **Version:** v1.12.0 · **Status:** finished and in daily use
 
 ---
 
@@ -20,7 +20,7 @@ The idea was one public repo that holds the whole standard. Every repo, scaffold
 
 I open a pull request in one of my repos. Its caller, `.github/workflows/ward.yml`, calls `ci.yml@v1` in Ward with the folders that hold each stack. Ward starts one job per module. The identity module checks that every commit is mine or Dependabot's and carries no AI attribution. The node module runs the `lint`, `typecheck`, `test` and `build` scripts the repo defines, and fails if lint changes a tracked file. The dotnet module builds with warnings as errors, checks formatting, runs the tests and looks for pending EF Core migrations. The PowerShell module runs Pester 5. CodeQL runs beside them through the caller's own `codeql` job.
 
-At the end, the `gate` job reads every module's result. A failed or cancelled module fails the gate, and a module the repo doesn't use is skipped. The ruleset on `main` requires `ward / gate`, so the merge button stays locked until it is green.
+At the end, the `gate` job reads every module's result. A failed or canceled module fails the gate, and a module the repo doesn't use is skipped. The ruleset on `main` requires `ward / gate`, so the merge button stays locked until it is green.
 
 If the pull request is a Dependabot bump, a second workflow decides whether it may merge on its own. Patch and minor updates, majors of development dependencies and Ward bumps to a release tag merge when every check is green. Third-party actions and runtime-bound .NET packages wait for me.
 
@@ -49,11 +49,11 @@ GitHub Actions reusable workflows. Node 26 scripts with no runtime dependencies,
 
 ## Install
 
-Ward is meant for my own repos, but it is public and MIT licensed, so anyone can call it. Copy `templates/ward.yml` to `.github/workflows/ward.yml` and set the inputs for the folders that hold each stack. The README lists the modules and their inputs. To get the ruleset, Dependabot and settings as well, `tools/apply.mjs` does the whole setup and shows each change before it makes it.
+Ward is meant for my own repos, but it is public and MIT licensed, so anyone can call it. Copy `templates/ward.yml` to `.github/workflows/ward.yml` and set the inputs for the folders that hold each stack. The modules and their inputs are in `docs/modules.md`. To get the ruleset, Dependabot and settings as well, `tools/apply.mjs` does the whole setup and shows each change before it makes it.
 
 ## Status
 
-Version v1.11.0, released 25.11.2026. It is the 15th release; the first, v1.0.0, came on 29.09.2026. `main` has 226 commits from 25.09.2026 to 25.11.2026, across 66 pull requests. The unit tests run 340 tests: 339 pass and 1 is skipped, because it needs a GitHub token. The 19 fixture tests run the real scripts against good and broken projects, and all 19 pass. The scripts in `tools/` are 3 892 lines and the workflows 631. The tests are 6 131 lines.
+Version v1.12.0, released 15.12.2026. It is the 18th release; the first, v1.0.0, came on 29.09.2026. `main` has 378 commits from 25.09.2026 to 23.12.2026, across 85 pull requests. The unit tests run 358 tests: 357 pass and 1 is skipped, because it needs a GitHub token. The 37 fixture tests run the real scripts against good and broken projects, and all 37 pass. The scripts in `tools/` are 4,050 lines and the workflows 671. The tests are 6,588 lines.
 
 18 repos call Ward today, Ward included: 17 on my own account and one in an organization. One joint repo is not on it yet, because the co-owner has not agreed to the caller and the ruleset.
 
@@ -71,9 +71,9 @@ Ward was for catching problems before they reach `main` without me checking each
 
 ## Feedback and contributions
 
-1. **Accessibility is the weakest part, and it is what I build next.** Accessibility matters to me, so I want Ward to test it as seriously as it tests builds. The design planned a shared package with Playwright helpers and a live-region audit. It hasn't shipped yet. Today Ward only runs a repo's own `test:a11y` script if it has one. My next step is to research what a thorough check covers and build that package.
+1. **Accessibility is the weakest part, and it is what I build next.** Accessibility matters to me, so I want Ward to test it as seriously as it tests builds. The design planned a shared package with Playwright helpers and a live-region audit. The package now exists in `packages/a11y` with its first checks, but it is not published yet. Until it is, Ward runs a repo's own `test:a11y` script when the `a11y` input is on. My next step is to finish the package and publish it.
 2. **Python and Docker are detected but not covered.** `stacks.json` lists both as planned, so the audit reports them as uncovered stacks rather than checking them.
-3. **The pin rule is easy to get wrong.** A release cannot pin its own merge commit, so the template lags one release behind. The test catches mistakes, but the rule itself needs a careful read of the README.
+3. **The pin rule is easy to get wrong.** A release cannot pin its own merge commit, so the template lags one release behind. The test catches mistakes, but the rule itself needs a careful read of `docs/development.md`.
 4. **One live test needs a token.** The test that checks Ward against its own baseline is skipped offline, so it only runs where a GitHub token is set.
 
 Ward is MIT licensed and pull requests are welcome. I hope the tool can be useful to more people than me.

@@ -5,7 +5,7 @@ never heard about the framework I switched to, the live link 404s. This check re
 face and compares it against what is actually in the repo.
 
 The checker is [`tools/repo-hygiene.mjs`](../tools/repo-hygiene.mjs). It has no dependencies and
-runs on Node 24. It moved here from workbench in Ward 1.1.0.
+runs on Node 26. It moved here from workbench in Ward 1.1.0.
 
 ## What it checks
 
