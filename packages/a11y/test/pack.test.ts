@@ -69,6 +69,11 @@ test("the axe packages, pixelmatch and pngjs are the only dependencies, each exa
   });
 });
 
+// It writes the code in dist/, so its bump waits for me like the ones above.
+test("TypeScript is the version I have read", () => {
+  assert.equal(pkg.devDependencies.typescript, "6.0.3");
+});
+
 test("the package's LICENSE is Ward's, byte for byte", () => {
   const own = readFileSync(join(packageRoot, "LICENSE"));
   const wards = readFileSync(join(packageRoot, "..", "..", "LICENSE"));

@@ -829,6 +829,8 @@ A site whose run does not fit in one 30 minute job sets `a11y-parts` in its Ward
 - A part is set by `WARD_A11Y_SHARD` (`2/4`), never by `--shard`, which is still a filter and still an error in CI.
 - A part reports its own findings and leaves the whole-run checks to `ward-a11y-merge`.
 - A part that left no records fails the merge, which names it.
+- A test that failed in its part fails the merge too, so a pipeline that reads only the merge is not green on findings. A test that leaves no record is seen only in its own part, so every part must pass as well.
+- A green merge removes the records, so they cannot stand in for a lost part of the next run. A red one keeps them.
 
 ## Reporting
 
@@ -857,8 +859,8 @@ only, and the docs say so.
 - `tools/drift.mjs`: `a11y-baseline.json`, `playwright.a11y.config.*` and
   `e2e/a11y/suite.spec.ts` join the guarded list, so a pull request that edits what the package
   checks gets the warning.
-- `templates/dependabot.yml`: an `a11y` group ahead of `npm-minor-patch`, holding the package and
-  `@playwright/test`, with majors included so the two move together. The existing policy merges a
+- `templates/dependabot.yml`: an `a11y` group ahead of `npm-minor-patch`, holding the package,
+  `@playwright/test`, `playwright` and `playwright-core`, with majors included so they move together. The existing policy merges a
   green dev-dependency major after the 21-day cooldown and holds a red one. The template's opening
   comment calls Ward's own pins "the one exception" to "majors are never grouped". This group is a
   second exception, and the comment is updated to say so.

@@ -108,7 +108,7 @@ function slowestTest(output) {
 
 // The run in parts, the way ci.yml does it: each part starts from an empty
 // records folder on its own machine, then the merge reads all of them.
-async function runParts(variant, args, base, env) {
+async function runParts(npmCli, variant, args, base, env) {
   const records = join(base, "a11y-results", ".run");
   const kept = join(base, "kept-records");
   let stdout = "";
@@ -123,12 +123,11 @@ async function runParts(variant, args, base, env) {
   }
   rmSync(records, { recursive: true, force: true });
   cpSync(kept, records, { recursive: true });
-  const command = join(base, "node_modules", "@malinfossum", "ward-a11y", "dist", "merge.js");
-  const merged = run([command], { cwd: base, env });
+  const merged = run([npmCli, "exec", "--no", "--", "ward-a11y-merge"], { cwd: base, env });
   return { ...merged, stdout: stdout + merged.stdout };
 }
 
-async function runVariant(variant, work, pristine, base) {
+async function runVariant(npmCli, variant, work, pristine, base) {
   reset(pristine, base);
   for (const path of variant.remove ?? [])
     rmSync(join(base, path), { recursive: true, force: true });
@@ -149,7 +148,7 @@ async function runVariant(variant, work, pristine, base) {
   const config = variant.config ?? "playwright.a11y.config.ts";
   const args = [cli, "test", "-c", config, ...(variant.args ?? [])];
   const result = variant.parts
-    ? await runParts(variant, args, base, env)
+    ? await runParts(npmCli, variant, args, base, env)
     : run(args, { cwd: base, env });
   const output = `${result.stdout}\n${result.stderr}`;
 
@@ -216,7 +215,7 @@ async function main() {
           `     port ${PREVIEW_PORT} was still taken ${PORT_WAIT_MS / 1000} s after the variant was due to start. ${holder}`,
         );
       } else {
-        await runVariant(variant, work, pristine, base);
+        await runVariant(npmCli, variant, work, pristine, base);
         // Only a variant that ran can have left the port bound.
         previous = variant.name;
       }

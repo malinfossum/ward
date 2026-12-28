@@ -14,15 +14,18 @@ export function failureText(heading: string, lines: string[]): string {
 }
 
 // The checks that need every record, for a run in one piece (the teardown)
-// and for one in parts (the merge). Null when nothing is wrong.
+// and for one in parts (the merge, which adds the tests that failed there).
+// Null when nothing is wrong.
 export function finishRun(
   configDir: string,
   expected: ExpectedRoute[],
   filters: string[],
+  failedBefore: string[] = [],
 ): string | null {
   const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
   const records = readRecords(configDir);
-  const { errors, notes } = wholeRun({ expected, records, entries, ci: isCI(), filters });
+  const { errors: found, notes } = wholeRun({ expected, records, entries, ci: isCI(), filters });
+  const errors = [...failedBefore, ...found];
   for (const note of notes) console.log(note);
   return errors.length > 0 ? failureText("ward-a11y whole-run checks failed", errors) : null;
 }

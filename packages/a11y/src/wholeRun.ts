@@ -55,6 +55,17 @@ const firstOf = (runs: RunRecord[]): string => {
   return `${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}`;
 };
 
+// A run in one piece fails by its own tests. The merge ran none, so it reads
+// their status from the records. No status means the worker died.
+export function failedTests(records: RunRecord[]): string[] {
+  const failed = records.filter((run) => run.status !== "passed" && run.status !== "skipped");
+  if (failed.length === 0) return [];
+  const where = failed.length === 1 ? "its own part" : "their own parts";
+  return [
+    `${plural(failed.length, "test")} failed in ${where}. The first is ${firstOf(failed)}. The log of that part says why.`,
+  ];
+}
+
 const isScenario = (run: RunRecord): boolean => run.scenario !== undefined;
 
 // One error for all the tests of a kind that did the same wrong thing.
@@ -234,7 +245,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
       [unfinished.filter(isScenario).length, "scenario"],
     ] as const;
     const what = kinds.filter(([count]) => count > 0).map(([count, kind]) => plural(count, kind));
-    const note = `ward-a11y: whole-run checks skipped, because ${what.join(" and ")} did not finish. Their own errors are above.`;
+    const note = `ward-a11y: whole-run checks skipped, because ${what.join(" and ")} did not finish. Their own errors say why.`;
     return { errors: [], notes: [note] };
   }
 

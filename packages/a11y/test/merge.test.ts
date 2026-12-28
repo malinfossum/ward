@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,7 @@ const record = (where: string, title: string): RunRecord => ({
   finished: true,
   guarded: true,
   threw: false,
+  status: "passed",
   repeat: 0,
 });
 
@@ -31,13 +32,19 @@ function merge(fill: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "ward-merge-"));
   try {
     fill(dir);
-    const env = { ...process.env, CI: "1", GITHUB_ACTIONS: "" };
+    const summary = join(dir, "summary.md");
+    const env = { ...process.env, CI: "1", GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: summary };
     const result = spawnSync(process.execPath, [join(packageRoot, "src", "merge.ts")], {
       cwd: dir,
       encoding: "utf8",
       env,
     });
-    return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
+    return {
+      status: result.status,
+      output: `${result.stdout}\n${result.stderr}`,
+      summary: existsSync(summary) ? readFileSync(summary, "utf8") : "",
+      kept: existsSync(join(dir, "a11y-results", ".run", "1.part")),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -47,7 +54,7 @@ const part = (dir: string, current: number, filters: string[] = []): void =>
   writePart(dir, { current, total: 2, expected, filters });
 
 test("two parts that cover every route merge into a green run", () => {
-  const { status, output } = merge((dir) => {
+  const { status, output, summary, kept } = merge((dir) => {
     writeRecord(dir, record("/", "Forside"));
     writeRecord(dir, record("/about", "Om"));
     part(dir, 1);
@@ -55,6 +62,45 @@ test("two parts that cover every route merge into a green run", () => {
   });
   assert.equal(status, 0, output);
   assert.match(output, /2 parts merged/);
+  assert.equal(summary, "");
+  // Left behind, they would stand in for a lost part of the next run.
+  assert.equal(kept, false);
+});
+
+test("a test that failed in its own part makes the merge red too", () => {
+  const { status, output } = merge((dir) => {
+    writeRecord(dir, { ...record("/", "Forside"), status: "failed", threw: true });
+    writeRecord(dir, record("/about", "Om"));
+    part(dir, 1);
+    part(dir, 2);
+  });
+  assert.equal(status, 1, output);
+  assert.match(output, /1 test failed in its own part\. The first is \/ in dark-nb\./);
+  assert.doesNotMatch(output, /parts merged/);
+});
+
+test("a test whose worker died makes the merge red", () => {
+  const { status, output } = merge((dir) => {
+    const { status: _, ...died } = record("/", "Forside");
+    writeRecord(dir, { ...died, finished: false });
+    writeRecord(dir, record("/about", "Om"));
+    part(dir, 1);
+    part(dir, 2);
+  });
+  assert.equal(status, 1, output);
+  assert.match(output, /1 test failed in its own part/);
+});
+
+test("a red merge says so in the job summary and keeps the records", () => {
+  const { status, summary, kept } = merge((dir) => {
+    writeRecord(dir, record("/", "Same"));
+    writeRecord(dir, record("/about", "Same"));
+    part(dir, 1);
+    part(dir, 2);
+  });
+  assert.equal(status, 1);
+  assert.match(summary, /The merged run failed\. See the log and the annotations\./);
+  assert.equal(kept, true);
 });
 
 test("two routes with one title are found across parts", () => {

@@ -33,7 +33,7 @@ const attached = result([
   attach(report),
 ]);
 
-const ENV_KEYS = ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"] as const;
+const ENV_KEYS = ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "WARD_A11Y_SHARD"] as const;
 
 function saveEnv(): Record<string, string | undefined> {
   return Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -94,6 +94,14 @@ test("on GitHub the reporter prints the list, one annotation per rule and the jo
     restoreEnv(before);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a part's summary says that the whole-run checks come later", () => {
+  const text = summaryOf((reporter) => {
+    process.env.WARD_A11Y_SHARD = "1/2";
+    reporter.onEnd({ status: "passed" } as FullResult);
+  });
+  assert.match(text, /Part 1 of 2\. The checks that need the whole run come in the merge\./);
 });
 
 test("on my machine it prints the list and nothing else, and a clean run prints nothing", (t) => {
