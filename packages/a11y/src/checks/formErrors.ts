@@ -40,7 +40,8 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
   const { rendered } = globalThis.__wardA11y;
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-  const FIELDS = "input, select, textarea, [aria-invalid]";
+  const FIELDS =
+    'input:not([type="hidden"], [type="submit"], [type="image"], [type="reset"], [type="button"]), select, textarea, [aria-invalid]';
   const all = recorder.find(FIELDS);
 
   // The control a person meets. A library may draw its own checkbox or list
@@ -95,7 +96,8 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
       ...parts(el).flatMap((one) => [...((one as Field).labels ?? [])]),
       ...named(el, ["aria-labelledby"]),
     ]);
-    return [...labels].map(shownText).join(" ").replace(/\d+/g, "#").trim();
+    const texts = [...labels].map(shownText).filter((text) => text !== "");
+    return texts.join(" ").replace(/\d+/g, "#");
   };
 
   const state: FormState = { fields: [], onSummary: false };
@@ -147,14 +149,22 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
       return null;
     }
   };
-  // A link to the form, or to the part of the page that holds it, is a way
-  // around the page and points at no field.
-  const PAGE = 'form, main, [role="main"], body, html';
-  const holdsForm = (target: Element): boolean =>
-    target.matches(PAGE) || target.querySelector(PAGE) !== null;
+  const fieldsIn = (box: Element): Set<Element> =>
+    new Set(
+      all
+        .filter((one) => one !== box && recorder.holds(box, one))
+        .flatMap((one) => drawn(one)[0] ?? [])
+        .filter(rendered),
+    );
+  // A link to the main part of the page, or to a field's whole form when it has
+  // more fields, is a way around the page and points at no field.
+  const pages = recorder.find('main, [role="main"], body');
+  const isSkip = (target: Element, field: Element): boolean =>
+    pages.some((one) => recorder.holds(target, one)) ||
+    (recorder.holds(target, recorder.formOf(field)) && fieldsIn(target).size > 1);
   const leadsTo = (link: Element, field: Element): boolean => {
     const target = targetOf(link);
-    if (!target || holdsForm(target)) return false;
+    if (!target || isSkip(target, field)) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
     return parts(field).some(
       (one) => one === target || one === label || recorder.holds(target, one),
@@ -169,12 +179,7 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     const mine = parts(field);
     const direct = target instanceof HTMLLabelElement || mine.includes(target);
     if (direct) return true;
-    const inside = new Set(
-      all
-        .filter((one) => one !== target && recorder.holds(target, one))
-        .flatMap((one) => drawn(one)[0] ?? []),
-    );
-    return inside.size === 1 && !marked(target);
+    return fieldsIn(target).size === 1 && !marked(target);
   };
   const focus = recorder.focus();
   // The summary is the nearest block around the focus that links to a field.

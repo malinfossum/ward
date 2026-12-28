@@ -697,6 +697,15 @@ function pageRecorder(): PageRecorder {
     from.addEventListener("blur", onLeave, true);
   }
   hear(window);
+  // A button may act as the pointer comes up, before the mouse button does. On
+  // a touch screen the press takes focus after this, and mouseup ends it.
+  addEventListener(
+    "pointerup",
+    () => {
+      leaving = false;
+    },
+    true,
+  );
   // The browser moves focus while the button is down. Focus a click handler
   // moves comes after it is up.
   addEventListener(
@@ -869,7 +878,9 @@ function pageRecorder(): PageRecorder {
       // form that was refused is there to be corrected, so one that is gone
       // from view gives way. Its box may be display: contents.
       const inView = (form: Element): boolean =>
-        [form, ...form.querySelectorAll("*")].some((el) => el.checkVisibility());
+        [form, ...form.querySelectorAll("*")].some((el) =>
+          el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+        );
       if (act?.form && (!refused || inView(act.form))) return act.form;
       if (act || refused) return refused?.form ?? null;
       return focused.findLast((one) => one.seq > after && one.form !== null)?.form ?? null;

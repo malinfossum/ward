@@ -887,6 +887,91 @@ for (const [what, open, close] of [
   });
 }
 
+test("form: a skip link to a box around a form in a root is no error summary", async ({ page }) => {
+  await show(
+    page,
+    `<div id="top" tabindex="-1"><a href="#content">Hopp til innhold</a></div><h1>Skjema</h1>
+    <div id="content"><div id="host"></div></div><script>
+      const root = document.querySelector("#host").attachShadow({ mode: "open" });
+      root.innerHTML = '<form>${field("zip")}${field("city")}${button}</form>';
+      const at = (css) => document.querySelector(css) ?? root.querySelector(css);
+      at("form").addEventListener("submit", (event) => {
+        event.preventDefault(); ${wrong("zip")}; at("#top").focus();
+      });</script>`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found).filter((one) => one.startsWith("forms/error-summary"))).toEqual([
+    "forms/error-summary #top",
+  ]);
+});
+
+// The box a summary links to may have a form in it, and still be about one field.
+for (const [what, body] of [
+  [
+    "a box around a form with one field",
+    `<section id="box"><form>${field("zip")}${button}</form></section>`,
+  ],
+  ["a form with one field", `<form id="box">${field("zip")}${button}</form>`],
+  [
+    "a form with one field, a hidden value and a submit button",
+    `<form id="box"><input type="hidden" name="token" value="1">${field("zip")}<input type="submit" id="go" value="Lagre"></form>`,
+  ],
+  [
+    "a box around a field and its date picker",
+    `<div id="box">${field("zip")}<dialog><form method="dialog"><input aria-label="Måned"><input aria-label="År"></form></dialog></div>
+     ${field("city")}${button}`,
+  ],
+] as const) {
+  test(`form: a summary that links to ${what} is a summary`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><div id="summary" tabindex="-1" hidden><a href="#box">Feil verdi</a></div>${body}${refuse(wrong("zip"))}`,
+    );
+    expect(await expectFormErrors(page, ctx, press(page, "#go"), soon)).toEqual([]);
+  });
+}
+
+test("form: a button that acts as the pointer comes up names the form it checks", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<h1>Skjema</h1><form><label>Navn <input id="name" required></label><input id="city" aria-label="Sted"></form>${button}
+    <script>document.querySelector("#go").addEventListener("pointerup", () => document.querySelector("form").reportValidity());</script>`,
+  );
+  const act = async () => {
+    await page.locator("#city").fill("Moss");
+    await page.locator("#go").click();
+  };
+  const found = await expectFormErrors(page, ctx, act, soon);
+  expect(names(found)).toContain("forms/error-unmarked #name");
+});
+
+for (const style of ["visibility: hidden", "opacity: 0"]) {
+  test(`form: a dialog that closes with ${style} leaves the form behind it`, async ({ page }) => {
+    await show(
+      page,
+      `<h1>Skjema</h1><form id="f"><label>Navn <input id="name" required></label></form>
+      <div id="box" role="dialog" aria-label="Lagre"><form><input aria-label="Hvorfor"><button type="button" id="go">Ja</button></form></div>
+      ${onGo(`at("#box").style = "${style}"; at("#f").reportValidity();`)}`,
+    );
+    const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+    expect(names(found)).toContain("forms/error-unmarked #name");
+  });
+}
+
+test("form: a label that only loses an empty part is no error text", async ({ page }) => {
+  await show(
+    page,
+    `<h1>Skjema</h1>${summary("price")}<form><span id="l">Pris</span><span id="err"></span><span id="unit">(kr)</span>
+    <input id="price" aria-labelledby="l err unit">${button}</form>${refuse(
+      `at("#err").remove(); at("#price").setAttribute("aria-invalid", "true")`,
+    )}`,
+  );
+  const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
+  expect(names(found)).toEqual(["forms/error-unlinked #price"]);
+});
+
 test("form: a group that says it is right is no field with an error", async ({ page }) => {
   await show(
     page,

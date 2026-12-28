@@ -620,11 +620,14 @@ when the dialog opened, since on another control it may close a tooltip first.
 form that was submitted, and those the summary links to. The form is the one of the last press or
 `submit` event. When that press was outside every form, or its form is gone from view as with a dialog
 that closed, an `invalid` event after it may still name one. One that comes as the press takes focus
-from a field does not. For a field that is drawn anew by the submit, or that comes with a new page, only marks and links tell: it
+from a field does not, unless the page delays that check until after the click: then it looks like
+an answer to the press. For a field that is drawn anew by the submit, or that comes with a new page, only marks and links tell: it
 may have lost its value, as a password does, and that is no error. A group of radio buttons is one
 field. A native field that a library keeps hidden behind its own control is judged as that control.
 A link to a box around several fields links them all and does not say which one is wrong. A link
-to the form, or to a part of the page that holds it, is a skip link and points at no field.
+to the main part of the page, or to a box that holds a field's whole form and more than one field, is
+a skip link and points at no field. When the fields are in no form, a skip link to a box around them
+looks like a link to a group, so the helper takes it for a summary when focus is on it.
 
 **Tied to a text.** A field is tied when `aria-describedby` or `aria-errormessage` points at a text a
 person can see. Whether that text is a hint or the error is not told apart, since the two look the
