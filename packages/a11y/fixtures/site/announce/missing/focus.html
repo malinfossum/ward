@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <main><h1>Filter</h1><button id="go" type="button">Lagre</button></main>
+    <p id="note" tabindex="-1"></p>
+    <script>
+      document.querySelector("#go").addEventListener("click", () => {
+        const note = document.querySelector("#note");
+        note.textContent = "Lagret";
+        note.focus();
+      });
+    </script>
+  </body>
+</html>

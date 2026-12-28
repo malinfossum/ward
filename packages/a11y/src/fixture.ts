@@ -1,33 +1,34 @@
 import { test as base } from "@playwright/test";
 import { enterGuard, guardError, leaveGuard } from "./guard.ts";
-import { getRunOptions, metaOf, perLanguage, storageFor } from "./options.ts";
+import { getRunOptions, metaOf, storageFor } from "./options.ts";
+import { installRecorder } from "./recorder.ts";
 import { updateRecord } from "./records.ts";
 import { addStorage } from "./route.ts";
-
-export interface A11y {
-  // The language and the theme of the project this test runs in.
-  readonly lang: string;
-  readonly theme: string;
-  // Picks this language's route from one value per language.
-  route(perLanguage: string | Record<string, string>): string;
-}
+import { type A11y, Scenario, scenarioHelpers } from "./scenario.ts";
 
 // The guard runs for every test under defineA11yConfig(), whether the test
 // asks for a11y or not. It writes the theme and the language before the first
 // load, and when the test was a route test it writes the final status, the
 // expected status and the retry into the route's run record, so the teardown
-// can tell a route test whose failure the suite file hid. Both fixtures throw
-// under a config defineA11yConfig() did not make: the repo's functional
-// Playwright config must ignore e2e/a11y/.
-// biome-ignore lint/suspicious/noConfusingVoidType: Playwright types a fixture with no value as void, so use() takes no argument
-export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
+// can tell a route test whose failure the suite file hid. Every other test is
+// a scenario: the recorder goes in before its first load, also when a
+// beforeEach hook loads the page, and the guard fails it at the end with what
+// its helpers found. A test cannot catch that. Both fixtures throw under a
+// config defineA11yConfig() did not make: the repo's functional Playwright
+// config must ignore e2e/a11y/.
+export const test = base.extend<{ a11y: A11y; wardA11yGuard: Scenario }>({
   wardA11yGuard: [
     async ({ page }, use, testInfo) => {
       const options = getRunOptions();
       const meta = metaOf(testInfo.project);
       await addStorage(page, storageFor(options, meta.theme, meta.lang));
+      const scenario = new Scenario(testInfo, meta.lang);
+      if (scenario.active) {
+        await installRecorder(page.context());
+        scenario.start();
+      }
       enterGuard(testInfo.testId);
-      await use();
+      await use(scenario);
       const misuse = guardError(testInfo.testId);
       const at = leaveGuard(testInfo.testId);
       if (at) {
@@ -37,22 +38,17 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: void }>({
           retry: testInfo.retry,
         });
       }
+      const failure = scenario.active ? await scenario.finish(testInfo) : undefined;
       // A test that ran a second route fails, also when the suite file
       // caught the error.
       if (misuse) throw new Error(misuse);
+      if (failure) throw new Error(failure);
     },
     { auto: true },
   ],
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern, and a11y needs no other fixture
-  a11y: async ({}, use, testInfo) => {
-    const options = getRunOptions();
+  a11y: async ({ page, wardA11yGuard }, use, testInfo) => {
     const meta = metaOf(testInfo.project);
-    await use({
-      lang: meta.lang,
-      theme: meta.theme,
-      route: (value) =>
-        perLanguage(value, meta.lang, Object.keys(options.languages), "a11y.route()"),
-    });
+    await use(scenarioHelpers(page, wardA11yGuard, getRunOptions(), meta, testInfo.title));
   },
 });
 

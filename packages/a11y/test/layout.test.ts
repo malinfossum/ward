@@ -118,11 +118,10 @@ test("content that only starts to scroll under the override is not lost", () => 
 });
 
 test("a target too small at both widths is one finding that names both sizes", () => {
-  const findings = targetFindings(
-    "/",
-    [{ target: "#add", width: 32, height: 32 }],
-    [{ target: "#add", width: 32, height: 32 }],
-  );
+  const findings = targetFindings("/", [
+    ["320 px", [{ target: "#add", width: 32, height: 32 }]],
+    ["1280 px", [{ target: "#add", width: 32, height: 32 }]],
+  ]);
   assert.deepEqual(
     findings.map((found) => [found.rule, found.label, found.target]),
     [["layout/target-44", "house", "#add"]],
@@ -134,16 +133,20 @@ test("a target too small at both widths is one finding that names both sizes", (
 });
 
 test("a target too small at 320 px only names 320 px only", () => {
-  const findings = targetFindings("/", [{ target: "#grow", width: 32, height: 32 }], []);
+  const findings = targetFindings("/", [["320 px", [{ target: "#grow", width: 32, height: 32 }]]]);
   assert.equal(findings.length, 1);
   assert.match(findings[0]?.message ?? "", /at 320 px\./);
   assert.doesNotMatch(findings[0]?.message ?? "", /1280/);
 });
 
 test("a target size is given to one decimal, so a 43.6 px button never reads as 44 px", () => {
-  const findings = targetFindings("/", [{ target: "#almost", width: 43.6, height: 43.62 }], []);
+  const findings = targetFindings("/", [
+    ["320 px", [{ target: "#almost", width: 43.6, height: 43.62 }]],
+  ]);
   assert.match(findings[0]?.message ?? "", /It measures 43\.6 × 43\.6 px at 320 px\./);
-  const close = targetFindings("/", [{ target: "#almost", width: 43.96, height: 120 }], []);
+  const close = targetFindings("/", [
+    ["320 px", [{ target: "#almost", width: 43.96, height: 120 }]],
+  ]);
   assert.match(close[0]?.message ?? "", /It measures 43\.9 × 120 px at 320 px\./);
 });
 

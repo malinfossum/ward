@@ -108,6 +108,7 @@ export interface PageHelpers {
   followingInDom(after: number): number[] | null;
   coverOf(): Cover;
   lastFocus(): Focused | null;
+  idOf(el: Element): number;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
   collapseSelection(): void;
@@ -177,9 +178,10 @@ function pageHelpers(): PageHelpers {
   // The .sr-only pattern, on the element or an ancestor: a box of at most
   // 1 x 1 px that hides its overflow, or a clip that shows nothing. A screen
   // reader reads it and the eye is not meant to see it, so it is neither a
-  // target nor lost content.
+  // target nor lost content. The ancestors are those of the flat tree, across
+  // shadow roots.
   function visuallyHidden(el: Element): boolean {
-    for (let node: Element | null = el; node; node = node.parentElement) {
+    for (let node: Element | null = el; node; node = flatParent(node)) {
       const style = getComputedStyle(node);
       if (style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)") {
         return true;
@@ -289,7 +291,7 @@ function pageHelpers(): PageHelpers {
     // A box in a fixed one is placed against the viewport, which scrolling
     // does not move. Any other is placed in the document.
     let fixed = false;
-    for (let up: Element | null = el; up && !fixed; up = up.parentElement) {
+    for (let up: Element | null = el; up && !fixed; up = flatParent(up)) {
       fixed = getComputedStyle(up).position === "fixed";
     }
     const x = fixed ? 0 : scrollX;
@@ -302,7 +304,7 @@ function pageHelpers(): PageHelpers {
     for (
       let up: Element | null = el;
       up && up !== stop && up !== document.body && up !== document.documentElement;
-      up = up.parentElement
+      up = flatParent(up)
     ) {
       const style = getComputedStyle(up);
       const placed =
@@ -1186,6 +1188,7 @@ function pageHelpers(): PageHelpers {
     followingInDom,
     coverOf,
     lastFocus,
+    idOf,
     byId,
     deepFocus,
     collapseSelection,
@@ -1203,12 +1206,16 @@ function pageHelpers(): PageHelpers {
   };
 }
 
+// Installs the helpers in the document it runs in, once. The recorder's init
+// script starts with it too.
+export const helpersSource = `globalThis.__wardA11y ??= (${pageHelpers.toString()})()`;
+
 // Evaluating a string goes through the debugger, not a script element, so a
 // strict Content-Security-Policy on the page does not block it. Through
 // readPage, so a client redirect that lands meanwhile installs them on the
 // page it landed on.
 export async function installPageHelpers(page: Page): Promise<void> {
-  await readPage(page, `globalThis.__wardA11y ??= (${pageHelpers.toString()})(), undefined`);
+  await readPage(page, `${helpersSource}, undefined`);
 }
 
 // Whether the page rendered a main with content, and how many elements could

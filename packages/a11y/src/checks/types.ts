@@ -31,3 +31,8 @@ export interface CheckContext {
   // before that runs out (stress test B2).
   budget?: { started: number; timeout: number };
 }
+
+export interface WaitOptions {
+  // How long to wait for the result after the action, in ms.
+  timeout?: number;
+}

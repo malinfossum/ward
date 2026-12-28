@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Filter</title>
+  </head>
+  <body>
+    <nav><a href="/about">Om</a></nav>
+    <main tabindex="-1"><h1>Forside</h1></main>
+    <script>
+      const show = (path) => {
+        document.querySelector("main").innerHTML = '<h1 tabindex="-1">Om</h1><p>Tekst.</p>';
+        history.pushState(null, "", path);
+        setTimeout(() => document.querySelector("h1").focus(), 100);
+      };
+      document.querySelector("a").addEventListener("click", (event) => {
+        event.preventDefault();
+        show("#om");
+      });
+    </script>
+  </body>
+</html>

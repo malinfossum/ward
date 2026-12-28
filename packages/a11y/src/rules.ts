@@ -18,9 +18,7 @@ interface RuleDef {
   title: string;
 }
 
-// Rule ids are part of the contract: every baseline entry in every repo names
-// one. A renamed id is a major version.
-export const RULES = {
+const ROUTE_RULES = {
   "structure/main": { label: "house", title: "The page has a main landmark with content" },
   "structure/lang": {
     label: "wcag",
@@ -102,6 +100,76 @@ export const RULES = {
     title: "No focused element is partly covered by fixed or sticky content",
   },
 } as const satisfies Record<string, RuleDef>;
+
+// Rules only a scenario's helpers report. A route test never runs them, so a
+// baseline entry that lists one on a route covers nothing.
+const FROM_SCENARIOS = {
+  "focus/on-body": { label: "house", title: "Focus is on an element when a scenario step ends" },
+  "dialog/focus-in": { label: "house", title: "Focus moves into a dialog that opens" },
+  "dialog/focus-escapes": { label: "house", title: "Tab stays inside an open dialog" },
+  "dialog/escape": { label: "house", title: "Escape closes a dialog" },
+  "dialog/focus-return": {
+    label: "house",
+    title: "Focus returns to the element that opened the dialog",
+  },
+  "route/focus": { label: "house", title: "A route change moves focus to the new page's heading" },
+  "forms/error-unmarked": { label: "house", title: "A field with an error has aria-invalid" },
+  "forms/error-unlinked": {
+    label: "house",
+    title: "A field with an error is tied to a text",
+  },
+  "forms/error-summary": {
+    label: "house",
+    title: "Focus lands on an error summary that links to each field with an error",
+  },
+  "announce/missing": {
+    label: "wcag",
+    criterion: "4.1.3",
+    title: "A status message the page shows is announced",
+  },
+  "announce/silent": { label: "house", title: "Every action has an audible result" },
+  "announce/unexpected": {
+    label: "house",
+    title: "Nothing is announced that is no status message",
+  },
+  "announce/repeated": { label: "house", title: "A message is announced once" },
+  "announce/region-late": { label: "house", title: "A live region is there before it is used" },
+  "announce/region-prefilled": {
+    label: "house",
+    title: "A live region is empty before its first message",
+  },
+  "announce/region-hidden": {
+    label: "house",
+    title: "A live region is exposed, and the same node, when its message comes",
+  },
+  "announce/rich-content": { label: "house", title: "A live region holds text only" },
+  "announce/too-long": { label: "house", title: "A message is at most 150 characters" },
+  "announce/assertive": {
+    label: "house",
+    title: "Only a message that must interrupt is assertive",
+  },
+  "announce/alert-injected": {
+    label: "warning",
+    title: "An alert comes into the page with its text already in it",
+  },
+  "announce/aria-extras": {
+    label: "warning",
+    title: "A live region uses aria-atomic, aria-busy or aria-relevant",
+  },
+  "announce/alert-plus-live": {
+    label: "warning",
+    title: 'role="alert" and aria-live sit on one element',
+  },
+  "announce/partial": {
+    label: "warning",
+    title: "A screen reader may read only the part of the message that changed",
+  },
+} as const satisfies Record<string, RuleDef>;
+
+// Rule ids are part of the contract: every baseline entry in every repo names
+// one. A renamed id is a major version.
+export const RULES = { ...ROUTE_RULES, ...FROM_SCENARIOS };
+export const SCENARIO_RULES: readonly string[] = Object.keys(FROM_SCENARIOS);
 
 export type RuleId = keyof typeof RULES;
 

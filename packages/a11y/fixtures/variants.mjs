@@ -320,6 +320,85 @@ const suite = (call) =>
 defineSuite((title, body) => ${call}(title, body));
 `;
 
+// The scenario variants run on one small page in one theme, so they add
+// seconds and not minutes: its button saves, its link opens a dialog.
+const STEPS = (lang, title, saved) =>
+  page({
+    lang,
+    title,
+    head: `${THEME}<style>button, a { display: inline-block; min-width: 44px; min-height: 44px; }</style>`,
+    body: `<main><h1 tabindex="-1">${title}</h1><button id="save" type="button">OK</button> <button id="open" type="button">Dialog</button> <a href="#next">Next</a></main>
+    <dialog aria-label="${title}"><button type="button">OK</button></dialog>
+    <script>
+      const by = (css) => document.querySelector(css);
+      by("#save").addEventListener("click", () => { by('[role="status"]').textContent = "${saved}"; });
+      by("#open").addEventListener("click", () => by("dialog").showModal());
+      by("a").addEventListener("click", () => setTimeout(() => by("h1").focus(), 50));
+    </script>`,
+  });
+
+const SCENARIO = {
+  remove: ["site/about", "site/en/about.html", "e2e/a11y/lang.spec.ts"],
+  files: {
+    "site/index.html": STEPS("nb", "Forside", "Lagret"),
+    "site/en/index.html": STEPS("en", "Front page", "Saved"),
+    "playwright.a11y.config.ts": config({
+      build: "site",
+      themes: ["dark"],
+      languages: { nb: { routes: ["/"] }, en: { routes: ["/en/"] } },
+    }),
+  },
+};
+
+const scenarios = (body) => `import { test } from "@malinfossum/ward-a11y";
+
+const home = { nb: "/", en: "/en/" };
+const saved = { nb: "Lagret", en: "Saved" };
+${body}`;
+
+const SAVES = scenarios(`
+test("saving announces the result", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+});
+`);
+
+// Says it twice, and the scenario swallows whatever the helper throws.
+const TWICE = scenarios(`
+test("saving announces the result", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  try {
+    await a11y.expectAnnouncement(saved, async () => {
+      await page.locator("#save").click();
+      await page.waitForTimeout(100);
+      await page.locator("#save").click();
+    });
+  } catch {}
+});
+`);
+const TWICE_ENTRY = {
+  where: "saving announces the result",
+  rule: "announce/repeated",
+  target: "body > div",
+};
+
+// One theme, one language and two routes. A variant that proves one thing
+// about one page needs no more, and every route test it leaves out is about
+// four seconds of the node job. The others keep the consumer's own config,
+// with two themes and two languages, since that is what they are about.
+const small = ({ files, remove = [], ...variant }) => ({
+  ...variant,
+  remove: ["site/en", ...remove],
+  files: {
+    "playwright.a11y.config.ts": config({
+      build: "site",
+      themes: ["dark"],
+      languages: { nb: { routes: ["/", "/about"] } },
+    }),
+    ...files,
+  },
+});
+
 export const VARIANTS = [
   { name: "clean", exit: 0, output: [/\b10 passed\b/], summary: [/No findings\./] },
   {
@@ -392,7 +471,7 @@ export const VARIANTS = [
     output: [/\b10 passed\b/],
     summary: [/No new findings\. 1 is listed in the baseline\./],
   },
-  {
+  small({
     // The defect is fixed and the entry stayed: axe's rules count as run, so
     // the entry is stale and not "skipped".
     name: "axe-stale",
@@ -401,8 +480,8 @@ export const VARIANTS = [
     },
     exit: 1,
     output: [/\/about axe\/image-alt body > main > img matches no finding/],
-  },
-  {
+  }),
+  small({
     // A best-practice rule warns and never fails the run.
     name: "axe-warning",
     files: {
@@ -411,10 +490,10 @@ export const VARIANTS = [
       }),
     },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     summary: [/\| \/about \| warning \| axe\/region \| 1 \|/],
-  },
-  {
+  }),
+  small({
     // A password field that blocks paste and shows a toast with a close
     // button. The button is a new tab stop: the route must fail with the
     // finding, never as suite/not-ready, which cannot be listed.
@@ -436,13 +515,13 @@ export const VARIANTS = [
       /house rule {2}forms\/paste-blocked {2}#password/,
     ],
     absent: [/suite\/not-ready/],
-  },
-  {
+  }),
+  small({
     name: "theme-ignored",
     files: { "site/index.html": page({ title: "Forside", head: "" }) },
     exit: 1,
     output: [/<html data-theme> is null/, /localStorage/],
-  },
+  }),
   {
     name: "not-found",
     files: {
@@ -472,7 +551,7 @@ export const VARIANTS = [
     exit: 1,
     output: [/defineA11yConfig\(\) did not make/],
   },
-  {
+  small({
     name: "main-missing",
     files: {
       "site/about/index.html": page({ body: "<div><h1>Om</h1><h3>Hopper over h2</h3></div>" }),
@@ -480,7 +559,7 @@ export const VARIANTS = [
     exit: 1,
     output: [/house rule {2}structure\/main {2}main/],
     absent: [/structure\/heading-order/],
-  },
+  }),
   {
     name: "storage-language",
     remove: ["site/en"],
@@ -505,7 +584,7 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     exit: 0,
     output: [/\b10 passed\b/],
   },
-  {
+  small({
     name: "client-redirect",
     // A client router that sends /about on to / after the load. The route
     // fails with the package's own words, never Playwright's context error.
@@ -517,7 +596,7 @@ test("the about page says which language it is in", async ({ page, a11y }) => {
     exit: 1,
     output: [/ward-a11y: \/about ended on \/\. A listed route must stay on its own URL\./],
     absent: [/Execution context was destroyed/],
-  },
+  }),
   {
     name: "scenario-mjs",
     // A scenario in a .mjs file runs like one in .spec.ts: once per language
@@ -533,7 +612,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
     exit: 0,
     output: [/\b12 passed\b/],
   },
-  {
+  small({
     name: "stale-entry",
     files: { "a11y-baseline.json": baseline() },
     env: { GITHUB_ACTIONS: "true" },
@@ -543,7 +622,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
       /\/about structure\/heading-order body > main > h3 matches no finding/,
       /^::error::The baseline entry/m,
     ],
-  },
+  }),
   {
     name: "expired-entry",
     files: { "a11y-baseline.json": baseline({ expires: day(-1) }) },
@@ -601,7 +680,7 @@ test("a scenario in a .mjs file runs", async ({ a11y }) => {
     exit: 0,
     output: [/whole-run checks skipped/, /2 of 8 route tests ran/],
   },
-  {
+  small({
     // The closure catches what the route test throws. The seeded defect makes
     // /about in dark-nb throw, and its test still passes.
     name: "suite-swallows",
@@ -622,12 +701,12 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b10 passed\b/,
+      /\b3 passed\b/,
       /1 route test passed while the route threw or was still running/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // Playwright's own test, not the package's: nothing sees the route tests' status.
     name: "suite-plain-test",
     files: {
@@ -638,9 +717,9 @@ defineSuite((title, body) => test(title, body));
 `,
     },
     exit: 1,
-    output: [/\b10 passed\b/, /8 route tests ran outside the package's test/],
-  },
-  {
+    output: [/\b3 passed\b/, /2 route tests ran outside the package's test/],
+  }),
+  small({
     // The failing route is marked as expected to fail, so Playwright counts
     // its failure as a pass.
     name: "suite-test-fail",
@@ -658,12 +737,12 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b10 passed\b/,
+      /\b3 passed\b/,
       /1 route test ran marked as expected to fail/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // The route's error turns into a skip, and a skip fails nothing.
     name: "suite-skip-on-error",
     files: {
@@ -683,7 +762,7 @@ defineSuite((title, body) =>
       /1 route test skipped itself after it started/,
       /The first is \/about in dark-nb\./,
     ],
-  },
+  }),
   {
     // The body is called and never awaited: every test is over before its
     // route has loaded, so it passes with its record still unfinished.
@@ -730,9 +809,9 @@ test("every route", async ({ page }, testInfo) => {
     exit: 1,
     output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
   },
-  {
+  small({
     // A retry stands in for a route that fails now and then: /about fails on
-    // the first try only, in both nb projects, and passes on the second.
+    // the first try only and passes on the second.
     name: "suite-retries",
     files: {
       "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
@@ -749,21 +828,21 @@ defineSuite((title, body) =>
     },
     exit: 1,
     output: [
-      /\b2 flaky\b/,
-      /2 route tests ran again after a failure/,
+      /\b1 flaky\b/,
+      /1 route test ran again after a failure/,
       /The first is \/about in dark-nb\./,
     ],
-  },
-  {
+  }),
+  small({
     // Every route test twice, as --repeat-each 2 runs it. Each repeat keeps
     // its own record, and the whole-run checks read a route once.
     name: "repeat-each",
     args: ["--repeat-each", "2"],
     env: { CI: "1" },
     exit: 0,
-    output: [/\b20 passed\b/],
+    output: [/\b6 passed\b/],
     absent: [/structure\/title-duplicate/, /whole-run checks/, /route tests? passed while/],
-  },
+  }),
   {
     // Two repeats of one route, one after the other in one worker: the
     // first throws and the suite file swallows it, the second passes. With
@@ -819,21 +898,21 @@ defineSuite((title, body) =>
     ],
     absent: [/ENOENT/, /\d+ passed/],
   },
-  {
+  small({
     name: "responsive-header",
     files: { "site/index.html": RESPONSIVE },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/],
-  },
-  {
+  }),
+  small({
     name: "responsive-debounced",
     files: { "site/index.html": RESPONSIVE_DEBOUNCED },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /layout\/reflow/, /layout\/target-44/],
-  },
-  {
+  }),
+  small({
     name: "resize-sticks",
     files: { "site/index.html": RESIZE_STICKS },
     exit: 1,
@@ -841,8 +920,8 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 3 tab stops before the keyboard check resized it to 320 px and 1 after it put the size back/,
     ],
     absent: [/when its checks started/, /before the layout check/],
-  },
-  {
+  }),
+  small({
     name: "redirect-during-walk",
     files: { "site/about/index.html": REDIRECT_ON_KEY },
     exit: 1,
@@ -850,15 +929,15 @@ defineSuite((title, body) =>
       /ward-a11y: \/about ended on \/ while the keyboard check ran\. A listed route must stay on its own URL\./,
     ],
     absent: [/Execution context was destroyed/],
-  },
-  {
+  }),
+  small({
     name: "modal-at-load",
     files: { "site/about/index.html": MODAL_AT_LOAD },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "modal-small-target",
     files: { "site/about/index.html": MODAL_SMALL_TARGET },
     exit: 1,
@@ -867,22 +946,22 @@ defineSuite((title, body) =>
       /house rule {2}focus\/forced-colors {2}#small/,
     ],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "modal-remembered",
     files: { "site/about/index.html": MODAL_REMEMBERED },
     exit: 1,
     output: [/house rule {2}layout\/target-44 {2}#close/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     name: "skip-link-target-menu",
     files: { "site/about/index.html": SKIP_TARGET_MENU },
     exit: 0,
-    output: [/\b10 passed\b/],
+    output: [/\b3 passed\b/],
     absent: [/suite\/not-ready/, /keyboard\//],
-  },
-  {
+  }),
+  small({
     // 5 tab stops at load: the header's three links and the dialog's two
     // buttons. After the resize the header holds one button: 3.
     name: "modal-resize-sticks",
@@ -892,7 +971,7 @@ defineSuite((title, body) =>
       /suite\/not-ready: \/ had 5 tab stops before the keyboard check resized it to 320 px and 3 after it put the size back/,
     ],
     absent: [/when its checks started/, /before the layout check/, /keyboard\/trap/],
-  },
+  }),
   {
     // The WCAG 2.4.7 failure through the whole path: the finding, the label
     // and the entry ready to paste. In the primary theme the same button
@@ -938,5 +1017,146 @@ defineSuite((title, body) =>
     exit: 1,
     output: [/suite\/walk-limit/, /\b1 failed\b/, /\b5 passed\b/],
     absent: [/"reason": ""/, /not in the baseline/, /Test timeout of \d+ms exceeded/],
+  },
+  {
+    // Every helper on a page that does it right, in both languages, with the
+    // page loaded by a hook, before the test itself has begun.
+    name: "scenario-clean",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": scenarios(`
+test.beforeEach(async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+});
+
+test("every helper passes", async ({ page, a11y }) => {
+  await a11y.audit();
+  await a11y.audit("main");
+  await a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+  await a11y.expectNoAnnouncement(() => page.keyboard.press("Tab"));
+  await a11y.auditDialog(() => page.locator("#open").click());
+  await a11y.expectRouteChange(() => page.getByRole("link").click());
+});
+`),
+    },
+    env: { CI: "1" },
+    exit: 0,
+    output: [/\b4 passed\b/],
+    summary: [/No findings\./],
+  },
+  {
+    // The finding fails the test after its last line, so a try around the
+    // helper hides nothing.
+    name: "scenario-finding",
+    ...SCENARIO,
+    files: { ...SCENARIO.files, "e2e/a11y/steps.spec.ts": TWICE },
+    args: ["steps.spec.ts", "--project", "dark-nb"],
+    env: { GITHUB_ACTIONS: "true" },
+    exit: 1,
+    output: [
+      /saving announces the result \(dark-nb\): 1 finding not in the baseline/,
+      /house rule {2}announce\/repeated {2}body > div/,
+      /"where": "saving announces the result"/,
+      /^::error title=ward-a11y announce\/repeated::house rule: 1 finding in 1 scenario\./m,
+    ],
+    summary: [/\| saving announces the result \| house rule \| announce\/repeated \| 1 \|/],
+  },
+  {
+    // One entry covers the scenario in both languages.
+    name: "scenario-known",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": TWICE,
+      "a11y-baseline.json": baseline(TWICE_ENTRY),
+    },
+    exit: 0,
+    output: [/\b4 passed\b/, /1 known finding, listed in the baseline/],
+  },
+  {
+    // The scenario was renamed, and the entry kept its old title.
+    name: "scenario-stale",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": SAVES,
+      "a11y-baseline.json": baseline({ ...TWICE_ENTRY, where: "saving a filter" }),
+    },
+    exit: 1,
+    output: [
+      /saving a filter announce\/repeated body > div matches no finding\. No scenario with that title ran/,
+    ],
+  },
+  {
+    // Every route runs, and the filter drops the one scenario.
+    name: "scenario-filtered-ci",
+    ...SCENARIO,
+    files: { ...SCENARIO.files, "e2e/a11y/steps.spec.ts": SAVES },
+    args: ["--grep-invert", "saving"],
+    env: { CI: "1" },
+    exit: 1,
+    output: [/\b2 passed\b/, /This run was filtered \(--grep-invert\)/],
+  },
+  {
+    // What a scenario can get wrong about the package, one test each.
+    name: "scenario-errors",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": scenarios(`
+test("a helper nobody awaits", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  a11y.expectAnnouncement(saved, () => page.locator("#save").click());
+});
+
+test("a language with no text", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectAnnouncement({ en: "Saved" }, () => page.locator("#save").click());
+});
+
+test("/ as a title", async () => {});
+
+test("an error the scenario catches", async ({ page, a11y }) => {
+  await page.goto(a11y.route(home));
+  await a11y.expectNoAnnouncement(() => page.locator("#save").click());
+  await a11y.auditDialog(() => page.locator("#save").click(), { timeout: 200 }).catch(() => {});
+});
+
+test("no page yet", async ({ a11y }) => {
+  await a11y.expectNoAnnouncement(() => undefined);
+});
+`),
+    },
+    args: ["steps.spec.ts", "--project", "dark-nb"],
+    exit: 1,
+    output: [
+      /\b5 failed\b/,
+      /a11y\.auditDialog\(\) failed: .*no dialog opened.* The scenario caught that error/,
+      // What an earlier step found is still in the list.
+      /house rule {2}announce\/unexpected {2}body > div/,
+      /a11y\.expectAnnouncement\(\) was still running when the scenario ended/,
+      /a11y\.expectAnnouncement\(\) has no value for the language "nb"/,
+      /the scenario title \/ as a title starts with \//,
+      /no page is open yet/,
+    ],
+  },
+  {
+    // test.fail() turns a finding into a pass, and two scenarios with one
+    // title would share a baseline entry.
+    name: "scenario-test-fail",
+    ...SCENARIO,
+    files: {
+      ...SCENARIO.files,
+      "e2e/a11y/steps.spec.ts": TWICE.replace("test(", "test.fail("),
+      "e2e/a11y/twin.spec.ts": SAVES,
+    },
+    args: ["steps.spec.ts", "twin.spec.ts", "--project", "dark-nb"],
+    exit: 1,
+    output: [
+      /\b2 passed\b/,
+      /1 scenario ran marked as expected to fail/,
+      /Two scenarios have the title "saving announces the result"/,
+    ],
   },
 ];

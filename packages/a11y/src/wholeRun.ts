@@ -1,9 +1,9 @@
 import { type BaselineEntry, matchFindings, pasteReady, staleEntries } from "./baseline.ts";
 import type { ExpectedRoute } from "./options.ts";
-import { sameWhere } from "./paths.ts";
+import { isRoute, sameWhere } from "./paths.ts";
 import type { RunRecord } from "./records.ts";
 import { labelText, plural } from "./report.ts";
-import { type Finding, finding, oneLine, WHOLE_RUN_RULES } from "./rules.ts";
+import { type Finding, finding, oneLine, SCENARIO_RULES, WHOLE_RUN_RULES } from "./rules.ts";
 
 export interface WholeRunInput {
   // Every route in every project, from the config.
@@ -11,6 +11,8 @@ export interface WholeRunInput {
   records: RunRecord[];
   entries: BaselineEntry[];
   ci: boolean;
+  // The command line options and files that narrowed the run (filtersIn).
+  filters?: string[];
 }
 
 // Two routes that share a title, across languages too. One page is one
@@ -19,7 +21,7 @@ export interface WholeRunInput {
 export function duplicateTitles(records: RunRecord[]): Finding[] {
   const pagesByTitle = new Map<string, Map<string, RunRecord>>();
   for (const run of records) {
-    if (!run.where.startsWith("/") || run.title.trim() === "") continue;
+    if (!isRoute(run.where) || run.title.trim() === "") continue;
     const pages = pagesByTitle.get(run.title) ?? new Map<string, RunRecord>();
     pagesByTitle.set(run.title, pages);
     pages.set(`${run.lang}\n${run.where}`, run);
@@ -53,20 +55,25 @@ const firstOf = (runs: RunRecord[]): string => {
   return `${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}`;
 };
 
+const isScenario = (run: RunRecord): boolean => run.scenario !== undefined;
+
+// One error for all the tests of a kind that did the same wrong thing.
+const kindError = (runs: RunRecord[], kind: string, what: string, fix: string): string[] =>
+  runs.length > 0
+    ? [`${plural(runs.length, kind)} ${what} The first is ${firstOf(runs)}. ${fix}`]
+    : [];
+
 const SUITE_LINE = "defineSuite((title, body) => test(title, body));";
 
 // What the suite file did to the route tests, one line per kind. These hold
 // whether or not the run was complete: a suite file that hides failures is
 // wrong on a filtered run on my machine too. A record with no status makes no
 // claim, because a worker that died wrote none.
-export function guardErrors(records: RunRecord[]): string[] {
+export function guardErrors(all: RunRecord[]): string[] {
   const errors: string[] = [];
+  const records = all.filter((run) => !isScenario(run));
   const report = (runs: RunRecord[], what: string, fix: string): void => {
-    if (runs.length > 0) {
-      errors.push(
-        `${plural(runs.length, "route test")} ${what} The first is ${firstOf(runs)}. ${fix}`,
-      );
-    }
+    errors.push(...kindError(runs, "route test", what, fix));
   };
   const oneLineSuite = `The suite file is one line: ${SUITE_LINE}`;
   report(
@@ -107,6 +114,41 @@ export function guardErrors(records: RunRecord[]): string[] {
     "passed while the route threw or was still running, so something in e2e/a11y/suite.spec.ts catches the error or does not await the route.",
     oneLineSuite,
   );
+  return [...errors, ...scenarioErrors(all.filter(isScenario))];
+}
+
+// The same for scenarios. A scenario cannot catch what its helpers find: the
+// guard fails it after its last line. What is left is a test told to fail, a
+// second try, and two tests one baseline entry could not tell apart.
+function scenarioErrors(runs: RunRecord[]): string[] {
+  const errors = [
+    ...kindError(
+      runs.filter((run) => run.expectedStatus === "failed"),
+      "scenario",
+      "ran marked as expected to fail, so what it found counted as a pass.",
+      "Take test.fail() out and list the finding in a11y-baseline.json with a reason and an expiry date.",
+    ),
+    ...kindError(
+      runs.filter((run) => (run.retry ?? 0) > 0),
+      "scenario",
+      "ran again after a failure, so one that fails only now and then would pass.",
+      "No retries in e2e/a11y/ and no --retries on the command line.",
+    ),
+  ];
+  const twins = runs.filter((run) =>
+    runs.some(
+      (other) =>
+        other.project === run.project &&
+        other.where === run.where &&
+        other.scenario !== run.scenario,
+    ),
+  );
+  const titles = [...new Set(twins.map((run) => oneLine(run.where)))].sort();
+  for (const title of titles) {
+    errors.push(
+      `Two scenarios have the title "${title}", and a baseline entry finds a scenario by its title. Give each its own, also when they sit in different files or describe blocks.`,
+    );
+  }
   return errors;
 }
 
@@ -146,10 +188,13 @@ export function wholeRun(input: WholeRunInput): { errors: string[]; notes: strin
   return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
 }
 
-function afterRun({ expected, records, entries, ci }: WholeRunInput): {
+function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRunInput): {
   errors: string[];
   notes: string[];
 } {
+  // A scenario that skipped itself checked nothing, so it did not run.
+  const asleep = all.filter((run) => isScenario(run) && run.status === "skipped");
+  const records = all.filter((run) => !asleep.includes(run));
   const started = new Set(records.map((run) => `${run.project}\n${run.where}`));
   const missing = expected.filter((route) => !started.has(`${route.project}\n${route.where}`));
   if (missing.length > 0) {
@@ -167,13 +212,39 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
     };
   }
 
+  // Every route ran, and a filter can still have dropped a scenario.
+  if (filters.length > 0) {
+    const what = filters.map(oneLine).join(" ");
+    if (!ci) {
+      const note = `ward-a11y: whole-run checks skipped, because this run was filtered (${what}).`;
+      return { errors: [], notes: [note] };
+    }
+    return {
+      errors: [
+        `This run was filtered (${what}), so a scenario may have been left out. In CI every scenario runs: no --grep, --project, --shard or file filter.`,
+      ],
+      notes: [],
+    };
+  }
+
   const unfinished = records.filter((run) => !run.finished);
   if (unfinished.length > 0) {
-    const note = `ward-a11y: whole-run checks skipped, because ${plural(unfinished.length, "route test")} did not finish. Their own errors are above.`;
+    const kinds = [
+      [unfinished.filter((run) => !isScenario(run)).length, "route test"],
+      [unfinished.filter(isScenario).length, "scenario"],
+    ] as const;
+    const what = kinds.filter(([count]) => count > 0).map(([count, kind]) => plural(count, kind));
+    const note = `ward-a11y: whole-run checks skipped, because ${what.join(" and ")} did not finish. Their own errors are above.`;
     return { errors: [], notes: [note] };
   }
 
   const errors: string[] = [];
+  const notes: string[] = [];
+  if (asleep.length > 0) {
+    const what = `${plural(asleep.length, "scenario")} skipped itself. The first is ${firstOf(asleep)}.`;
+    if (ci) errors.push(`${what} In CI every scenario runs in every language.`);
+    else notes.push(`ward-a11y: ${what}`);
+  }
   const matched = new Set(records.flatMap((run) => run.matched));
   const unlisted: Finding[] = [];
   for (const found of duplicateTitles(records)) {
@@ -190,9 +261,13 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
   // An entry for a rule that never ran on its route is not stale: the route
   // had no main, so its other checks were skipped. Whole-run rules are decided
   // above and stay as they are.
-  // An entry for a route nobody ran stays checkable: its route is gone.
+  // An entry for a route nobody ran stays checkable: its route is gone. So
+  // does every entry for a scenario: one that finished ran all its helpers,
+  // and a helper that is gone takes its entry with it. A scenario's rule on a
+  // route covers nothing at all.
   const skipped = (entry: BaselineEntry): boolean => {
-    if (WHOLE_RUN_RULES.includes(entry.rule)) return false;
+    if (!isRoute(entry.where)) return false;
+    if ([...WHOLE_RUN_RULES, ...SCENARIO_RULES].includes(entry.rule)) return false;
     const runs = records.filter((run) => sameWhere(run.where, entry.where));
     return runs.length > 0 && !runs.some((run) => run.ran.includes(entry.rule));
   };
@@ -200,8 +275,12 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
     entries.filter((entry) => !skipped(entry)),
     matched,
   )) {
+    const ran = isRoute(entry.where) || records.some((run) => run.where === entry.where);
+    const why = ran
+      ? "The defect is fixed, so the entry goes."
+      : "No scenario with that title ran: it was renamed, removed or skipped.";
     errors.push(
-      `The baseline entry ${oneLine(`${entry.where} ${entry.rule} ${entry.target}`)} matches no finding. The defect is fixed, so the entry goes.`,
+      `The baseline entry ${oneLine(`${entry.where} ${entry.rule} ${entry.target}`)} matches no finding. ${why}`,
     );
   }
   if (unlisted.length > 0) {
@@ -209,5 +288,5 @@ function afterRun({ expected, records, entries, ci }: WholeRunInput): {
       `To accept a finding for now, paste its entry into a11y-baseline.json and fill in reason, issue and expires:\n${pasteReady(unlisted)}`,
     );
   }
-  return { errors, notes: [] };
+  return { errors, notes };
 }

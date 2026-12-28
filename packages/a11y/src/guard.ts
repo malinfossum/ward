@@ -10,6 +10,9 @@ export interface RecordAt {
   where: string;
   // testInfo.repeatEachIndex: each repeat of a route test has its own record.
   repeat: number;
+  // The file and full title of a scenario, so two that share a title keep a
+  // record each. Missing for a route test.
+  scenario?: string;
 }
 
 let guarded: string | undefined;

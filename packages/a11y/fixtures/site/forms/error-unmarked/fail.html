@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <title>Kontakt</title>
+  </head>
+  <body>
+    <main>
+      <h1>Kontakt</h1>
+      <form novalidate>
+        <div id="summary" tabindex="-1" hidden><h2>Skjemaet har feil</h2><ul><li><a href="#email">Skriv inn e-post</a></li><li><a href="#how-mail">Velg hvordan</a></li></ul></div>
+        <p><label for="email">E-post</label> <input id="email" type="email" autocomplete="email" required aria-describedby="email-hint email-error"> <span id="email-hint">Som navn@eksempel.no</span> <span id="email-error"></span></p>
+        <fieldset aria-describedby="how-error"><legend>Hvordan skal jeg svare?</legend>
+          <label><input id="how-mail" type="radio" name="how" required> E-post</label>
+          <label><input type="radio" name="how"> Telefon</label>
+          <span id="how-error"></span></fieldset>
+        <button id="go" type="submit">Send</button>
+      </form>
+    </main>
+    <script>
+      document.querySelector("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        setTimeout(() => {
+          document.querySelector("#email-error").textContent = "Skriv inn e-post";
+          document.querySelector("#how-error").textContent = "Velg hvordan";
+          const summary = document.querySelector("#summary");
+          summary.hidden = false;
+          summary.focus();
+        }, 100);
+      });
+    </script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-import { normalizeRoute } from "./paths.ts";
+import { isRoute, normalizeRoute } from "./paths.ts";
 import { canBaseline, type Finding, oneLine, plural } from "./rules.ts";
 
 export interface BaselineEntry {
@@ -44,7 +44,7 @@ function dayNumber(day: string): number | null {
 }
 
 export function entryKey(entry: { where: string; rule: string; target: string }): string {
-  const where = entry.where.startsWith("/") ? normalizeRoute(entry.where) : entry.where;
+  const where = isRoute(entry.where) ? normalizeRoute(entry.where) : entry.where;
   return JSON.stringify([where, entry.rule, entry.target]);
 }
 

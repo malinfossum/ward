@@ -103,6 +103,9 @@ export const projectName = (theme: string, lang: string): string => `${theme}-${
 // filter reads, so a scenario must never start its title with it.
 export const routeTitle = (lang: string, route: string): string => `a11y:${lang} ${route}`;
 
+// Whether a test is a route test, by the marker defineSuite() gives it.
+export const isRouteTitle = (title: string): boolean => /^a11y:\S+ \//.test(title);
+
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Matches the route tests of every language but this one. Playwright tests it

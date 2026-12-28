@@ -7,10 +7,13 @@ export function normalizeRoute(route: string): string {
   return path === "" ? "/" : path;
 }
 
-// A baseline entry's "where" is a route or a scenario's test title. Routes
-// start with a slash and compare by their normal form; titles compare exactly.
+// A "where" is a route or a scenario's test title, and only a route starts
+// with a slash.
+export const isRoute = (where: string): boolean => where.startsWith("/");
+
+// Routes compare by their normal form; titles compare exactly.
 export function sameWhere(a: string, b: string): boolean {
-  if (a.startsWith("/") && b.startsWith("/")) return normalizeRoute(a) === normalizeRoute(b);
+  if (isRoute(a) && isRoute(b)) return normalizeRoute(a) === normalizeRoute(b);
   return a === b;
 }
 

@@ -14,7 +14,7 @@ import {
 } from "../src/checks/keyboard.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import type { Box } from "../src/inpage.ts";
-import { finding, RULES, RunError } from "../src/rules.ts";
+import { finding, RULES, RunError, SCENARIO_RULES } from "../src/rules.ts";
 
 const box = (x: number, y: number, width = 100, height = 20): Box => ({ x, y, width, height });
 
@@ -152,7 +152,9 @@ test("the keyboard group runs the walk, the compare and the obscured read in eve
 });
 
 test("the keyboard group runs every keyboard and focus rule there is in the primary theme", () => {
-  const all = Object.keys(RULES).filter((rule) => /^(keyboard|focus)\//.test(rule));
+  const all = Object.keys(RULES).filter(
+    (rule) => /^(keyboard|focus)\//.test(rule) && !SCENARIO_RULES.includes(rule),
+  );
   assert.deepEqual([...keyboardRules(ctx(true))].sort(), all.sort());
 });
 
