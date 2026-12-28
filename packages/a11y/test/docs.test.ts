@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { axeRulesFor, coverage, ownRulesFor, render } from "../scripts/docs.ts";
 import { helpFor, RULES, RUN_ERRORS } from "../src/rules.ts";
 import { packageRoot } from "./helpers.ts";
 
@@ -35,5 +36,38 @@ test("the link in a finding is the anchor GitHub gives the heading", () => {
       .replace(/[^\p{L}\p{N} _-]/gu, "")
       .replaceAll(" ", "-");
     assert.ok(helpFor(id).endsWith(`/docs/rules.md#${anchor}`), id);
+  }
+});
+
+test("docs/coverage.md is what npm run docs writes", () => {
+  assert.equal(read("docs/coverage.md"), render(), "run npm run docs");
+});
+
+test("the coverage table has each of the 55 criteria of WCAG 2.2 A and AA once", () => {
+  const { criteria } = coverage;
+  assert.equal(new Set(criteria.map(({ id }) => id)).size, 55);
+  assert.equal(criteria.filter(({ level }) => level === "A").length, 31);
+  assert.equal(criteria.filter(({ level }) => level === "AA").length, 24);
+});
+
+test("a criterion a rule checks is automated or partly so, and no other is", () => {
+  for (const { id, status, note } of coverage.criteria) {
+    const checked = ownRulesFor(id).length + axeRulesFor(id).length > 0;
+    assert.equal(status === "automated" || status === "partly", checked, id);
+    // A claim that something is checked says where it stops.
+    if (checked) assert.notEqual(note, "", id);
+  }
+  const ids = coverage.criteria.map(({ id }) => id);
+  for (const [rule, { criterion }] of Object.entries<{ label: string; criterion?: string }>(
+    RULES,
+  )) {
+    if (criterion) assert.ok(ids.includes(criterion), `${rule}: ${criterion} has no row`);
+  }
+});
+
+test("a note belongs to a rule, and every keyboard rule says how it reads a shadow root", () => {
+  for (const id of Object.keys(coverage.ruleNotes)) assert.ok(Object.hasOwn(RULES, id), id);
+  for (const id of Object.keys(RULES).filter((rule) => rule.startsWith("keyboard/"))) {
+    assert.match(coverage.ruleNotes[id] ?? "", /shadow root is one stop on its host/, id);
   }
 });
