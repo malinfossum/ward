@@ -2,7 +2,7 @@
 // depends on what the repo contains.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { git } from "./git.mjs";
@@ -10,8 +10,30 @@ import { parseJson } from "./json.mjs";
 
 const MODES = new Set(["off", "warn", "strict"]);
 
-export function planSteps({ scripts, files, a11y, hasPlaywright }) {
+// all: the whole contract. The other three are a run split by a11y-parts:
+// rest is everything but test:a11y, part is one share of it, merge judges them.
+const RUNS = new Set(["all", "rest", "part", "merge"]);
+const IN_A_PART = new Set(["build", "test:a11y"]);
+
+export function partsProblem(text) {
+  if (!text || /^[1-8]$/.test(text)) return null;
+  return `a11y-parts must be a whole number from 1 to 8, and it is "${text}"`;
+}
+
+// A part of a split run leaves a part file for the merge. In a run nobody
+// split, no merge comes, and the checks that need every route are lost.
+export function leftAPart(dir) {
+  const records = join(dir, "a11y-results", ".run");
+  return existsSync(records) && readdirSync(records).some((name) => name.endsWith(".part"));
+}
+
+export function planSteps({ scripts, files, a11y, hasPlaywright, run = "all" }) {
   if (!MODES.has(a11y)) throw new Error(`a11y must be off, warn or strict, got "${a11y}"`);
+  if (!RUNS.has(run)) throw new Error(`A11Y_RUN must be ${[...RUNS].join(", ")}, got "${run}"`);
+  if (run === "merge") {
+    const cmd = "npm exec --no -- ward-a11y-merge";
+    return { steps: [{ name: "a11y merge", cmd, soft: a11y === "warn" }], missing: [] };
+  }
   const has = (name) => Object.hasOwn(scripts, name);
   const typed = files.includes("tsconfig.json") || files.some((f) => /^astro\.config\./.test(f));
   const worker = files.some((f) => /^wrangler\.(toml|json|jsonc)$/.test(f));
@@ -33,11 +55,13 @@ export function planSteps({ scripts, files, a11y, hasPlaywright }) {
     },
   ];
 
-  const missing = contract.filter((c) => c.required && !has(c.script)).map((c) => c.script);
+  const mine = run === "part" ? contract.filter((c) => IN_A_PART.has(c.script)) : contract;
+  const missing = mine.filter((c) => c.required && !has(c.script)).map((c) => c.script);
   const steps = [];
   let browsers = false;
-  for (const c of contract) {
+  for (const c of mine) {
     if (c.skip || !has(c.script)) continue;
+    if (run === "rest" && c.script === "test:a11y") continue;
     if (c.browser && hasPlaywright && !browsers) {
       steps.push({
         name: "playwright browsers",
@@ -138,11 +162,19 @@ function main() {
   const dir = process.argv[2] ?? ".";
   const pkg = parseJson(readFileSync(join(dir, "package.json"), "utf8"));
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const problem = partsProblem(process.env.A11Y_PARTS);
+  if (problem) {
+    console.log(`::error::${escapeData(problem)}`);
+    process.exitCode = 1;
+    return;
+  }
+  const run = process.env.A11Y_RUN || "all";
   const { steps, missing } = planSteps({
     scripts: pkg.scripts ?? {},
     files: readdirSync(dir),
     a11y: process.env.A11Y ?? "off",
     hasPlaywright: "@playwright/test" in deps,
+    run,
   });
 
   let failed = 0;
@@ -164,7 +196,13 @@ function main() {
         failed++;
       }
     }
-    if (status === 0) continue;
+    const halved = run === "all" && step.name === "test:a11y" && leftAPart(dir);
+    if (halved) {
+      console.log(
+        `::${step.soft ? "warning" : "error"}::test:a11y ran one part of a split run, and no merge follows. Take WARD_A11Y_SHARD out of the script and set a11y-parts in the caller.`,
+      );
+    }
+    if (status === 0 && !halved) continue;
     if (step.soft) {
       console.log(`::warning::${step.name} failed (a11y is in warn mode)`);
     } else {

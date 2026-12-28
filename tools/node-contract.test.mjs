@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { git } from "./git.mjs";
-import { lintCheck, planSteps, rewritten, trackedChanges } from "./node-contract.mjs";
+import { lintCheck, partsProblem, planSteps, rewritten, trackedChanges } from "./node-contract.mjs";
 
 // The ceiling keeps git from finding a repo above the temp folder. Each test
 // file runs in a process of its own, so this reaches no other file.
@@ -207,4 +208,76 @@ test("a11y strict without test:a11y is reported", () => {
 
 test("an unknown a11y mode throws", () => {
   assert.throws(() => planSteps({ ...base, a11y: "loud" }), /off, warn or strict/);
+});
+
+const web = {
+  ...base,
+  scripts: { lint: "x", test: "x", build: "x", "test:e2e": "x", "test:a11y": "x" },
+  a11y: "strict",
+  hasPlaywright: true,
+};
+
+test("a split run leaves test:a11y to the parts and keeps every other step", () => {
+  const rest = planSteps({ ...web, run: "rest" });
+  assert.deepEqual(names(rest), ["lint", "test", "build", "playwright browsers", "test:e2e"]);
+  // The missing script is still named once, in the job that reads the contract.
+  const { "test:a11y": _, ...without } = web.scripts;
+  assert.deepEqual(planSteps({ ...web, scripts: without, run: "rest" }).missing, ["test:a11y"]);
+});
+
+test("a part builds, installs the browser and runs test:a11y, nothing else", () => {
+  const part = planSteps({ ...web, run: "part" });
+  assert.deepEqual(names(part), ["build", "playwright browsers", "test:a11y"]);
+  assert.deepEqual(planSteps({ ...web, scripts: {}, run: "part" }).missing, ["test:a11y"]);
+});
+
+test("the merge runs the package's own command, installed and never fetched", () => {
+  const { steps, missing } = planSteps({ ...web, run: "merge" });
+  assert.deepEqual(missing, []);
+  assert.deepEqual(steps, [
+    { name: "a11y merge", cmd: "npm exec --no -- ward-a11y-merge", soft: false },
+  ]);
+});
+
+test("warn softens a part and the merge, and nothing else", () => {
+  for (const run of ["part", "merge"]) {
+    const soft = planSteps({ ...web, a11y: "warn", run }).steps.filter((step) => step.soft);
+    assert.equal(soft.length, 1, run);
+  }
+});
+
+test("an unknown run is refused", () => {
+  assert.throws(() => planSteps({ ...web, run: "half" }), /A11Y_RUN must be/);
+});
+
+test("a11y-parts is a whole number from 1 to 8", () => {
+  for (const text of [undefined, "", "1", "8"]) assert.equal(partsProblem(text), null);
+  for (const text of ["0", "9", "2.5", "-1", "x"]) {
+    assert.match(partsProblem(text), /a11y-parts must be a whole number from 1 to 8/, text);
+  }
+});
+
+test("a script that splits the run by itself is red, since no merge follows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-halved-"));
+  try {
+    writeFileSync(
+      join(dir, "leave.cjs"),
+      `const fs = require("node:fs");
+fs.mkdirSync("a11y-results/.run", { recursive: true });
+fs.writeFileSync("a11y-results/.run/1.part", "{}");`,
+    );
+    const scripts = { lint: "node -v", test: "node -v", "test:a11y": "node leave.cjs" };
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts }));
+    const contract = (run) =>
+      spawnSync(process.execPath, ["tools/node-contract.mjs", dir], {
+        encoding: "utf8",
+        env: { ...process.env, A11Y: "strict", A11Y_RUN: run, A11Y_PARTS: "" },
+      });
+    const whole = contract("all");
+    assert.equal(whole.status, 1, whole.stdout);
+    assert.match(whole.stdout, /no merge follows/);
+    assert.equal(contract("part").status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
