@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md` (Reporting, Changes to Ward's core, Release, Testing the package, Docs, Not proven yet). Sharding is not in the spec: I decided it on 14.12.2026 (Varde's full run is sharded, never sampled) and 28.12.2026 (it lives in Ward's `ci.yml`). Task 5 adds it to the spec.
 
-**State:** Every task is written. Tasks 8 to 10 ran green as trial files on 28.12.2026, no code from the other tasks has run. Self-reviewed by reading on 28.12.2026. The stress test is not done, so it is not ready to build.
+**State:** Every task is written. The code in Tasks 1 to 10 ran green as trial files on 28.12.2026; the workflows in Tasks 5 and 6 have only met their tests, not GitHub. Self-reviewed by reading on 28.12.2026. The stress test is not done, so it is not ready to build.
 
 **Plan 5b, not here:** the `web-react-ts` scaffold and Varde in `strict`, Varde's `build` as the prerendered build, the Playwright bump to Varde's version, `1.0.0`.
 
@@ -111,7 +111,10 @@ test("a part that is missing is named", () => {
 test("parts of two different runs do not merge", () => {
   assert.match(joinParts([part(1), part(2, { total: 3 })]).problems[0] ?? "", /different counts/);
   const other = [{ project: "dark-nb", lang: "nb", where: "/new" }];
-  assert.match(joinParts([part(1), part(2, { expected: other })]).problems[0] ?? "", /different routes/);
+  assert.match(
+    joinParts([part(1), part(2, { expected: other })]).problems[0] ?? "",
+    /different routes/,
+  );
 });
 
 test("a filter in any part follows the run into the merge", () => {
@@ -125,7 +128,12 @@ test("a part file sits beside the records, is no record, and goes with them", ()
     assert.deepEqual(readParts(dir), []);
     writePart(dir, part(1));
     writePart(dir, part(2));
-    assert.deepEqual(readParts(dir).map((item) => item.current).sort(), [1, 2]);
+    assert.deepEqual(
+      readParts(dir)
+        .map((item) => item.current)
+        .sort(),
+      [1, 2],
+    );
     assert.deepEqual(readRecords(dir), []);
     clearRecords(dir);
     assert.deepEqual(readParts(dir), []);
@@ -379,11 +387,10 @@ test("a lost part, a filtered part and an empty folder are red", () => {
 });
 ```
 
-Add to `test/config.test.ts` (reuse the file's own valid options object where it has one):
+Add to the end of `test/config.test.ts` (`options` is the file's own):
 
 ```ts
 test("the part of a split run goes to Playwright, and a whole run has none", () => {
-  const options = { build: "dist", themes: ["dark"], languages: { nb: { routes: ["/"] } } };
   const before = process.env.WARD_A11Y_SHARD;
   try {
     process.env.WARD_A11Y_SHARD = "2/3";
@@ -622,8 +629,8 @@ Make `runVariant` `async`, `await` it in `main`, and replace the line that start
 
 - [ ] **Step 4: Run the three variants and the meta-test**
 
-Run: `npm run test:a11y -- parts-clean parts-stale-entry parts-lost && node --test test/meta.test.ts`
-Expected: `3 variants ok`, meta-test green. Playwright must have run tests in both parts: check the `N passed` line of each in the output with `KEEP_WORK=1` if in doubt.
+Run: `npx biome check --write . && npm run test:a11y -- parts-clean parts-stale-entry parts-lost && node --test test/meta.test.ts`
+Expected: `3 variants ok`, meta-test green. Playwright must have run tests in both parts: check the `N passed` line of each in the output with `KEEP_WORK=1` if in doubt. More parts than tests is fine: a part with no tests exits 0 and leaves its part file, and the merge is green (tried on 28.12.2026).
 
 - [ ] **Step 5: Commit**
 
@@ -784,7 +791,10 @@ test("a split accessibility run is merged and gated, and leaves no part out", ()
   assert.ok(merge.body.includes(`if: \${{ !cancelled() && ${split} }}\n`));
   assert.match(merge.body, /needs: a11y-part/);
   assert.match(part.body, /fail-fast: false/);
-  assert.match(part.body, /WARD_A11Y_SHARD: \$\{\{ matrix\.part \}\}\/\$\{\{ inputs\.a11y-parts \}\}/);
+  assert.match(
+    part.body,
+    /WARD_A11Y_SHARD: \$\{\{ matrix\.part \}\}\/\$\{\{ inputs\.a11y-parts \}\}/,
+  );
   const node = jobs.find((job) => job.name === "node");
   assert.match(node.body, /A11Y_RUN: \$\{\{ inputs\.a11y-parts > 1 && 'rest' \|\| 'all' \}\}/);
 });
@@ -798,7 +808,10 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   assert.doesNotMatch(records, /continue-on-error/);
   assert.match(records, /retention-days: 14/);
   // A folder name never holds a dot here, so web.* cannot match web-2.1.
-  assert.match(records, /name: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\$\{\{ matrix\.part \}\}/);
+  assert.match(
+    records,
+    /name: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\$\{\{ matrix\.part \}\}/,
+  );
   const merge = jobs.find((job) => job.name === "a11y-merge").body;
   assert.match(merge, /pattern: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\*/);
   assert.match(merge, /merge-multiple: true/);
@@ -808,7 +821,10 @@ test("the list of parts matches the count for every count the contract allows", 
   const text = readWorkflow(".github/workflows/ci.yml");
   const table = JSON.parse(text.match(/fromJSON\('(\{"1".+?\})'\)/)[1]);
   for (let count = 1; count <= 8; count++) {
-    assert.deepEqual(table[count], Array.from({ length: count }, (_, index) => index + 1));
+    assert.deepEqual(
+      table[count],
+      Array.from({ length: count }, (_, index) => index + 1),
+    );
   }
   assert.equal(Object.keys(table).length, 8);
 });
@@ -1010,7 +1026,7 @@ test("only the stage job of publish-a11y.yml can ask for an identity, and it run
   }
   const text = readWorkflow(publish);
   assert.match(text, /^on:\r?\n {2}workflow_dispatch:\r?\n\r?\n/m);
-  assert.doesNotMatch(text, /cache: |secrets\./);
+  assert.doesNotMatch(text, /^\s+cache: |secrets\./m);
   const stage = jobsOf(publish).find((job) => job.name === "stage").body;
   assert.match(stage, /environment: npm-stage/);
   assert.match(stage, /if: github\.ref == 'refs\/heads\/main'/);
@@ -1144,16 +1160,19 @@ git commit -m "Stage new versions of the accessibility package from CI"
 ```js
 test("the a11y group comes before the catch-all and takes majors, so Playwright and the package move together", () => {
   const template = read("templates/dependabot.yml").replaceAll("\r\n", "\n");
-  const npm = template.slice(template.indexOf("package-ecosystem: npm"), template.indexOf("package-ecosystem: nuget"));
+  const npm = template.slice(
+    template.indexOf("package-ecosystem: npm"),
+    template.indexOf("package-ecosystem: nuget"),
+  );
   const group = npm.match(/ {6}a11y:\n {8}patterns:\n((?: {10}- .+\n)+)/);
   assert.ok(group, "no a11y group in the npm block");
-  assert.deepEqual(
-    group[1].match(/"(.+?)"/g),
-    ['"@malinfossum/ward-a11y"', '"@playwright/test"'],
-  );
+  assert.deepEqual(group[1].match(/"(.+?)"/g), ['"@malinfossum/ward-a11y"', '"@playwright/test"']);
   // Dependabot puts a package in the first group that matches it.
   assert.ok(npm.indexOf("a11y:") < npm.indexOf("npm-minor-patch:"));
-  assert.doesNotMatch(npm.slice(npm.indexOf("a11y:"), npm.indexOf("npm-minor-patch:")), /update-types/);
+  assert.doesNotMatch(
+    npm.slice(npm.indexOf("a11y:"), npm.indexOf("npm-minor-patch:")),
+    /update-types/,
+  );
 });
 
 test("Ward's own Dependabot config covers the accessibility package", () => {
