@@ -270,7 +270,7 @@ test("Ward runs the accessibility package through its own gate in strict", () =>
 test("the gate fails on a failed or cancelled module and lets a skipped one through", () => {
   const gate = jobsOf(".github/workflows/ci.yml").find((job) => job.name === "gate");
   assert.ok(gate, "no gate job in ci.yml");
-  assert.match(gate.body, /needs: \[identity, node, dotnet, powershell\]/);
+  assert.match(gate.body, /needs: \[identity, node, a11y-part, a11y-merge, dotnet, powershell\]/);
   assert.match(gate.body, /if: always\(\)/);
   assert.match(
     gate.body,
@@ -373,4 +373,65 @@ test("only Ward's own ward.yml calls codeql.yml by local path, with what analyze
   for (const line of ["actions: read", "contents: read", "security-events: write"]) {
     assert.match(job.body, new RegExp(`^ {6}${line}$`, "m"), line);
   }
+});
+
+test("a split accessibility run is merged and gated, and leaves no part out", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const part = jobs.find((job) => job.name === "a11y-part");
+  const merge = jobs.find((job) => job.name === "a11y-merge");
+  assert.ok(part && merge, "ci.yml has no a11y-part or a11y-merge job");
+  const split = "inputs.node != '' && inputs.a11y != 'off' && inputs.a11y-parts > 1";
+  assert.ok(part.body.includes(`if: ${split}\n`));
+  // The merge runs after a part failed too, or a stale entry would hide behind it.
+  assert.ok(merge.body.includes(`if: \${{ !cancelled() && ${split} }}\n`));
+  assert.match(merge.body, /needs: a11y-part/);
+  assert.match(part.body, /fail-fast: false/);
+  assert.match(
+    part.body,
+    /WARD_A11Y_SHARD: \$\{\{ matrix\.part \}\}\/\$\{\{ inputs\.a11y-parts \}\}/,
+  );
+  const node = jobs.find((job) => job.name === "node");
+  assert.match(node.body, /A11Y_RUN: \$\{\{ inputs\.a11y-parts > 1 && 'rest' \|\| 'all' \}\}/);
+});
+
+test("the records of a part survive a hidden folder, a re-run and a neighbor's name", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const part = jobs.find((job) => job.name === "a11y-part").body;
+  const records = part.slice(part.indexOf("- name: Hand the records to the merge"));
+  assert.match(records, /include-hidden-files: true/);
+  assert.match(records, /overwrite: true/);
+  // In strict a failed upload is red. In warn the merge names the lost part, softly.
+  assert.match(records, /continue-on-error: \$\{\{ inputs\.a11y == 'warn' \}\}\n/);
+  assert.match(records, /retention-days: 14/);
+  // A folder name never holds a dot here, so web.* cannot match web-2.1.
+  assert.match(
+    records,
+    /name: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\$\{\{ matrix\.part \}\}/,
+  );
+  const merge = jobs.find((job) => job.name === "a11y-merge").body;
+  assert.match(merge, /pattern: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\*/);
+  assert.match(merge, /merge-multiple: true/);
+});
+
+test("a part and the merge name the records alike, and two folders never share a name", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const naming = ["a11y-part", "a11y-merge"].map((name) => {
+    const { body } = jobs.find((job) => job.name === name);
+    const from = body.indexOf("- name: Name the artifacts after the folder");
+    return body.slice(from, body.indexOf("      - name:", from));
+  });
+  assert.equal(naming[0], naming[1]);
+  assert.match(naming[0], /sha256sum/);
+});
+
+test("the list of parts matches the count for every count the contract allows", () => {
+  const text = readWorkflow(".github/workflows/ci.yml");
+  const table = JSON.parse(text.match(/fromJSON\('(\{"1".+?\})'\)/)[1]);
+  for (let count = 1; count <= 8; count++) {
+    assert.deepEqual(
+      table[count],
+      Array.from({ length: count }, (_, index) => index + 1),
+    );
+  }
+  assert.equal(Object.keys(table).length, 8);
 });

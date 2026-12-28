@@ -16,6 +16,12 @@ on:
         description: off, warn or strict
         type: string
         default: "off"
+      a11y-parts:
+        description: >-
+          Splits test:a11y across this many machines, 1 to 8, for a site whose run does not fit in one
+          job. Needs @malinfossum/ward-a11y: the parts are merged and judged as one run.
+        type: number
+        default: 1
       dotnet:
         description: Directory holding the solution, or a .sln, .slnx or .csproj file. Empty turns the module off.
         type: string
@@ -130,6 +136,8 @@ jobs:
       - name: npm script contract
         env:
           A11Y: ${{ inputs.a11y }}
+          A11Y_PARTS: ${{ inputs.a11y-parts }}
+          A11Y_RUN: ${{ inputs.a11y-parts > 1 && 'rest' || 'all' }}
           NODE_DIR: ${{ inputs.node }}
         run: node "$RUNNER_TEMP/ward/tools/node-contract.mjs" "$NODE_DIR"
       # The folder may hold a slash, which an artifact name may not, and two
@@ -157,6 +165,134 @@ jobs:
             ${{ inputs.node }}/a11y-results/
           if-no-files-found: ignore
           retention-days: 14
+
+  # One share of test:a11y each. A count outside 1 to 8 runs a single part
+  # here, and the node job fails with the reason.
+  a11y-part:
+    if: inputs.node != '' && inputs.a11y != 'off' && inputs.a11y-parts > 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Every part reports, so one run shows every finding.
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"4":[1,2,3,4],"5":[1,2,3,4,5],"6":[1,2,3,4,5,6],"7":[1,2,3,4,5,6,7],"8":[1,2,3,4,5,6,7,8]}')[format('{0}', inputs.a11y-parts)] || fromJSON('[1]') }}
+    steps:
+      - name: Fetch Ward's tools at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ward
+          sparse-checkout: tools
+          persist-credentials: false
+      - run: mv .ward "$RUNNER_TEMP/ward"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.node }}/package-lock.json
+      - name: Install
+        working-directory: ${{ inputs.node }}
+        run: npm ci
+      - name: Name the artifacts after the folder
+        id: folder
+        env:
+          NODE_DIR: ${{ inputs.node }}
+        run: |
+          name="${NODE_DIR//[^A-Za-z0-9_-]/-}"
+          if [ "$NODE_DIR" = "." ]; then name=root; fi
+          # web/app and web-app read the same without the hash, and overwrite
+          # would then swap one site's records for the other's.
+          hash="$(printf %s "$NODE_DIR" | sha256sum | cut -c 1-8)"
+          echo "name=$name-$hash" >> "$GITHUB_OUTPUT"
+      - name: One part of test:a11y
+        env:
+          A11Y: ${{ inputs.a11y }}
+          A11Y_RUN: part
+          NODE_DIR: ${{ inputs.node }}
+          WARD_A11Y_SHARD: ${{ matrix.part }}/${{ inputs.a11y-parts }}
+        run: node "$RUNNER_TEMP/ward/tools/node-contract.mjs" "$NODE_DIR"
+      - name: Keep the accessibility report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a11y-report-${{ steps.folder.outputs.name }}.${{ matrix.part }}
+          path: |
+            ${{ inputs.node }}/a11y-report/
+            ${{ inputs.node }}/a11y-results/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+      # .run is a hidden folder, which the action leaves out unless told. A part
+      # that left nothing is the merge's to name, softly in warn.
+      - name: Hand the records to the merge
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ inputs.a11y == 'warn' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a11y-records-${{ steps.folder.outputs.name }}.${{ matrix.part }}
+          path: ${{ inputs.node }}/a11y-results/.run/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          overwrite: true
+          # A failed job can be re-run days later, and it needs every part's records.
+          retention-days: 14
+
+  # Stale baseline entries, duplicate titles and coverage need every part.
+  a11y-merge:
+    needs: a11y-part
+    if: ${{ !cancelled() && inputs.node != '' && inputs.a11y != 'off' && inputs.a11y-parts > 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch Ward's tools at this workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ward
+          sparse-checkout: tools
+          persist-credentials: false
+      - run: mv .ward "$RUNNER_TEMP/ward"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.node }}/package-lock.json
+      - name: Install
+        working-directory: ${{ inputs.node }}
+        run: npm ci
+      - name: Name the artifacts after the folder
+        id: folder
+        env:
+          NODE_DIR: ${{ inputs.node }}
+        run: |
+          name="${NODE_DIR//[^A-Za-z0-9_-]/-}"
+          if [ "$NODE_DIR" = "." ]; then name=root; fi
+          # web/app and web-app read the same without the hash, and overwrite
+          # would then swap one site's records for the other's.
+          hash="$(printf %s "$NODE_DIR" | sha256sum | cut -c 1-8)"
+          echo "name=$name-$hash" >> "$GITHUB_OUTPUT"
+      - name: Fetch the records of every part
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: a11y-records-${{ steps.folder.outputs.name }}.*
+          path: ${{ inputs.node }}/a11y-results/.run
+          merge-multiple: true
+      - name: Judge the whole run
+        env:
+          A11Y: ${{ inputs.a11y }}
+          A11Y_RUN: merge
+          NODE_DIR: ${{ inputs.node }}
+        run: node "$RUNNER_TEMP/ward/tools/node-contract.mjs" "$NODE_DIR"
 
   dotnet:
     if: inputs.dotnet != ''
@@ -245,7 +381,7 @@ jobs:
         run: node "$RUNNER_TEMP/ward/tools/powershell-check.mjs" "$PESTER_PATH"
 
   gate:
-    needs: [identity, node, dotnet, powershell]
+    needs: [identity, node, a11y-part, a11y-merge, dotnet, powershell]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

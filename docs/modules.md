@@ -14,6 +14,8 @@ Runs the scripts it finds in `package.json`: `lint`, `typecheck`, `test`, `build
 
 `a11y` controls the repo's own `test:a11y` script. `off` (the default) skips it, `warn` reports a failure without failing the module, and `strict` fails it.
 
+`a11y-parts` splits `test:a11y` across up to 8 machines, for a site whose run does not fit in one 30 minute job. It needs `@malinfossum/ward-a11y`. The `node` job then runs everything else, each part builds the site and runs its share, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it. Two callers in one workflow cannot both split the same folder, since the records are named after it.
+
 ## dotnet
 
 Input: `dotnet`, a folder or a solution file.

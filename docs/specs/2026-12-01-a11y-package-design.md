@@ -822,6 +822,14 @@ itself fails the run. One declared with `test.skip("title", ...)`, `test.fixme()
 `describe.skip` never starts, so it leaves no record and Ward cannot see it. A scenario marked with
 `test.fail()` or run again by a retry fails the run, as a route test does.
 
+## Runs in parts
+
+A site whose run does not fit in one 30 minute job sets `a11y-parts` in its Ward caller, up to 8. The `node` job runs everything but `test:a11y`, each part builds the site and runs its share on a machine of its own, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it.
+
+- A part is set by `WARD_A11Y_SHARD` (`2/4`), never by `--shard`, which is still a filter and still an error in CI.
+- A part reports its own findings and leaves the whole-run checks to `ward-a11y-merge`.
+- A part that left no records fails the merge, which names it.
+
 ## Reporting
 
 - **Terminal:** findings grouped by route, each with its label, rule, element and fix link.
