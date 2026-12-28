@@ -49,7 +49,7 @@ What each module runs and when it fails: [docs/modules.md](docs/modules.md)
 
 ## Stack
 
-GitHub Actions reusable workflows · Node 26 scripts with no dependencies · `node:test`, Biome, Pester
+GitHub Actions reusable workflows · Node 26 scripts with no dependencies · `node:test`, Pester, xUnit fixtures, Biome
 
 ---
 
