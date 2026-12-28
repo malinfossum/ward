@@ -8,11 +8,12 @@ import {
 import { audit } from "./checks/audit.ts";
 import { auditDialog } from "./checks/dialog.ts";
 import { expectFormErrors } from "./checks/formErrors.ts";
-import { expectRouteChange, type WaitOptions } from "./checks/routeChange.ts";
-import type { CheckContext } from "./checks/types.ts";
+import { expectRouteChange } from "./checks/routeChange.ts";
+import type { CheckContext, WaitOptions } from "./checks/types.ts";
 import { attachReport, compareWithBaseline, emptyReport } from "./compare.ts";
 import type { RecordAt } from "./guard.ts";
 import { type A11yOptions, isRouteTitle, type ProjectMeta, perLanguage } from "./options.ts";
+import { isRoute } from "./paths.ts";
 import { updateRecord, writeRecord } from "./records.ts";
 import { failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine } from "./rules.ts";
@@ -71,11 +72,11 @@ export class Scenario {
   readonly #at: RecordAt;
   readonly #lang: string;
   // False for a route test, which has no scenario of its own.
-  readonly #active: boolean;
+  readonly active: boolean;
 
   constructor(testInfo: TestInfo, lang: string) {
     this.#lang = lang;
-    this.#active = !isRouteTitle(testInfo.title);
+    this.active = !isRouteTitle(testInfo.title);
     this.#at = {
       configDir: dirname(testInfo.config.configFile ?? ""),
       project: testInfo.project.name,
@@ -87,15 +88,10 @@ export class Scenario {
     };
   }
 
-  get active(): boolean {
-    return this.#active;
-  }
-
   // Leaves a record before the test's first line runs, so the teardown can
   // tell a scenario that failed from one that never ran.
   start(): void {
-    // A baseline entry's where is a route when it starts with a slash.
-    if (this.#at.where.startsWith("/")) {
+    if (isRoute(this.#at.where)) {
       throw new Error(
         `ward-a11y: the scenario title ${oneLine(this.#at.where)} starts with /, which the baseline reads as a route. Start it with a word.`,
       );
@@ -104,7 +100,7 @@ export class Scenario {
   }
 
   async run(name: string, helper: () => Promise<Finding[]>): Promise<void> {
-    if (!this.#active) {
+    if (!this.active) {
       throw new Error(
         `ward-a11y: a11y.${name}() ran in a route test. Write a scenario of its own: a test in another file under e2e/a11y/.`,
       );

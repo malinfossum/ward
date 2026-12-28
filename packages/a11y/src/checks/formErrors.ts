@@ -1,9 +1,8 @@
 import type { Page } from "@playwright/test";
-import { focusNow, lasts, PATIENCE_MS, poll, reloadedSince, setMark } from "../recorder.ts";
-import { type Finding, finding } from "../rules.ts";
+import { focusNow, PATIENCE_MS, reloadedSince, setMark, settlesOn } from "../recorder.ts";
+import { type Finding, finding, type RuleId } from "../rules.ts";
 import { onBody } from "./focusEnd.ts";
-import type { WaitOptions } from "./routeChange.ts";
-import type { CheckContext } from "./types.ts";
+import type { CheckContext, WaitOptions } from "./types.ts";
 
 // One field with an error, as the page is after the submit. A group of radio
 // buttons is one field, named by its first button.
@@ -19,6 +18,8 @@ interface BadField {
 }
 
 interface FormState {
+  // What the fields' labels said before the submit.
+  labels: string[];
   fields: BadField[];
   // The element with focus sits in a block that links to a field with an error.
   onSummary: boolean;
@@ -33,10 +34,7 @@ declare global {
 // Runs inside the page, before the submit with `old` null and after it with
 // the labels the first run found. `after` is null in a new page. One function,
 // because a function that runs in the page can use nothing from outside.
-function readForm([after, old]: readonly [number | null, string[] | null]): {
-  labels: string[];
-  state: FormState;
-} {
+function readForm([after, old]: readonly [number | null, string[] | null]): FormState {
   const { rendered } = globalThis.__wardA11y;
   const recorder = globalThis.__wardA11yRecorder;
   type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -99,7 +97,6 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     return texts.join(" ").replace(/\d+/g, "#");
   };
 
-  const state: FormState = { fields: [], onSummary: false };
   if (old === null) {
     const known = new WeakSet<Element>();
     globalThis.__wardA11yFields = known;
@@ -110,10 +107,10 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     recorder.beforePress(note);
     // A group or a drawn control may get its first mark from the submit.
     const labeled = recorder.find(`${FIELDS}, ${DRAWN}, [aria-labelledby]`);
-    return { labels: [...new Set(labeled.map(labelOf))], state };
+    return { labels: [...new Set(labeled.map(labelOf))], fields: [], onSummary: false };
   }
   recorder.beforePress(() => {});
-  const known = after === null ? undefined : globalThis.__wardA11yFields;
+  const known = globalThis.__wardA11yFields;
   // Whether a tied text is a hint or the error is not told apart. A label is
   // the error text when no field had that label before the submit: it is held
   // against all of them, since a field may be drawn anew.
@@ -165,9 +162,7 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     const target = targetOf(link);
     if (!target || isSkip(target, field)) return false;
     const label = target instanceof HTMLLabelElement ? target.control : null;
-    return parts(field).some(
-      (one) => one === target || one === label || recorder.holds(target, one),
-    );
+    return parts(field).some((one) => one === label || recorder.holds(target, one));
   };
   // Whether a link says that this very field is wrong. A link to a box around
   // several fields does not tell which of them, and neither does one to a
@@ -175,10 +170,11 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
   const blames = (link: Element, field: Element): boolean => {
     const target = targetOf(link);
     if (!target || !leadsTo(link, field)) return false;
-    const mine = parts(field);
-    const direct = target instanceof HTMLLabelElement || mine.includes(target);
-    if (direct) return true;
-    return fieldsIn(target).size === 1 && !marked(target);
+    return (
+      target instanceof HTMLLabelElement ||
+      parts(field).includes(target) ||
+      (fieldsIn(target).size === 1 && !marked(target))
+    );
   };
   const focus = recorder.focus();
   // The summary is the nearest block around the focus that links to a field.
@@ -198,6 +194,7 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
   };
   const links = summaryLinks();
 
+  const fields: BadField[] = [];
   const seen = new Set<Element>();
   for (const el of all) {
     const [first] = drawn(el);
@@ -205,15 +202,14 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     const invalid = marked(el) || refused(el) || links.some((link) => blames(link, el));
     if (!invalid || !rendered(first)) continue;
     seen.add(first);
-    state.fields.push({
+    fields.push({
       target: recorder.nameOf(first),
       marked: marked(el),
       tied: isTied(el),
       linked: links.some((link) => leadsTo(link, el)),
     });
   }
-  state.onSummary = links.length > 0;
-  return { labels: old, state };
+  return { labels: old, fields, onSummary: links.length > 0 };
 }
 
 // Submits a form that has errors in it and checks that each field with an
@@ -233,7 +229,7 @@ export async function expectFormErrors(
   await submit();
   const read = async (): Promise<FormState> => {
     const after = (await reloadedSince(page, mark)) ? null : mark.seq;
-    return (await page.evaluate(readForm, [after, labels] as const)).state;
+    return page.evaluate(readForm, [after, labels] as const);
   };
 
   const isGood = async (): Promise<true | null> => {
@@ -241,7 +237,7 @@ export async function expectFormErrors(
     const fine = fields.every((one) => one.marked && one.tied && one.linked);
     return onSummary && fields.length > 0 && fine ? true : null;
   };
-  if ((await poll(timeout, isGood)) && (await lasts(page, isGood))) return [];
+  if (await settlesOn(page, timeout, isGood)) return [];
 
   const { fields, onSummary } = await read();
   if (fields.length === 0) {
@@ -250,40 +246,30 @@ export async function expectFormErrors(
     );
   }
   const out: Finding[] = [];
+  const add = (rule: RuleId, target: string, message: string): void => {
+    out.push(finding(rule, ctx.where, target, message));
+  };
   for (const { target, marked, tied, linked } of fields) {
     if (!marked) {
-      out.push(
-        finding(
-          "forms/error-unmarked",
-          ctx.where,
-          target,
-          'This field has an error and no aria-invalid="true", so a screen reader does not say it is wrong.',
-        ),
+      add(
+        "forms/error-unmarked",
+        target,
+        'This field has an error and no aria-invalid="true", so a screen reader does not say it is wrong.',
       );
     }
     if (!tied) {
-      out.push(
-        finding(
-          "forms/error-unlinked",
-          ctx.where,
-          target,
-          "This field has an error and is tied to no text. Point aria-describedby at the error text (WCAG 3.3.1, 1.3.1 and 4.1.2).",
-        ),
+      add(
+        "forms/error-unlinked",
+        target,
+        "This field has an error and is tied to no text. Point aria-describedby at the error text (WCAG 3.3.1, 1.3.1 and 4.1.2).",
       );
     }
     if (onSummary && !linked) {
-      out.push(
-        finding(
-          "forms/error-summary",
-          ctx.where,
-          target,
-          "The error summary has no link to this field.",
-        ),
-      );
+      add("forms/error-summary", target, "The error summary has no link to this field.");
     }
   }
   if (!onSummary) {
-    const focus = await focusNow(page, mark);
+    const focus = await focusNow(page, mark.seq);
     out.push(
       focus.onBody
         ? onBody(ctx.where, "after the form was refused")

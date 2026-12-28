@@ -33,12 +33,10 @@ export async function audit(
   await settle(page);
   const targets = await undersizedTargets(page, include);
   const { width } = page.viewportSize() ?? VIEWPORT;
-  // seq 0 is before the first focus, so focus lost at any time since the page
-  // loaded counts.
-  const mark = { doc: "", seq: 0 };
   return [
     ...(await checkAxe(page, ctx, include === undefined ? {} : { include })),
     ...targetFindings(ctx.where, [[`${width} px`, targets]]),
-    ...(await focusLost(page, ctx.where, mark)),
+    // From 0, so focus lost at any time since the page loaded counts.
+    ...(await focusLost(page, ctx.where, 0)),
   ];
 }

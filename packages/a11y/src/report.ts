@@ -1,4 +1,5 @@
 import { type BaselineEntry, entryKey, pasteReady } from "./baseline.ts";
+import { isRoute } from "./paths.ts";
 import { type Finding, oneLine, plural } from "./rules.ts";
 
 export { plural };
@@ -191,10 +192,9 @@ export function summaryTable(reports: RouteReport[]): string {
   ].join("\n");
 }
 
-// "on 2 routes", "in 1 scenario" or both: a where that starts with a slash is
-// a route.
+// "on 2 routes", "in 1 scenario" or both.
 function placesOf(wheres: ReadonlySet<string>): string {
-  const routes = [...wheres].filter((where) => where.startsWith("/")).length;
+  const routes = [...wheres].filter(isRoute).length;
   const scenarios = wheres.size - routes;
   return [
     ...(routes > 0 ? [`on ${plural(routes, "route")}`] : []),

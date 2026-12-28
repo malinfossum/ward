@@ -18,9 +18,7 @@ interface RuleDef {
   title: string;
 }
 
-// Rule ids are part of the contract: every baseline entry in every repo names
-// one. A renamed id is a major version.
-export const RULES = {
+const ROUTE_RULES = {
   "structure/main": { label: "house", title: "The page has a main landmark with content" },
   "structure/lang": {
     label: "wcag",
@@ -101,6 +99,11 @@ export const RULES = {
     label: "house",
     title: "No focused element is partly covered by fixed or sticky content",
   },
+} as const satisfies Record<string, RuleDef>;
+
+// Rules only a scenario's helpers report. A route test never runs them, so a
+// baseline entry that lists one on a route covers nothing.
+const FROM_SCENARIOS = {
   "focus/on-body": { label: "house", title: "Focus is on an element when a scenario step ends" },
   "dialog/focus-in": { label: "house", title: "Focus moves into a dialog that opens" },
   "dialog/focus-escapes": { label: "house", title: "Tab stays inside an open dialog" },
@@ -162,6 +165,11 @@ export const RULES = {
     title: "A screen reader may read only the part of the message that changed",
   },
 } as const satisfies Record<string, RuleDef>;
+
+// Rule ids are part of the contract: every baseline entry in every repo names
+// one. A renamed id is a major version.
+export const RULES = { ...ROUTE_RULES, ...FROM_SCENARIOS };
+export const SCENARIO_RULES: readonly string[] = Object.keys(FROM_SCENARIOS);
 
 export type RuleId = keyof typeof RULES;
 
@@ -227,12 +235,3 @@ export function oneLine(text: string): string {
 // Rules that need every route, so they are decided after the run and not by
 // one route test.
 export const WHOLE_RUN_RULES: readonly string[] = ["structure/title-duplicate"];
-
-// Rules only a scenario's helpers report. A route test never runs them, so a
-// baseline entry that lists one on a route covers nothing.
-export const SCENARIO_RULES: readonly string[] = Object.keys(RULES).filter(
-  (rule) =>
-    /^(?:announce|dialog|route)\//.test(rule) ||
-    rule.startsWith("forms/error-") ||
-    rule === "focus/on-body",
-);

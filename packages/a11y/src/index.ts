@@ -1,5 +1,5 @@
 export type { AnnouncementOptions } from "./checks/announce.ts";
-export type { WaitOptions } from "./checks/routeChange.ts";
+export type { WaitOptions } from "./checks/types.ts";
 export { defineA11yConfig } from "./config.ts";
 export { expect, test } from "./fixture.ts";
 export type { A11yOptions, LanguageOptions } from "./options.ts";

@@ -100,8 +100,7 @@ export interface PageRecorder {
   nameOf(el: Element): string;
   // Whether inner is outer or sits inside it, across shadow roots.
   holds(outer: Element, inner: Element | null): boolean;
-  // Element.closest() and parentElement, across shadow roots and slots.
-  closest(el: Element, css: string): Element | null;
+  // Element.parentElement, across shadow roots and slots.
   parentOf(el: Element): Element | null;
 }
 
@@ -126,13 +125,13 @@ function pageRecorder(): PageRecorder {
     // The same, and the text is its own.
     inserted: boolean;
     announced: number;
-    text: string;
     // Not drawn at all, or drawn and kept from a screen reader.
     gone: boolean;
     muted: boolean;
-    // The text of its own (textOf) it had when it was last exposed.
+    // The text of its own it had when it was last exposed.
     exposedText: string;
-    // The text nodes and images in it that are not hidden.
+    // The text nodes and images in it that are not hidden. One that is here now,
+    // was not before and was not written, was shown.
     parts: Set<Node>;
     id: string;
     parent: Element | null;
@@ -184,12 +183,9 @@ function pageRecorder(): PageRecorder {
 
   // The element, what it holds and what is in every shadow root on the way.
   function everything(from: Element | Document | ShadowRoot): Element[] {
-    const out: Element[] = from instanceof Element ? [from] : [];
-    if (from instanceof Element) {
-      const root = rootOf(from);
-      if (root) out.push(...everything(root));
-    }
-    for (const el of from.querySelectorAll("*")) {
+    const out: Element[] = [];
+    const own = from instanceof Element ? [from] : [];
+    for (const el of [...own, ...from.querySelectorAll("*")]) {
       out.push(el);
       const root = rootOf(el);
       if (root) out.push(...everything(root));
@@ -274,65 +270,75 @@ function pageRecorder(): PageRecorder {
     return { gone, muted: muted || (modal !== undefined && !holds(modal, el)) };
   }
 
-  // The text a screen reader gets from a node: nothing that is hidden inside
-  // it, the alt text of an image, and a space where a block starts or ends.
-  // seen is false for a region under visibility: hidden, which its children
-  // inherit: its text is read all the same, and the hidden flag tells. own
-  // leaves out the live regions inside, which speak for themselves.
-  function spoken(node: Node, seen = true, own = false): string {
-    if (node instanceof Text) return node.data;
-    if (!(node instanceof Element)) return "";
-    if (node.matches('[aria-hidden="true"], [inert], script, style, template')) return "";
-    if (own && liveOf(node) !== null) return "";
-    const { display, visibility } = getComputedStyle(node);
-    if (display === "none" || (seen && visibility !== "visible")) return "";
-    if (node instanceof HTMLImageElement) return ` ${node.alt} `;
-    if (node instanceof HTMLBRElement) return " ";
-    const inner = childrenOf(node)
-      .map((child) => spoken(child, seen, own))
-      .join("");
-    // An icon is an image, and its title is a text of its own.
-    if (node instanceof SVGSVGElement) return ` ${inner} `;
-    return /^(?:inline|contents)/.test(display) ? inner : ` ${inner} `;
+  const inSight = (el: Element): boolean => getComputedStyle(el).visibility === "visible";
+  // The display value of an element, or null when a screen reader gets nothing
+  // from it. seen is false for a region under visibility: hidden, which its
+  // children inherit: its text is read all the same, and the hidden flag tells.
+  function exposedAs(el: Element, seen: boolean): string | null {
+    if (el.matches('[aria-hidden="true"], [inert], script, style, template')) return null;
+    const { display, visibility } = getComputedStyle(el);
+    return display === "none" || (seen && visibility !== "visible") ? null : display;
   }
-  // Whether something between a node and its region hides the node, by the
-  // same rules as spoken(). What the node itself hides, spoken() tells.
+
+  // What a screen reader gets from nodes, in one walk: nothing that is hidden
+  // inside them, the alt text of an image, and a space where a block starts or
+  // ends. own leaves out the live regions inside, which speak for themselves,
+  // and parts are the text nodes and images own comes from.
+  interface Reading {
+    text: string;
+    own: string;
+    parts: Set<Node>;
+  }
+  function read(nodes: Node[], seen = true): Reading {
+    const out: Reading = { text: "", own: "", parts: new Set() };
+    const say = (words: string, mine: boolean): void => {
+      out.text += words;
+      if (mine) out.own += words;
+    };
+    const visit = (node: Node, outer: boolean): void => {
+      if (node instanceof Text) {
+        say(node.data, outer);
+        if (outer && node.data.trim() !== "") out.parts.add(node);
+        return;
+      }
+      if (!(node instanceof Element)) return;
+      const display = exposedAs(node, seen);
+      if (display === null) return;
+      const mine = outer && liveOf(node) === null;
+      if (node instanceof HTMLImageElement) {
+        say(` ${node.alt} `, mine);
+        if (mine && node.alt.trim() !== "") out.parts.add(node);
+        return;
+      }
+      if (node instanceof HTMLBRElement) {
+        say(" ", mine);
+        return;
+      }
+      // An icon is an image, and its title is a text of its own.
+      const apart = node instanceof SVGSVGElement || !/^(?:inline|contents)/.test(display);
+      if (apart) say(" ", mine);
+      for (const child of childrenOf(node)) visit(child, mine);
+      if (apart) say(" ", mine);
+    };
+    for (const node of nodes) visit(node, true);
+    return out;
+  }
+  const spoken = (node: Node, seen = true): string => read([node], seen).text;
+  // Whether something between a node and its region hides the node. What the
+  // node itself hides, read() tells.
   function hiddenIn(region: Element, node: Node): boolean {
-    const seen = getComputedStyle(region).visibility === "visible";
+    const seen = inSight(region);
     for (let up = flatParent(node); up && up !== region; up = flatParent(up)) {
-      if (up.matches('[aria-hidden="true"], [inert], script, style, template')) return true;
-      const { display, visibility } = getComputedStyle(up);
-      if (display === "none" || (seen && visibility !== "visible")) return true;
+      if (exposedAs(up, seen) === null) return true;
     }
     return false;
   }
   const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
-  function textOf(region: Element, own = false): string {
-    const seen = getComputedStyle(region).visibility === "visible";
-    return tidy(
-      childrenOf(region)
-        .map((child) => spoken(child, seen, own))
-        .join(""),
-    );
+  function readRegion(region: Element): Reading {
+    const { text, own, parts } = read(childrenOf(region), inSight(region));
+    return { text: tidy(text), own: tidy(own), parts };
   }
-
-  // The text nodes and images a screen reader gets from a region, by the same
-  // rules as spoken(). A node that is here now and was not before, and was
-  // not written, was shown.
-  function partsOf(region: Element): Set<Node> {
-    const seen = getComputedStyle(region).visibility === "visible";
-    const out = new Set<Node>();
-    const collect = (node: Node): void => {
-      if (spoken(node, seen).trim() === "") return;
-      // A region inside this one speaks for itself.
-      if (node instanceof Element && liveOf(node) !== null) return;
-      if (node instanceof Element && !(node instanceof HTMLImageElement)) {
-        childrenOf(node).forEach(collect);
-      } else out.add(node);
-    };
-    childrenOf(region).forEach(collect);
-    return out;
-  }
+  const textOf = (el: Element): string => readRegion(el).text;
 
   const INTERACTIVE =
     'a[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable="true"]';
@@ -344,7 +350,7 @@ function pageRecorder(): PageRecorder {
     region: Region,
     added: string,
     wasHidden: boolean,
-    text = region.text,
+    text: string,
   ): void {
     const explicit = el.getAttribute("aria-atomic");
     const role = roleOf(el);
@@ -375,8 +381,7 @@ function pageRecorder(): PageRecorder {
   function register(el: Element, inserted: boolean): Region | null {
     const live = liveOf(el);
     if (live === null || live === "off") return null;
-    const text = textOf(el);
-    const own = textOf(el, true);
+    const { text, own, parts } = readRegion(el);
     const parent = flatParent(el);
     // A new node takes the place of one that left in the same task, or one
     // that had its id or its parent. Any other new region is just new.
@@ -391,13 +396,12 @@ function pageRecorder(): PageRecorder {
       replaced: place !== undefined,
       id: el.id,
       parent,
-      parts: partsOf(el),
+      parts,
       politeness: live,
       startedFilled: !inserted && text !== "",
       filled: inserted && text !== "",
       inserted: inserted && own !== "",
       announced: 0,
-      text,
       ...hiding(el),
       exposedText: "",
     };
@@ -471,7 +475,7 @@ function pageRecorder(): PageRecorder {
           fresh.add(el);
           if (known) region.inserted = false;
           else if (region.inserted) {
-            const own = textOf(el, true);
+            const { own } = readRegion(el);
             record(el, region, own, false, own);
           }
         }
@@ -481,12 +485,11 @@ function pageRecorder(): PageRecorder {
     for (const [el, region] of regions) {
       if (fresh.has(el)) continue;
       const before = { ...region };
-      region.text = textOf(el);
       Object.assign(region, hiding(el));
       const exposed = !region.gone && !region.muted;
-      const own = textOf(el, true);
+      const { text, own, parts } = readRegion(el);
       if (exposed) region.exposedText = own;
-      region.parts = partsOf(el);
+      region.parts = parts;
       const wrote = [...(written.get(el) ?? [])].filter((node) => !hiddenIn(el, node));
       // Shown by a class, an attribute or a style sheet, wherever it changed.
       const shown = [...region.parts].filter((node) => !before.parts.has(node));
@@ -496,11 +499,11 @@ function pageRecorder(): PageRecorder {
       nodes.sort((a, b) =>
         a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
       );
-      const seen = getComputedStyle(el).visibility === "visible";
+      const seen = inSight(el);
       const added = tidy(nodes.map((node) => spoken(node, seen)).join(" "));
       const wasHidden = before.gone || before.muted;
       if (added !== "") {
-        record(el, region, added, wasHidden);
+        record(el, region, added, wasHidden, text);
       } else if (
         own !== "" &&
         exposed &&
@@ -716,8 +719,6 @@ function pageRecorder(): PageRecorder {
     },
     true,
   );
-  // What had focus at each mark, by the mark's clock.
-  const marks = new Map<number, Element | null>();
   // The elements on the page at each mark.
   const present = new Map<number, WeakSet<Element>>();
   const focusedNow = (): Element | null => {
@@ -730,7 +731,6 @@ function pageRecorder(): PageRecorder {
     batch(observer.takeRecords());
     const at = seq;
     const el = focusedNow();
-    marks.set(at, el);
     present.set(at, new WeakSet(everything(document)));
     if (el) focused.push({ seq: ++seq, el, form: formOf(el), held: true, clicked: false });
     return at;
@@ -775,7 +775,7 @@ function pageRecorder(): PageRecorder {
     const visible = (el: Element): boolean => {
       const box = boxOf(el);
       return (
-        getComputedStyle(el).visibility === "visible" &&
+        inSight(el) &&
         box.checkVisibility({ opacityProperty: true }) &&
         !visuallyHidden(box) &&
         !offScreen(box)
@@ -823,7 +823,8 @@ function pageRecorder(): PageRecorder {
   function focusSays(after: number, text: string): FocusSays {
     const el = focusedNow();
     if (!el) return "no";
-    const before = marks.get(after) ?? null;
+    // What had focus at the mark.
+    const before = focused.find((one) => one.held && one.seq === after + 1)?.el ?? null;
     const move = focused.findLast((one) => one.seq > after && !one.held && one.el === el);
     // A dialog reads its name and text when focus comes into it from outside.
     const dialog = closest(el, 'dialog, [role="dialog"], [role="alertdialog"]');
@@ -867,7 +868,7 @@ function pageRecorder(): PageRecorder {
     focus: focusedNow,
     focusNow,
     focusedSince,
-    textOf: (el) => textOf(el),
+    textOf,
     formOf,
     formSince: (after) => {
       const act = acts.findLast((one) => one.seq >= after);
@@ -891,7 +892,6 @@ function pageRecorder(): PageRecorder {
     find: (css) => everything(document).filter((el) => el.matches(css)),
     nameOf,
     holds,
-    closest,
     parentOf: flatParent,
   };
 }
@@ -928,14 +928,21 @@ export async function reloadedSince(page: Page, mark: Mark): Promise<boolean> {
   return page.evaluate((doc) => globalThis.__wardA11yRecorder.doc !== doc, mark.doc);
 }
 
-export const focusNow = (page: Page, mark: Mark): Promise<FocusNow> =>
-  page.evaluate((after) => globalThis.__wardA11yRecorder.focusNow(after), mark.seq);
+// after is the clock of a mark, or 0 for all focus since the page loaded.
+export const focusNow = (page: Page, after: number): Promise<FocusNow> =>
+  page.evaluate((seq) => globalThis.__wardA11yRecorder.focusNow(seq), after);
 
-// Runs a check again a little after it passed. A page that loads its data anew
-// may draw an element again and lose the focus that was just put on it.
-export async function lasts(page: Page, ask: () => Promise<true | null>): Promise<boolean> {
+// Whether a check passes within the time and still does a little later. A page
+// that loads its data anew may draw an element again and lose the focus that
+// was just put on it.
+export async function settlesOn(
+  page: Page,
+  timeout: number,
+  ask: () => Promise<true | null>,
+): Promise<boolean> {
+  if ((await poll(timeout, ask)) === null) return false;
   await page.waitForTimeout(QUIET_MS);
-  return (await poll(0, ask)) === true;
+  return (await poll(0, ask)) !== null;
 }
 
 export const POLL_MS = 50;

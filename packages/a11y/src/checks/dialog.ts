@@ -2,20 +2,19 @@ import type { JSHandle, Page } from "@playwright/test";
 import { nextFrames } from "../inpage.ts";
 import {
   focusNow,
-  lasts,
   type Mark,
   PATIENCE_MS,
   poll,
   reloadedSince,
   setMark,
+  settlesOn,
 } from "../recorder.ts";
 import { type Finding, finding, oneLine, RunError } from "../rules.ts";
 import { checkAxe } from "./axe.ts";
 import { onBody } from "./focusEnd.ts";
 import { WALK_LIMIT } from "./keyboard.ts";
 import { settle } from "./layout.ts";
-import type { WaitOptions } from "./routeChange.ts";
-import type { CheckContext } from "./types.ts";
+import type { CheckContext, WaitOptions } from "./types.ts";
 
 // How long focus gets to move into an open dialog, and back out of a closed one.
 const FOCUS_MS = 1000;
@@ -190,7 +189,7 @@ export async function auditDialog(
   }
   await settle(page);
   if (!entered) {
-    const { target: at } = await focusNow(page, mark);
+    const { target: at } = await focusNow(page, mark.seq);
     add("dialog/focus-in", `The dialog opened and focus stayed on ${at}. Move it into the dialog.`);
   }
   // Before the keys, which may open a list or move a slider in the dialog.
@@ -232,8 +231,8 @@ export async function auditDialog(
   await nextFrames(page);
   const onOpener = (): Promise<true | null> =>
     page.evaluate((el) => (globalThis.__wardA11yRecorder.focus() === el ? true : null), opener.el);
-  if ((await poll(FOCUS_MS, onOpener)) && (await lasts(page, onOpener))) return out;
-  const { onBody: lost, target: at } = await focusNow(page, mark);
+  if (await settlesOn(page, FOCUS_MS, onOpener)) return out;
+  const { onBody: lost, target: at } = await focusNow(page, mark.seq);
   if (lost) {
     out.push(onBody(ctx.where, `after the dialog ${target} closed`));
   } else {

@@ -23,7 +23,7 @@ export interface AnnouncementOptions {
 // My own limit, with no WCAG source: a message is one short sentence.
 const LONGEST = 150;
 
-export const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
+const tidy = (text: string): string => text.replace(/\s+/g, " ").trim();
 // A quote in a message: the page's text on one line, cut where it gets long.
 const quote = (text: string): string => {
   const line = oneLine(text);
@@ -264,10 +264,10 @@ export async function expectAnnouncement(
     [from, text] as const,
   );
   const routed =
-    !seen.reloaded && page.url() !== before && (await focusNow(page, seen.mark)).placed;
+    !seen.reloaded && page.url() !== before && (await focusNow(page, seen.mark.seq)).placed;
   return [
     ...announcementFindings({ ...seen, focus, routed }, text, ctx.where, options),
-    ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark)),
+    ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark.seq)),
   ];
 }
 
@@ -279,6 +279,6 @@ export async function expectNoAnnouncement(
   const seen = await watch(page, action, { patience: QUIET_MS });
   return [
     ...unexpectedFindings(seen.log, ctx.where),
-    ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark)),
+    ...(seen.reloaded ? [] : await focusLost(page, ctx.where, seen.mark.seq)),
   ];
 }

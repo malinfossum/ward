@@ -1,6 +1,6 @@
 import { type BaselineEntry, matchFindings, pasteReady, staleEntries } from "./baseline.ts";
 import type { ExpectedRoute } from "./options.ts";
-import { sameWhere } from "./paths.ts";
+import { isRoute, sameWhere } from "./paths.ts";
 import type { RunRecord } from "./records.ts";
 import { labelText, plural } from "./report.ts";
 import { type Finding, finding, oneLine, SCENARIO_RULES, WHOLE_RUN_RULES } from "./rules.ts";
@@ -21,7 +21,7 @@ export interface WholeRunInput {
 export function duplicateTitles(records: RunRecord[]): Finding[] {
   const pagesByTitle = new Map<string, Map<string, RunRecord>>();
   for (const run of records) {
-    if (!run.where.startsWith("/") || run.title.trim() === "") continue;
+    if (!isRoute(run.where) || run.title.trim() === "") continue;
     const pages = pagesByTitle.get(run.title) ?? new Map<string, RunRecord>();
     pagesByTitle.set(run.title, pages);
     pages.set(`${run.lang}\n${run.where}`, run);
@@ -135,13 +135,15 @@ function scenarioErrors(runs: RunRecord[]): string[] {
       "No retries in e2e/a11y/ and no --retries on the command line.",
     ),
   ];
-  const ids = new Map<string, Set<string>>();
-  for (const run of runs) {
-    const key = `${run.project}\n${run.where}`;
-    ids.set(key, (ids.get(key) ?? new Set()).add(run.scenario ?? ""));
-  }
-  const shared = runs.filter((run) => (ids.get(`${run.project}\n${run.where}`)?.size ?? 0) > 1);
-  const titles = [...new Set(shared.map((run) => oneLine(run.where)))].sort();
+  const twins = runs.filter((run) =>
+    runs.some(
+      (other) =>
+        other.project === run.project &&
+        other.where === run.where &&
+        other.scenario !== run.scenario,
+    ),
+  );
+  const titles = [...new Set(twins.map((run) => oneLine(run.where)))].sort();
   for (const title of titles) {
     errors.push(
       `Two scenarios have the title "${title}", and a baseline entry finds a scenario by its title. Give each its own, also when they sit in different files or describe blocks.`,
@@ -264,7 +266,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   // and a helper that is gone takes its entry with it. A scenario's rule on a
   // route covers nothing at all.
   const skipped = (entry: BaselineEntry): boolean => {
-    if (!entry.where.startsWith("/")) return false;
+    if (!isRoute(entry.where)) return false;
     if ([...WHOLE_RUN_RULES, ...SCENARIO_RULES].includes(entry.rule)) return false;
     const runs = records.filter((run) => sameWhere(run.where, entry.where));
     return runs.length > 0 && !runs.some((run) => run.ran.includes(entry.rule));
@@ -273,7 +275,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     entries.filter((entry) => !skipped(entry)),
     matched,
   )) {
-    const ran = entry.where.startsWith("/") || records.some((run) => run.where === entry.where);
+    const ran = isRoute(entry.where) || records.some((run) => run.where === entry.where);
     const why = ran
       ? "The defect is fixed, so the entry goes."
       : "No scenario with that title ran: it was renamed, removed or skipped.";
