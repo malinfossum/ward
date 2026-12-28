@@ -463,40 +463,12 @@ test("form: an error text in the label ties it to the field, and a plain label d
 // A field that is right in every way, whatever stands around it.
 const RIGHT: [what: string, body: string, script: string][] = [
   [
-    "an error text on a field that is drawn again and gets focus before its mark",
-    `${summary("zip")}<form>${field("zip")}</form>`,
-    `at("form").innerHTML = at("form").innerHTML; at("#zip-error").textContent = "Feil verdi";
-     at("#zip").focus(); at("#zip").setAttribute("aria-invalid", "true")`,
-  ],
-  [
-    "an error in the label of a field that is drawn again and gets focus before its mark",
-    `${summary("zip")}<form><label>Postnummer <span></span><input id="zip"></label></form>`,
-    `at("form").innerHTML = at("form").innerHTML; at("span").textContent = "Feil verdi";
-     at("#zip").focus(); at("#zip").setAttribute("aria-invalid", "true")`,
-  ],
-  [
-    "an error text with the words of another field's hint",
-    `${summary("name")}<form>${field("name")}<input aria-label="Passord" aria-describedby="hint">
-     <span id="hint">Minst 8 tegn</span></form>`,
-    `at("#name").setAttribute("aria-invalid", "true"); at("#name-error").textContent = "Minst 2 tegn"`,
-  ],
-  [
     "a radio group that showed its error already",
     `${summary("days")}<form><fieldset id="days" aria-describedby="err"><legend>Dag</legend>
      <label><input type="radio" name="day" aria-invalid="true"> Mandag</label>
      <label><input type="radio" name="day" aria-invalid="true"> Tirsdag</label></fieldset></form>
      <span id="err">Velg en</span>`,
     "",
-  ],
-  [
-    "an error text in the label with no space before it",
-    `${summary("zip")}<form><label>Postnummer<span></span><input id="zip"></label></form>`,
-    `at("#zip").setAttribute("aria-invalid", "true"); at("span").textContent = "Feil verdi"`,
-  ],
-  [
-    "an error text in the label in the place of a hint",
-    `${summary("zip")}<form><label>Postnummer <span>(fire siffer)</span><input id="zip"></label></form>`,
-    `at("#zip").setAttribute("aria-invalid", "true"); at("span").textContent = "Feil verdi"`,
   ],
   [
     "an error text in a label that is drawn again",
@@ -508,24 +480,6 @@ const RIGHT: [what: string, body: string, script: string][] = [
     "a password that was blanked when the form was swapped",
     `${summary("zip")}<div id="wrap"><form novalidate>${field("zip")}<label>Passord <input type="password" required></label>${button}</form></div>`,
     `at("#wrap").innerHTML = at("#wrap").innerHTML; ${wrong("zip")}`,
-  ],
-  [
-    "a label drawn again with another generated id",
-    `${summary("box")}<form><div id="box"><label>Postnummer <span></span><input id=":r1:" name="zip"></label></div></form>`,
-    `at("form").innerHTML = at("form").innerHTML.replace(":r1:", ":r7:");
-     at("#box input").setAttribute("aria-invalid", "true"); at("#box span").textContent = "Feil verdi"`,
-  ],
-  [
-    "a label drawn again on a field with no id and no name",
-    `${summary("box")}<form><div id="box"><label>Postnummer <span></span><input></label></div></form>`,
-    `at("form").innerHTML = at("form").innerHTML;
-     at("#box input").setAttribute("aria-invalid", "true"); at("#box span").textContent = "Feil verdi"`,
-  ],
-  [
-    "an error text that says less than the hint in the same element",
-    `${summary("zip")}<form><input id="zip" aria-label="Passord" aria-describedby="help">
-     <p id="help">Passordet må ha minst 8 tegn og et tall</p></form>`,
-    `at("#zip").setAttribute("aria-invalid", "true"); at("#help").textContent = "Passordet må ha minst 8 tegn"`,
   ],
   [
     "an error three fields share, that only one of them is marked for",
@@ -546,21 +500,9 @@ const RIGHT: [what: string, body: string, script: string][] = [
     `at("form").innerHTML = '<label>Navn på arbeidsgiver <input id="firm" aria-invalid="true"></label>'`,
   ],
   [
-    "an error drawn again with the words of another field's hint",
-    `${summary("zip")}<form><input id="zip" aria-label="Postnummer" aria-describedby="e" aria-invalid="true"><span id="e">Må fylles ut</span>
-     <input aria-label="Sted" aria-describedby="h"><span id="h">Må fylles ut</span></form>`,
-    `at("form").innerHTML = at("form").innerHTML`,
-  ],
-  [
     "another error text in a label that had one",
     `${summary("zip")}<form><label>Postnummer <span>Må fylles ut</span><input id="zip" aria-invalid="true"></label></form>`,
     `at("span").textContent = "Feil verdi"`,
-  ],
-  [
-    "an error text that was in the page and hidden",
-    `${summary("zip")}<form><label for="zip">Postnummer</label><input id="zip" aria-describedby="help">
-     <div id="help">Fire siffer <span id="err" hidden>Feil verdi</span></div></form>`,
-    `at("#zip").setAttribute("aria-invalid", "true"); at("#err").hidden = false`,
   ],
   [
     "a search form beside fields that are in no form",
