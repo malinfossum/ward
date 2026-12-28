@@ -887,10 +887,12 @@ only, and the docs say so.
   follows inside that window. I also switch the package to "Require two-factor authentication and
   disallow tokens".
 - **Later versions:** `.github/workflows/publish-a11y.yml`, with `workflow_dispatch` as its only
-  trigger, no cache, no stored token and no `pull_request_target`. It has two jobs, so no
-  dependency's code runs where the npm identity can be requested:
-  - `build` has no `id-token`. It installs, builds, runs the tests, runs `npm pack`, prints the
-    tarball's SHASUM and uploads the `.tgz`.
+  trigger, no cache, no stored token and no `pull_request_target`. It has three jobs, so no
+  dependency's code runs where the npm identity can be requested, and no test tool runs where the
+  tarball is made:
+  - `contract` has no `id-token`. It installs and runs the same checks as `ward-a11y / gate`.
+  - `pack` has no `id-token` either. It installs without install scripts, builds, runs `npm pack`,
+    prints the tarball's SHASUM and uploads the `.tgz`. TypeScript is the only dependency it runs.
   - `stage` has `id-token: write` and nothing else to run: no checkout and no install. It
     downloads the `.tgz` and calls `npm stage publish` on it with `--ignore-scripts`. It runs in
     the GitHub environment `npm-stage`, which only `main` may deploy to. npm's trusted publisher
@@ -898,7 +900,8 @@ only, and the docs say so.
     environment is what holds "on `main` only". The job fails when npm is older than 11.15.0, the
     first version with staging.
 - **Approving.** The version is public only after I approve it with 2FA on npmjs.com. Before I do, I
-  compare the SHASUM on the staged version with the one the `build` job printed. The 2FA prompt by
+  compare the SHASUM on the staged version with the one the `pack` job printed, which shows that npm
+  holds the tarball that job made, and I read the file list of the staged version. The 2FA prompt by
   itself says nothing about what is in the tarball. Provenance is automatic for a public repo and
   package.
 - **Fallback:** the local publish from the first step, with the same clean checkout and file list.
@@ -971,8 +974,8 @@ only, and the docs say so.
 - On 4.1.1: WCAG 2.2 removed it, and the Norwegian regulation still lists it, because it points to
   WCAG 2.0 for private sites and WCAG 2.1 for public ones. W3C's note on WCAG 2.1 now says the
   criterion "should be considered as always satisfied for any content using HTML or XML". The
-  README links both, with the date I read them: uutilsynet.no's list of requirements in the
-  regulation and its page on newer WCAG versions (read 01.12.2026), and `w3.org/TR/WCAG21/#parsing`.
+  README links both, with the date I read them: uutilsynet.no's page on
+  4.1.1 in the regulation and its page on newer WCAG versions (read 28.12.2026), and `w3.org/TR/WCAG21/#parsing`.
 - A manual checklist for those, with NVDA.
 - Named follow-ups: the real screen reader spike, the WPF spec, the rollout plan.
 - Ward's README node row is updated when the package ships.

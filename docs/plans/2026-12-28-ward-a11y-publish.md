@@ -4,13 +4,13 @@
 
 **Goal:** `@malinfossum/ward-a11y` is on npm with honest docs, a staged publish workflow, and a run that can be split across machines without losing a whole-run check.
 
-**Architecture:** A part of a run gets its place from the environment variable `WARD_A11Y_SHARD` (`2/4`). `defineA11yConfig()` hands it to Playwright's own `shard` option, the teardown leaves a part file instead of judging, and a small command, `ward-a11y-merge`, runs the same whole-run checks over the records of every part. Ward's `ci.yml` gets one input, `a11y-parts`, a matrix job and a merge job that `gate` needs. Publishing is a two-job workflow where only the job without a checkout can ask for an npm identity.
+**Architecture:** A part of a run gets its place from the environment variable `WARD_A11Y_SHARD` (`2/4`). `defineA11yConfig()` hands it to Playwright's own `shard` option, the teardown leaves a part file instead of judging, and a small command, `ward-a11y-merge`, runs the same whole-run checks over the records of every part. Ward's `ci.yml` gets one input, `a11y-parts`, a matrix job and a merge job that `gate` needs. Publishing is a three-job workflow: one tests, one packs without ever running the test tools, and only the last, which has no checkout, can ask for an npm identity.
 
 **Tech Stack:** TypeScript 6, Node 24+ (CI on 26), Playwright 1.65.2, `node:test`, GitHub Actions, npm 11.15.0+ staged publishing.
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md` (Reporting, Changes to Ward's core, Release, Testing the package, Docs, Not proven yet). Sharding is not in the spec: I decided it on 14.12.2026 (Varde's full run is sharded, never sampled) and 28.12.2026 (it lives in Ward's `ci.yml`). Task 5 adds it to the spec.
 
-**State:** Every task is written. The code in Tasks 1 to 10 ran green as trial files on 28.12.2026; the workflows in Tasks 5 and 6 have only met their tests, not GitHub. Self-reviewed by reading on 28.12.2026. The stress test is not done, so it is not ready to build.
+**State:** Every task is written. The code in Tasks 1 to 10 ran green as trial files on 28.12.2026; the workflows in Tasks 5 and 6 have only met their tests, not GitHub. Self-reviewed by reading and stress-tested on 28.12.2026. Ready for my review, then the build.
 
 **Plan 5b, not here:** the `web-react-ts` scaffold and Varde in `strict`, Varde's `build` as the prerendered build, the Playwright bump to Varde's version, `1.0.0`.
 
@@ -30,7 +30,7 @@
 1. **A part that never reports** (canceled runner, refused setup, failed upload): the merge must be red and name the part, never green on the parts it has. Pinned in Tasks 1 and 3.
 2. **"Re-run failed jobs" on one part:** the records artifact must be replaced, not refused as a duplicate name. Pinned in Task 5 (`overwrite: true`).
 3. **Two callers in one workflow run whose folder names share a start** (`web` and `web-2`): one must not download the other's records. Pinned in Task 5 (the `.` separator).
-4. **`--grep` left in a repo's `test:a11y` script while the run is split:** still an error in CI. Pinned in Task 1.
+4. **`--grep` left in a repo's `test:a11y` script while the run is split:** still an error in CI. Pinned in Task 1. The same for `WARD_A11Y_SHARD` set in the script with no `a11y-parts`, where no merge would follow. Pinned in Task 4.
 5. **`a11y: warn` with parts:** the merge is soft as well, so a repo in `warn` is not turned red by it. Pinned in Task 4.
 
 ## File Structure
@@ -43,7 +43,7 @@
 | `packages/a11y/src/records.ts` | Also writes and reads part files, since it owns the folder |
 | `tools/node-contract.mjs` | `A11Y_RUN`: all, rest, part or merge |
 | `.github/workflows/ci.yml` | `a11y-parts`, jobs `a11y-part` and `a11y-merge` |
-| `.github/workflows/publish-a11y.yml` (new) | Build job, then stage job |
+| `.github/workflows/publish-a11y.yml` (new) | Contract job, pack job, then stage job |
 | `templates/dependabot.yml`, `.github/dependabot.yml` | The `a11y` group, Ward's own block |
 | `packages/a11y/docs/rules.md` (new) | One help text per rule |
 | `packages/a11y/docs/coverage.json`, `packages/a11y/scripts/docs.ts` (new) | The data and the script behind `docs/coverage.md` |
@@ -699,7 +699,34 @@ test("a11y-parts is a whole number from 1 to 8", () => {
 });
 ```
 
-Add `partsProblem` to the import from `./node-contract.mjs`.
+```js
+test("a script that splits the run by itself is red, since no merge follows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-halved-"));
+  try {
+    writeFileSync(
+      join(dir, "leave.cjs"),
+      `const fs = require("node:fs");
+fs.mkdirSync("a11y-results/.run", { recursive: true });
+fs.writeFileSync("a11y-results/.run/1.part", "{}");`,
+    );
+    const scripts = { lint: "node -v", test: "node -v", "test:a11y": "node leave.cjs" };
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts }));
+    const contract = (run) =>
+      spawnSync(process.execPath, ["tools/node-contract.mjs", dir], {
+        encoding: "utf8",
+        env: { ...process.env, A11Y: "strict", A11Y_RUN: run, A11Y_PARTS: "" },
+      });
+    const whole = contract("all");
+    assert.equal(whole.status, 1, whole.stdout);
+    assert.match(whole.stdout, /no merge follows/);
+    assert.equal(contract("part").status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+```
+
+Add `partsProblem` to the import from `./node-contract.mjs`, and the `node:child_process`, `node:fs`, `node:os` and `node:path` names the last test uses where the file does not import them yet.
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -752,7 +779,32 @@ In `main`, before `planSteps`:
   }
 ```
 
-and pass `run: process.env.A11Y_RUN || "all"`.
+then `const run = process.env.A11Y_RUN || "all";`, and pass `run` to `planSteps`.
+
+Below `partsProblem`, with `existsSync` added to the `node:fs` import:
+
+```js
+// A part of a split run leaves a part file for the merge. In a run nobody
+// split, no merge comes, and the checks that need every route are lost.
+export function leftAPart(dir) {
+  const records = join(dir, "a11y-results", ".run");
+  return existsSync(records) && readdirSync(records).some((name) => name.endsWith(".part"));
+}
+```
+
+and in the loop, replace `if (status === 0) continue;`:
+
+```js
+    const halved = run === "all" && step.name === "test:a11y" && leftAPart(dir);
+    if (halved) {
+      console.log(
+        `::${step.soft ? "warning" : "error"}::test:a11y ran one part of a split run, and no merge follows. Take WARD_A11Y_SHARD out of the script and set a11y-parts in the caller.`,
+      );
+    }
+    if (status === 0 && !halved) continue;
+```
+
+The setup empties the records folder at every start, so a part file from an earlier run cannot trip this.
 
 - [ ] **Step 4: Run the tests and commit**
 
@@ -805,7 +857,8 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   const records = part.slice(part.indexOf("- name: Hand the records to the merge"));
   assert.match(records, /include-hidden-files: true/);
   assert.match(records, /overwrite: true/);
-  assert.doesNotMatch(records, /continue-on-error/);
+  // In strict a failed upload is red. In warn the merge names the lost part, softly.
+  assert.match(records, /continue-on-error: \$\{\{ inputs\.a11y == 'warn' \}\}\n/);
   assert.match(records, /retention-days: 14/);
   // A folder name never holds a dot here, so web.* cannot match web-2.1.
   assert.match(
@@ -815,6 +868,17 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   const merge = jobs.find((job) => job.name === "a11y-merge").body;
   assert.match(merge, /pattern: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\*/);
   assert.match(merge, /merge-multiple: true/);
+});
+
+test("a part and the merge name the records alike, and two folders never share a name", () => {
+  const jobs = jobsOf(".github/workflows/ci.yml");
+  const naming = ["a11y-part", "a11y-merge"].map((name) => {
+    const { body } = jobs.find((job) => job.name === name);
+    const from = body.indexOf("- name: Name the artifacts after the folder");
+    return body.slice(from, body.indexOf("      - name:", from));
+  });
+  assert.equal(naming[0], naming[1]);
+  assert.match(naming[0], /sha256sum/);
 });
 
 test("the list of parts matches the count for every count the contract allows", () => {
@@ -897,7 +961,10 @@ After the `node` job:
         run: |
           name="${NODE_DIR//[^A-Za-z0-9_-]/-}"
           if [ "$NODE_DIR" = "." ]; then name=root; fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          # web/app and web-app read the same without the hash, and overwrite
+          # would then swap one site's records for the other's.
+          hash="$(printf %s "$NODE_DIR" | sha256sum | cut -c 1-8)"
+          echo "name=$name-$hash" >> "$GITHUB_OUTPUT"
       - name: One part of test:a11y
         env:
           A11Y: ${{ inputs.a11y }}
@@ -921,6 +988,7 @@ After the `node` job:
       # that left nothing is the merge's to name, softly in warn.
       - name: Hand the records to the merge
         if: ${{ !cancelled() }}
+        continue-on-error: ${{ inputs.a11y == 'warn' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: a11y-records-${{ steps.folder.outputs.name }}.${{ matrix.part }}
@@ -965,7 +1033,10 @@ After the `node` job:
         run: |
           name="${NODE_DIR//[^A-Za-z0-9_-]/-}"
           if [ "$NODE_DIR" = "." ]; then name=root; fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          # web/app and web-app read the same without the hash, and overwrite
+          # would then swap one site's records for the other's.
+          hash="$(printf %s "$NODE_DIR" | sha256sum | cut -c 1-8)"
+          echo "name=$name-$hash" >> "$GITHUB_OUTPUT"
       - name: Fetch the records of every part
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -987,7 +1058,7 @@ After the `node` job:
 In `docs/modules.md`, after the `a11y` paragraph:
 
 ```markdown
-`a11y-parts` splits `test:a11y` across up to 8 machines, for a site whose run does not fit in one 30 minute job. It needs `@malinfossum/ward-a11y`. The `node` job then runs everything else, each part builds the site and runs its share, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it. Two callers in one workflow that both split need two folders whose names differ in more than a slash or a sign, since the records are named after the folder.
+`a11y-parts` splits `test:a11y` across up to 8 machines, for a site whose run does not fit in one 30 minute job. It needs `@malinfossum/ward-a11y`. The `node` job then runs everything else, each part builds the site and runs its share, and a last job merges the records and runs the checks that need the whole run: coverage, duplicate titles and stale baseline entries. `ward / gate` waits for all of it. Two callers in one workflow cannot both split the same folder, since the records are named after it.
 ```
 
 In the spec, at the end of "The baseline file", a `## Runs in parts` section that says the same, plus: a part is set by `WARD_A11Y_SHARD`, never by `--shard` (still a filter, still an error in CI); a part reports its own findings and leaves the whole-run checks to `ward-a11y-merge`; a part that left no records fails the merge.
@@ -1032,6 +1103,13 @@ test("only the stage job of publish-a11y.yml can ask for an identity, and it run
   assert.match(stage, /if: github\.ref == 'refs\/heads\/main'/);
   assert.match(stage, /npm stage publish \.\/tarball\/\*\.tgz --access public --ignore-scripts/);
   assert.doesNotMatch(stage, /actions\/checkout|npm (ci|install|exec|run)|npx/);
+  assert.match(stage, /needs: pack\n/);
+  // The tarball is made where no test tool and no install script has run.
+  const pack = jobsOf(publish).find((job) => job.name === "pack").body;
+  assert.match(pack, /needs: contract\n/);
+  assert.match(pack, /npm ci --ignore-scripts\n/);
+  assert.match(pack, /npm pack --ignore-scripts /);
+  assert.doesNotMatch(pack, /node-contract|npm (test|exec)|npx/);
 });
 ```
 
@@ -1049,8 +1127,10 @@ test("only the stage job of publish-a11y.yml can ask for an identity, and it run
 ```yaml
 # Stages a new version of @malinfossum/ward-a11y on npm. Nothing is public
 # until I approve the staged version with 2FA on npmjs.com, after comparing its
-# checksum with the one the build job prints. Two jobs, so no dependency's
-# code runs where the npm identity can be requested.
+# checksum with the one the pack job prints. That shows npm holds the tarball
+# the pack job made, and not that the tarball is good. So the test tools run in
+# a job of their own, the pack job runs TypeScript and nothing else from npm,
+# and no dependency's code runs where the npm identity can be requested.
 name: Publish a11y
 
 on:
@@ -1066,7 +1146,7 @@ env:
   POWERSHELL_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  build:
+  contract:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1084,11 +1164,28 @@ jobs:
         env:
           A11Y: strict
         run: node tools/node-contract.mjs packages/a11y
+
+  pack:
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: packages/a11y
+      - run: npm run build
+        working-directory: packages/a11y
       - name: Pack, and print the checksums to compare on npmjs.com
         working-directory: packages/a11y
         run: |
           mkdir "$RUNNER_TEMP/tarball"
-          npm pack --pack-destination "$RUNNER_TEMP/tarball"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/tarball"
           cd "$RUNNER_TEMP/tarball"
           {
             echo "### Compare before approving"
@@ -1110,7 +1207,7 @@ jobs:
   # No checkout and no install. The npm-stage environment lets only main in,
   # since npm does not check the branch.
   stage:
-    needs: build
+    needs: pack
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1907,7 +2004,7 @@ export function render(): string {
     "",
     "A green run does not mean that a site meets WCAG. This page says what a run checks and what it leaves to a person.",
     "",
-    "- **Automated:** the run fails when a listed route breaks it, within the limits in the last column.",
+    "- **Automated:** the run fails when a listed route breaks it as the page loads, within the limits in the last column. What opens later is on the [manual checklist](manual-checklist.md).",
     "- **Partly automated:** a rule catches some of the ways to break it. Where it only warns, the last column says so.",
     "- **Manual:** no rule decides it. It is on the [manual checklist](manual-checklist.md).",
     "- **Not tested:** neither the run nor the checklist covers it.",
@@ -1991,12 +2088,24 @@ The README is also the npm page, so its links are full addresses. It describes t
 - [ ] **Step 1: Write the failing tests**, and add `existsSync` to the `node:fs` import
 
 ```ts
-test("every manual criterion is on the manual checklist", () => {
+// What a run checks, it checks as the page loads, so those criteria are on the
+// checklist too. Only the ones its introduction assumes away have no task.
+test("every criterion is on the manual checklist, as a task or as one it assumes away", () => {
   const checklist = read("docs/manual-checklist.md");
-  const manual = coverage.criteria.filter(({ status }) => status === "manual");
-  for (const { id } of manual) {
-    assert.match(checklist, new RegExp(`^- \\[ \\] .*\\b${id.replaceAll(".", "\\.")}\\b`, "m"), id);
+  const intro = checklist.slice(0, checklist.indexOf("\n## "));
+  for (const { id, status } of coverage.criteria) {
+    const number = `\\b${id.replaceAll(".", "\\.")}\\b`;
+    const task = new RegExp(`^- \\[ \\] .*${number}`, "m").test(checklist);
+    assert.ok(task || (status !== "manual" && new RegExp(number).test(intro)), id);
   }
+});
+
+// npx fetches a command that is not installed, and in CI it does not ask. The
+// name ward-a11y-merge is no package of mine, so anyone could take it.
+test("the README runs the merge command installed and never fetched", () => {
+  const readme = read("README.md");
+  assert.ok(readme.includes("npm exec --no -- ward-a11y-merge"));
+  assert.doesNotMatch(readme, /npx ward-a11y-merge/);
 });
 
 test("the README names every helper of the a11y fixture", () => {
@@ -2034,7 +2143,7 @@ test("the README links with full addresses, and no page links to a file that is 
 - [ ] **Step 2: Run them to see them fail**
 
 Run: `node --test test/docs.test.ts`
-Expected: the four new tests FAIL.
+Expected: the five new tests FAIL.
 
 - [ ] **Step 3: Write `docs/manual-checklist.md`**
 
@@ -2043,12 +2152,14 @@ Expected: the four new tests FAIL.
 
 What the suite leaves to a person. Go through it before a release that changes the interface, on the production build, with test data. The numbers are WCAG 2.2 criteria, and [coverage.md](coverage.md) says what a run has checked already.
 
-It assumes a site with no audio or video that does not react to the device being moved. A site that has either needs 1.2.1 to 1.2.5 or 2.5.4 as well.
+It assumes a site with no audio or video that does not react to the device being moved. A site with audio or video needs 1.2.1, 1.2.2, 1.2.3, 1.2.4, 1.2.5 and 1.4.2 as well, and one that reacts to movement needs 2.5.4.
 
 ## Keyboard and pointer
 
 - [ ] Everything a pointer can do, the keyboard can do too, hover menus and drag included. (2.1.1)
 - [ ] The Tab order makes sense on each kind of page, and after something opens or closes. (2.4.3)
+- [ ] Open each menu, dialog, picker and accordion with the keyboard: Tab gets out again, each stop shows its focus, and nothing covers it. (2.1.2, 2.4.7, 2.4.11)
+- [ ] A menu or another block that is repeated on every page can be skipped. (2.4.1)
 - [ ] Focus alone never opens, submits or moves anything. (3.2.1)
 - [ ] Changing a field or a select does not load a page or move focus without a word about it first. (3.2.2)
 - [ ] What shows on hover or focus stays while the pointer is on it, and Escape closes it. (1.4.13)
@@ -2056,10 +2167,12 @@ It assumes a site with no audio or video that does not react to the device being
 - [ ] A swipe, a pinch or a path has a plain click that does the same. (2.5.1)
 - [ ] A press takes effect when the button is released, and sliding off it cancels. (2.5.2)
 - [ ] Whatever is dragged can also be moved with single clicks. (2.5.7)
+- [ ] Targets that show only after an action are at least 24 by 24 px, or have that much space around them. (2.5.8)
 
 ## Seeing
 
 - [ ] Icons, borders of fields, chart parts and the focus ring have a contrast of at least 3:1 with what is beside them. (1.4.11)
+- [ ] Text over an image or a gradient, and text in a hover, focus or error state, has a contrast of at least 4.5:1, or 3:1 when it is large. (1.4.3)
 - [ ] Color is never the only signal: look at errors, links, charts and states in grayscale. (1.4.1)
 - [ ] No picture shows text that could be real text, logos aside. (1.4.5)
 - [ ] Nothing flashes more than three times in a second. (2.3.1)
@@ -2075,6 +2188,7 @@ It assumes a site with no audio or video that does not react to the device being
 - [ ] No instruction rests on shape, size, place or sound alone, such as "the button on the right". (1.3.3)
 - [ ] Alt texts, titles and link texts say the right thing. (1.1.1, 2.4.2, 2.4.4)
 - [ ] Headings and labels describe what they belong to. (2.4.6)
+- [ ] The name of a control holds the text shown on it, text in an image too. (2.5.3)
 - [ ] A page can be found in more than one way, such as a menu and a search. (2.4.5)
 - [ ] Menus come in the same order on every page. (3.2.3)
 - [ ] The same function has the same name and icon everywhere. (3.2.4)
@@ -2088,6 +2202,7 @@ It assumes a site with no audio or video that does not react to the device being
 - [ ] A field that needs a format or is required says so before it is filled in. (3.3.2)
 - [ ] A legal, financial or data-changing step can be undone, checked or confirmed. (3.3.4)
 - [ ] Nobody has to give the same information twice in one process. (3.3.7)
+- [ ] Fields for the user's own name, address and the like have the right `autocomplete`. (1.3.5)
 - [ ] Sign-in needs no memory test or puzzle: paste, a password manager or a passkey works. (3.3.8)
 - [ ] A session that runs out warns first and can be extended. (2.2.1)
 
@@ -2177,7 +2292,7 @@ Then:
 
 A route has 120 s. Nothing is retried. With `CI` set, a filtered run fails, since it checked only a part.
 
-A long run can be split across machines. In a repo that uses Ward's workflow, that is the input `a11y-parts`. Elsewhere, set `WARD_A11Y_SHARD=1/4` to `4/4` on four machines, gather each one's `a11y-results/.run/` in one folder, and run `npx ward-a11y-merge`.
+A long run can be split across machines. In a repo that uses Ward's workflow, that is the input `a11y-parts`. Elsewhere, set `WARD_A11Y_SHARD=1/4` to `4/4` on four machines, and gather the files from each one's `a11y-results/.run/` in that same folder on one machine, with the repo checked out and `npm ci` run. Then run `npm exec --no -- ward-a11y-merge` beside the config. The folder is hidden, so an upload must be told to include hidden files.
 
 ---
 
@@ -2255,7 +2370,7 @@ The [manual checklist](https://github.com/malinfossum/ward/blob/main/packages/a1
 - **What is seen:** non-text contrast, the focus ring's included, color as the only signal, a canvas, and animation run by a script. A field that draws an error when it loses focus can pass the focus check. Content that ignores the pointer can cover a focused element unseen.
 - **Meaning:** whether an alt text, a title or an error message says the right thing, asking for the same information twice, time limits, and the language switch on an open page.
 - **What a screen reader says:** the helpers check what the page hands to it. Order, interruption and wording need NVDA and a person.
-- **WCAG 4.1.1 Parsing:** WCAG 2.2 removed it, and WCAG 2.1 now says it is [always satisfied](https://www.w3.org/TR/WCAG21/#parsing) for HTML. The Norwegian regulation [still lists it](https://www.uutilsynet.no/fremtidig-regelverk/status-nyere-versjoner-av-wcag/1868) (both read 28.12.2026).
+- **WCAG 4.1.1 Parsing:** WCAG 2.2 removed it, and WCAG 2.1 now says it is [always satisfied](https://www.w3.org/TR/WCAG21/#parsing) for HTML. The Norwegian regulation [still lists it](https://www.uutilsynet.no/wcag-standarden/411-parsing-oppdeling-niva/120), and the authority says to [meet it until further notice](https://www.uutilsynet.no/fremtidig-regelverk/status-nyere-versjoner-av-wcag/1868) (all read 28.12.2026).
 
 Next: a test with a real screen reader, and the same standard for WPF apps.
 
@@ -2303,7 +2418,7 @@ gh api repos/malinfossum/ward/environments/npm-stage/deployment-branch-policies 
 Expected: `["main"]`.
 
 - [ ] **Step 2 (me):** On npmjs.com, Account: two-factor authentication is on for authorization and publishing.
-- [ ] **Step 3:** From a fresh clone of `main` at the merge commit: `git status --porcelain` prints nothing, then in `packages/a11y` `npm ci` and `npm pack --dry-run`. I read the file list: `dist/`, `README.md`, `LICENSE`, `package.json`.
+- [ ] **Step 3:** The merge commit is green on its own. Ward does not require a branch to be up to date, so it can differ from what the pull request tested: `gh run list --repo malinfossum/ward --workflow ward.yml --commit <merge sha> --json event,status,conclusion` shows the `push` run as `success`. Running: wait. Red: stop. Then, from a fresh clone of `main` at that commit: `git status --porcelain` prints nothing, then in `packages/a11y` `npm ci` and `npm pack --dry-run`. I read the file list: `dist/`, `README.md`, `LICENSE`, `package.json`.
 - [ ] **Step 4 (me):** `npm login` if needed, then `npm publish` in that folder, and the 2FA prompt. Version `0.1.0`, no provenance.
 - [ ] **Step 5:** `npm view @malinfossum/ward-a11y version dist.shasum` answers `0.1.0`.
 
@@ -2315,7 +2430,7 @@ A second pull request, on `feat/a11y-published`. It is what proves Task 5 and wh
 
 **Files:**
 - Create: `fixtures/node-a11y-parts/` (`package.json`, `package-lock.json`, `ok.test.js`, `serve.mjs`, `playwright.a11y.config.ts`, `e2e/a11y/suite.spec.ts`, `site/`)
-- Modify: `.github/workflows/ward.yml`, `.github/dependabot.yml`, `tools/workflows.test.mjs`, `packages/a11y/package.json` and its lock (version `0.1.1`), `README.md` (the node row), `docs/project-note.md` line 74, `docs/development.md` line 36
+- Modify: `.github/workflows/ward.yml`, `tools/workflows.test.mjs`, `packages/a11y/package.json` and its lock (version `0.1.1`), `README.md` (the node row), `docs/project-note.md` line 74, `docs/development.md` line 36
 
 - [ ] **Step 1: The fixture.** Copy `site/`, `playwright.a11y.config.ts` and `e2e/a11y/suite.spec.ts` from `packages/a11y/fixtures/consumer/`, `serve.mjs` from `packages/a11y/fixtures/`, `ok.test.js` from `fixtures/node-ok/`. `package.json`:
 
@@ -2338,7 +2453,7 @@ A second pull request, on `feat/a11y-published`. It is what proves Task 5 and wh
 }
 ```
 
-Run `npm install` in it for the lockfile, then `npm run test:a11y`: green, installed from npm.
+Run `npm install --min-release-age-exclude=@malinfossum/ward-a11y` in it for the lockfile. My npm refuses a version younger than 3 days, and the flag lets this one package through, for this one command. Never `--min-release-age=0`, which would let every package through. `npm config get min-release-age` still says 3 afterwards. Then `npm run test:a11y`: green, installed from npm.
 
 - [ ] **Step 2: The caller, test first.** In `tools/workflows.test.mjs`:
 
@@ -2365,18 +2480,21 @@ In `ward.yml` after `ward-a11y`:
       a11y-parts: 2
 ```
 
-Add `/fixtures/node-a11y-parts` to `.github/dependabot.yml` as its own npm block with the `a11y` group from the template.
+The fixture gets no Dependabot block here: a bump could merge with `ward-a11y-parts / gate` red until that check is required. Step 10 adds it.
 
-- [ ] **Step 3: Prove the red path once, on the branch.** Push a commit with a stale entry in the fixture's `a11y-baseline.json`. Expected: both parts green, `a11y-merge` red with "matches no finding", `ward-a11y-parts / gate` red. Then re-run only the failed jobs: `a11y-merge` finds the records again. Then re-run part 1 alone (`gh run rerun --job <id>`): its upload replaces the old records instead of failing on the name, and the merge runs after it. Drop the commit.
+- [ ] **Step 3: Prove the red path once, on the branch.** Push a commit with a stale entry in the fixture's `a11y-baseline.json`. Expected: both parts green, `a11y-merge` red with "matches no finding", `ward-a11y-parts / gate` red. Then re-run only the failed jobs: `a11y-merge` finds the records again. Then re-run part 1 alone (`gh run rerun --job <id>`): its upload replaces the old records instead of failing on the name, and the merge runs after it. Drop the commit. Then a lost part: push a commit that puts `- run: exit 1` with `if: matrix.part == 2` before Install in `a11y-part`. Expected: part 1 green, `a11y-merge` red with "Part 2 of 2 left no records", the gate red. Drop that commit too. The links to both runs go in the pull request's `## Review` section.
 - [ ] **Step 4:** Docs: the README's node row and `docs/development.md` say the package is on npm, `docs/project-note.md` no longer says it is what I build next. Version `0.1.1` in `packages/a11y`.
 - [ ] **Step 5:** `/code-review xhigh`, PR, green, merge on my yes. Add `ward-a11y-parts / gate` to the required checks on Ward's `main`.
-- [ ] **Step 6 (me):** the trusted publisher, stage only, then dispatch within two days:
+- [ ] **Step 6 (me):** the trusted publisher, stage only, then dispatch and approve (Step 7) the same day. A new publisher expires after two days without a successful publish, and npm does not say whether a staged version counts:
 
 ```bash
 npm trust github @malinfossum/ward-a11y --file publish-a11y.yml --repo malinfossum/ward --env npm-stage --allow-stage-publish
 gh workflow run publish-a11y.yml --ref main
 ```
 
-- [ ] **Step 7 (me):** On npmjs.com compare the staged version's shasum with the one in the run's summary, then approve with 2FA. In the package's settings choose "Require two-factor authentication and disallow tokens".
-- [ ] **Step 8:** `npm view @malinfossum/ward-a11y@0.1.1 dist.attestations` shows provenance. If the tokenless route fails for this repo (npm/cli#9969), reject the staged version and publish by hand as in Task 12, and write that in the spec.
+- [ ] **Step 7 (me):** On npmjs.com compare the staged version's shasum with the one in the run's summary. Download it with `npm stage download <stage-id>` into an empty folder and read the file list: `dist/`, `README.md`, `LICENSE`, `package.json`. Then approve with 2FA. `npm trust list @malinfossum/ward-a11y` still shows the publisher. In the package's settings choose "Require two-factor authentication and disallow tokens".
+- [ ] **Step 8:** `npm view @malinfossum/ward-a11y@0.1.1 dist.attestations` shows provenance. If the tokenless route fails for this repo (npm/cli#9969), reject the staged version and publish by hand as in Task 12, and write that in the spec. Write the answers to the three open questions about staging under "Not proven yet" there as well.
 - [ ] **Step 9:** Ask me for the Ward release that carries `a11y-parts`, `v1.13.0`, with the `v1` tag moved.
+- [ ] **Step 10:** Run the command from Task 7 Step 3 and see `ward-a11y-parts / gate` in the list. Only then, in a small pull request of its own, add `/fixtures/node-a11y-parts` to `.github/dependabot.yml` as an npm block with the `a11y` group from the template.
+
+> Stress-tested 2026-12-28 (skill f9d7844): 11 applied, 2 adapted, 0 decided by me.
