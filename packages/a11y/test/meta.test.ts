@@ -172,6 +172,10 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "fixtures/variants.mjs",
     'name: "parts-failed"',
   ],
+  "a test that ran two routes in a split run": [
+    "fixtures/variants.mjs",
+    'name: "parts-two-routes"',
+  ],
   "a stale entry in a split run": ["fixtures/variants.mjs", 'name: "parts-stale-entry"'],
 };
 

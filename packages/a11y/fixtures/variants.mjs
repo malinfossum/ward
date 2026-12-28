@@ -382,6 +382,25 @@ const TWICE_ENTRY = {
   target: "body > div",
 };
 
+// A suite file that runs every route in one test and catches what they throw.
+const ONE_TEST_SUITE = `import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+const bodies = [];
+defineSuite((_title, body) => {
+  bodies.push(body);
+});
+
+test("every route", async ({ page }, testInfo) => {
+  for (const body of bodies) {
+    try {
+      await body({ page }, testInfo);
+    } catch {
+      // Swallowed.
+    }
+  }
+});
+`;
+
 // One theme, one language and two routes. A variant that proves one thing
 // about one page needs no more, and every route test it leaves out is about
 // four seconds of the node job. The others keep the consumer's own config,
@@ -788,23 +807,7 @@ defineSuite((title, body) =>
     name: "suite-one-test",
     files: {
       "site/about/index.html": SKIPPED_LEVEL,
-      "e2e/a11y/suite.spec.ts": `import { defineSuite, test } from "@malinfossum/ward-a11y";
-
-const bodies = [];
-defineSuite((_title, body) => {
-  bodies.push(body);
-});
-
-test("every route", async ({ page }, testInfo) => {
-  for (const body of bodies) {
-    try {
-      await body({ page }, testInfo);
-    } catch {
-      // Swallowed.
-    }
-  }
-});
-`,
+      "e2e/a11y/suite.spec.ts": ONE_TEST_SUITE,
     },
     exit: 1,
     output: [/one test ran \/ and then \/about\./, /Each route needs its own test/],
@@ -1196,6 +1199,21 @@ test("no page yet", async ({ a11y }) => {
       /whole-run checks failed/,
     ],
     absent: [/parts merged/, /This run is incomplete/],
+  },
+  {
+    // Each test runs two clean routes and catches the guard's error. Playwright
+    // still has it as passed when the guard writes the status.
+    name: "parts-two-routes",
+    parts: 2,
+    files: {
+      "playwright.a11y.config.ts": config({ ...BASE, themes: ["dark"] }),
+      "e2e/a11y/suite.spec.ts": ONE_TEST_SUITE,
+    },
+    redParts: true,
+    env: { CI: "1" },
+    exit: 1,
+    output: [/2 tests failed in their own parts\. The first is /],
+    absent: [/parts merged/],
   },
   {
     name: "parts-lost",

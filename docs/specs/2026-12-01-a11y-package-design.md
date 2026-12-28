@@ -831,6 +831,7 @@ A site whose run does not fit in one 30 minute job sets `a11y-parts` in its Ward
 - A part that left no records fails the merge, which names it.
 - A test that failed in its part fails the merge too, so a pipeline that reads only the merge is not green on findings. A test that leaves no record, or fails after its status is written (an `afterAll` hook, a page that will not close), is seen only in its own part, so every part must pass as well.
 - The merge holds the run to the rules of CI on any machine: a missing route or a filter is an error, never a note.
+- A baseline file with an error, such as an expired entry, fails the merge too. Each part's setup refuses one, but the merge can run days later.
 - A green merge removes the records, so they cannot stand in for a lost part of the next run. A red one keeps them.
 
 ## Reporting

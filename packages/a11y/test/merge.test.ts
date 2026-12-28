@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { entryKey } from "../src/baseline.ts";
 import { type RunRecord, writePart, writeRecord } from "../src/records.ts";
 import { RULES } from "../src/rules.ts";
 import { packageRoot } from "./helpers.ts";
@@ -171,6 +172,35 @@ test("a stale baseline entry is found once every part is in", () => {
   });
   assert.equal(status, 1);
   assert.match(output, /matches no finding/);
+});
+
+// Each part's setup refuses such a file. The merge can run later, or beside
+// another checkout, and it has no setup.
+test("a baseline the merge cannot use is red, and the records stay", () => {
+  const expired = {
+    where: "/about",
+    rule: "structure/one-h1",
+    target: "html",
+    reason: "r",
+    issue: "https://github.com/malinfossum/example/issues/1",
+    expires: "2026-01-01",
+  };
+  for (const [text, why] of [
+    ["{", /a11y-baseline\.json is not valid JSON/],
+    [JSON.stringify({ entries: [expired] }), /expired on 2026-01-01/],
+  ] as const) {
+    const { status, output, kept } = merge((dir) => {
+      writeRecord(dir, record("/", "Forside"));
+      writeRecord(dir, { ...record("/about", "Om"), matched: [entryKey(expired)] });
+      part(dir, 1);
+      part(dir, 2);
+      writeFileSync(join(dir, "a11y-baseline.json"), text);
+    });
+    assert.equal(status, 1, output);
+    assert.match(output, why);
+    assert.doesNotMatch(output, /parts merged/);
+    assert.equal(kept, true);
+  }
 });
 
 test("a lost part, a filtered part and an empty folder are red", () => {

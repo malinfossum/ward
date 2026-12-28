@@ -410,7 +410,7 @@ test("a scenario that skips itself fails CI and is a note on my machine", () => 
   const input = { ...withScenario(asleep), entries: [] };
   assert.match(
     wholeRun(input).errors[0] ?? "",
-    /1 scenario skipped itself\. The first is saves a filter in dark-nb\. In CI every scenario runs/,
+    /1 scenario skipped itself\. The first is saves a filter in dark-nb\. In CI and in a merge every scenario runs/,
   );
   const local = wholeRun({ ...input, ci: false });
   assert.deepEqual(local.errors, []);

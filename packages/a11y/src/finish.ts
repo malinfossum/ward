@@ -24,11 +24,19 @@ export function finishRun(
   filters: string[],
   merged = false,
 ): string | null {
-  const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
+  const baseline = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
   const records = readRecords(configDir);
   const ci = merged || isCI();
-  const { errors: found, notes } = wholeRun({ expected, records, entries, ci, filters });
-  const errors = [...(merged ? failedTests(records) : []), ...found];
+  const { errors: found, notes } = wholeRun({
+    expected,
+    records,
+    entries: baseline.entries,
+    ci,
+    filters,
+  });
+  // The setup of a run refuses a baseline with errors. The merge has no setup,
+  // and it can run days after the parts, when an entry has expired.
+  const errors = merged ? [...baseline.errors, ...failedTests(records), ...found] : found;
   for (const note of notes) console.log(note);
   return errors.length > 0 ? failureText("ward-a11y whole-run checks failed", errors) : null;
 }

@@ -224,7 +224,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     }
     return {
       errors: [
-        `This run is incomplete: ${ran}. The first one missing is ${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}. In CI every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
+        `This run is incomplete: ${ran}. The first one missing is ${oneLine(first?.where ?? "")} in ${oneLine(first?.project ?? "")}. In CI and in a merge every route runs in every project: no --grep, --project or file filter, no skipped route test, and e2e/a11y/suite.spec.ts must call defineSuite().`,
       ],
       notes: [],
     };
@@ -239,7 +239,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     }
     return {
       errors: [
-        `This run was filtered (${what}), so a scenario may have been left out. In CI every scenario runs: no --grep, --project, --shard or file filter.`,
+        `This run was filtered (${what}), so a scenario may have been left out. In CI and in a merge every scenario runs: no --grep, --project, --shard or file filter.`,
       ],
       notes: [],
     };
@@ -260,7 +260,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   const notes: string[] = [];
   if (asleep.length > 0) {
     const what = `${plural(asleep.length, "scenario")} skipped itself. The first is ${firstOf(asleep)}.`;
-    if (ci) errors.push(`${what} In CI every scenario runs in every language.`);
+    if (ci) errors.push(`${what} In CI and in a merge every scenario runs in every language.`);
     else notes.push(`ward-a11y: ${what}`);
   }
   const matched = new Set(records.flatMap((run) => run.matched));

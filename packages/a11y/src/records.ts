@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import type { RecordAt } from "./guard.ts";
 import type { RouteReport } from "./report.ts";
+import { oneLine } from "./rules.ts";
 import type { RunPart } from "./shards.ts";
 
 // What one route test or scenario leaves behind for the checks that need the
@@ -79,7 +80,7 @@ function readAll<T>(configDir: string, extension: string): T[] {
         return JSON.parse(text) as T;
       } catch {
         throw new Error(
-          `The file ${name} in a11y-results/.run/ is cut off. The worker that wrote it was stopped, or the copy was. Run that part, or the whole run, again.`,
+          `The file ${oneLine(name)} in a11y-results/.run/ is cut off. The worker that wrote it was stopped, or the copy was. Run that part, or the whole run, again.`,
         );
       }
     });
