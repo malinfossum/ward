@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import type { RecordAt } from "./guard.ts";
 import type { RouteReport } from "./report.ts";
+import type { RunPart } from "./shards.ts";
 
 // What one route test or scenario leaves behind for the checks that need the
 // whole run: stale baseline entries, duplicate titles, coverage.
@@ -89,6 +90,21 @@ export function readRecords(configDir: string): RunRecord[] {
 
 export function clearRecords(configDir: string): void {
   rmSync(recordsDir(configDir), { recursive: true, force: true });
+}
+
+// Not .json, so readRecords never takes a part file for a record.
+const PART = ".part";
+
+export function writePart(configDir: string, part: RunPart): void {
+  mkdirSync(recordsDir(configDir), { recursive: true });
+  writeFileSync(join(recordsDir(configDir), `${part.current}${PART}`), JSON.stringify(part));
+}
+
+export function readParts(configDir: string): RunPart[] {
+  const dir = recordsDir(configDir);
+  return (ifExists(() => readdirSync(dir)) ?? [])
+    .filter((name) => name.endsWith(PART))
+    .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as RunPart);
 }
 
 const REFUSED = ".refused";
