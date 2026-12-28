@@ -3,12 +3,11 @@ import { expectAnnouncement, expectNoAnnouncement } from "../src/checks/announce
 import { auditDialog } from "../src/checks/dialog.ts";
 import { expectFormErrors } from "../src/checks/formErrors.ts";
 import { expectRouteChange } from "../src/checks/routeChange.ts";
-import { ctx, names, press, show } from "./scenario.ts";
+import { ctx, names, press, show, soon } from "./scenario.ts";
 
 // Markup the helpers judged wrongly before, one case each. The first word of
 // a title is the helper.
 
-const soon = { timeout: 600 };
 const onGo = (script: string): string =>
   `<script>const at = (css) => document.querySelector(css);
   at("#go").addEventListener("click", (event) => { event.preventDefault(); ${script} });</script>`;
@@ -1082,6 +1081,14 @@ const attach = (page: Page, css: string, mode: ShadowRootMode, html: string): Pr
     },
     [css, mode, html] as const,
   );
+// Gives the label inside each field's root the words of the host's title.
+const titleLabels = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    for (const host of document.querySelectorAll<HTMLElement>(".field")) {
+      const label = (Reflect.get(host, "inner") as Element).querySelector("label");
+      if (label) label.textContent = host.title;
+    }
+  });
 
 for (const mode of ["open", "closed"] as const) {
   test(`form: a summary with focus on a component with a root (${mode}) in it is a summary`, async ({
@@ -1212,12 +1219,7 @@ for (const mode of ["open", "closed"] as const) {
         at("#zip").inner.querySelector("input").setAttribute("aria-invalid", "true");`)}`,
     );
     await attach(page, ".field", mode, inner);
-    await page.evaluate(() => {
-      for (const host of document.querySelectorAll<HTMLElement>(".field")) {
-        const label = (Reflect.get(host, "inner") as Element).querySelector("label");
-        if (label) label.textContent = host.title;
-      }
-    });
+    await titleLabels(page);
     const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
     expect(names(found)).toContain("forms/error-unlinked #zip >>> #input");
   });
@@ -1231,12 +1233,7 @@ for (const mode of ["open", "closed"] as const) {
         document.querySelectorAll(".field")[0].inner.querySelector("input").setAttribute("aria-invalid", "true");`)}`,
     );
     await attach(page, ".field", mode, '<p><label for="input"></label> <input id="input"></p>');
-    await page.evaluate(() => {
-      for (const host of document.querySelectorAll<HTMLElement>(".field")) {
-        const label = (Reflect.get(host, "inner") as Element).querySelector("label");
-        if (label) label.textContent = host.title;
-      }
-    });
+    await titleLabels(page);
     const found = await expectFormErrors(page, ctx, press(page, "#go"), soon);
     expect(names(found)).toContain("forms/error-unlinked body > div:nth-of-type(1) >>> #input");
   });
@@ -1444,7 +1441,7 @@ test("announce: a node that left and comes back as a region came in filled", asy
   expect(names(found)).toEqual(["announce/region-late #note"]);
 });
 
-for (const mode of ["open", "closed"]) {
+for (const mode of ["open", "closed"] as const) {
   test(`announce: an element that becomes a region as its host gets a ${mode} root is heard`, async ({
     page,
   }) => {
@@ -1454,7 +1451,7 @@ for (const mode of ["open", "closed"]) {
     );
     await page.evaluate((kind) => {
       const host = document.querySelector("#host");
-      const root = host?.attachShadow({ mode: kind as ShadowRootMode });
+      const root = host?.attachShadow({ mode: kind });
       if (root) root.innerHTML = "<div><slot></slot></div>";
       host?.firstElementChild?.setAttribute("role", "status");
     }, mode);
@@ -1466,10 +1463,7 @@ for (const mode of ["open", "closed"]) {
       page,
       `<h1>Filter</h1>${button}<div id="host"></div>${onGo(`at("#host").append("Lagret");`)}`,
     );
-    await page.evaluate((kind) => {
-      const root = document.querySelector("#host")?.attachShadow({ mode: kind as ShadowRootMode });
-      if (root) root.innerHTML = '<div role="status"><slot></slot></div>';
-    }, mode);
+    await attach(page, "#host", mode, '<div role="status"><slot></slot></div>');
     expect(await expectAnnouncement(page, ctx, "Lagret", press(page, "#go"), soon)).toEqual([]);
   });
 }

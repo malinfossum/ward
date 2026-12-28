@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { audit } from "../src/checks/audit.ts";
 import { expectRouteChange } from "../src/checks/routeChange.ts";
-import { ctx, names, open, press } from "./scenario.ts";
-
-const soon = { timeout: 600 };
+import { ctx, names, open, press, soon } from "./scenario.ts";
 
 test("route/focus fails when focus lands on a container", async ({ page }) => {
   await open(page, "/route/focus/fail");

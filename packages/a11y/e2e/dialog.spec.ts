@@ -1,8 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { auditDialog } from "../src/checks/dialog.ts";
-import { ctx, names, open, press } from "./scenario.ts";
+import { ctx, names, open, press, soon } from "./scenario.ts";
 
-const soon = { timeout: 600 };
 const button = "#open";
 
 // The rule a page is for, the page, and what auditDialog() finds on it.

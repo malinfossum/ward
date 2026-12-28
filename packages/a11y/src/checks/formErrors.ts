@@ -80,8 +80,7 @@ function readForm([after, old]: readonly [number | null, string[] | null]): {
     id === "" ? null : (from.getRootNode() as Document | ShadowRoot).getElementById(id);
   const marked = (el: Element): boolean =>
     parts(el).some((one) => !["", "false", null].includes(one.getAttribute("aria-invalid")));
-  const shownText = (el: Element | null): string =>
-    el?.checkVisibility({ visibilityProperty: true }) ? recorder.textOf(el) : "";
+  const shownText = (el: Element | null): string => (el && rendered(el) ? recorder.textOf(el) : "");
   const named = (el: Element, attributes: string[]): Element[] =>
     parts(el).flatMap((one) =>
       attributes.flatMap((name) =>

@@ -4,9 +4,8 @@ import {
   expectAnnouncement,
   expectNoAnnouncement,
 } from "../src/checks/announce.ts";
-import { ctx, names, open, press } from "./scenario.ts";
+import { ctx, names, open, press, soon } from "./scenario.ts";
 
-const soon: AnnouncementOptions = { timeout: 600 };
 const loud: AnnouncementOptions = { ...soon, assertive: true };
 interface Page {
   rule: string;

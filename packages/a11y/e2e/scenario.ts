@@ -1,8 +1,12 @@
 import type { Page } from "@playwright/test";
+import type { AnnouncementOptions } from "../src/checks/announce.ts";
 import type { CheckContext } from "../src/checks/types.ts";
 import { installRecorder } from "../src/recorder.ts";
 
 export const ctx: CheckContext = { where: "scenario", lang: "nb", theme: "dark", primary: true };
+
+// How long a helper waits in these tests, where the page answers at once.
+export const soon: AnnouncementOptions = { timeout: 600 };
 
 // Opens a fixture page the way the package's own test does: the recorder is
 // in the context before the first load.

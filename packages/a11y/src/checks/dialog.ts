@@ -63,8 +63,7 @@ const spotOf = (page: Page, dialog: JSHandle<Element>): Promise<Spot> =>
 
 const isOpen = (page: Page, dialog: JSHandle<Element>): Promise<boolean> =>
   page.evaluate(
-    ([box, css]) =>
-      box.isConnected && box.matches(css) && box.checkVisibility({ visibilityProperty: true }),
+    ([box, css]) => box.isConnected && box.matches(css) && globalThis.__wardA11y.rendered(box),
     [dialog, DIALOGS] as const,
   );
 
@@ -129,7 +128,7 @@ async function openedDialog(
         const recorder = globalThis.__wardA11yRecorder;
         const fresh = recorder
           .find(css)
-          .filter((el) => !old.has(el) && el.checkVisibility({ visibilityProperty: true }));
+          .filter((el) => !old.has(el) && globalThis.__wardA11y.rendered(el));
         const focus = recorder.focus();
         return fresh.findLast((el) => recorder.holds(el, focus)) ?? fresh.at(-1) ?? null;
       },
@@ -138,9 +137,7 @@ async function openedDialog(
     const dialog = handle.asElement();
     if (dialog === null) return null;
     const target = await dialog.evaluate((el) =>
-      el.getRootNode() instanceof ShadowRoot
-        ? globalThis.__wardA11y.selector(globalThis.__wardA11y.hostOf(el as Element))
-        : globalThis.__wardA11y.selector(el as Element),
+      globalThis.__wardA11y.selector(globalThis.__wardA11y.hostOf(el as Element)),
     );
     return { dialog: dialog as JSHandle<Element>, target };
   });
@@ -160,9 +157,7 @@ export async function auditDialog(
   const before = await page.evaluateHandle(
     (css) =>
       new Set(
-        globalThis.__wardA11yRecorder
-          .find(css)
-          .filter((el) => el.checkVisibility({ visibilityProperty: true })),
+        globalThis.__wardA11yRecorder.find(css).filter((el) => globalThis.__wardA11y.rendered(el)),
       ),
     DIALOGS,
   );

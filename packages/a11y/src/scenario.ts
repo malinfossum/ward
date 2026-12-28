@@ -1,6 +1,5 @@
 import { dirname } from "node:path";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import {
   type AnnouncementOptions,
   expectAnnouncement,
@@ -11,10 +10,11 @@ import { auditDialog } from "./checks/dialog.ts";
 import { expectFormErrors } from "./checks/formErrors.ts";
 import { expectRouteChange, type WaitOptions } from "./checks/routeChange.ts";
 import type { CheckContext } from "./checks/types.ts";
+import { attachReport, compareWithBaseline, emptyReport } from "./compare.ts";
 import type { RecordAt } from "./guard.ts";
 import { type A11yOptions, isRouteTitle, type ProjectMeta, perLanguage } from "./options.ts";
-import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
-import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
+import { updateRecord, writeRecord } from "./records.ts";
+import { failureMessage, type RouteReport } from "./report.ts";
 import { type Finding, oneLine } from "./rules.ts";
 
 export type PerLanguage = string | Record<string, string>;
@@ -100,7 +100,7 @@ export class Scenario {
         `ward-a11y: the scenario title ${oneLine(this.#at.where)} starts with /, which the baseline reads as a route. Start it with a word.`,
       );
     }
-    this.#write(this.#report([]), [], false);
+    this.#write(emptyReport(this.#at.project, this.#at.where), [], false);
   }
 
   async run(name: string, helper: () => Promise<Finding[]>): Promise<void> {
@@ -133,34 +133,18 @@ export class Scenario {
       ? `a11y.${name}() was still running when the scenario ended, so what it found is lost. Put await in front of it.`
       : this.#threw &&
         `${this.#threw} The scenario caught that error, so the step was not checked.`;
-    const { entries } = checkBaseline(readBaselineText(this.#at.configDir), utcDay(new Date()));
-    const mine = entries.filter((entry) => entry.where === this.#at.where);
     const findings = mergeFindings(this.#findings);
-    const { unlisted, known, multi, matched } = matchFindings(findings, mine);
-    const report: RouteReport = {
-      ...this.#report(unlisted),
-      known,
-      warnings: findings.filter((found) => found.label === "warning"),
-      doubled: multi.map(describeEntry),
-    };
+    const { report, matched, multi } = compareWithBaseline(this.#at, findings);
     // A step that was not checked matched nothing, which says nothing about its
     // baseline entries.
     this.#write(report, matched, passed && !problem);
-    await testInfo.attach(ATTACHMENT, {
-      body: JSON.stringify(report),
-      contentType: "application/json",
-    });
+    await attachReport(testInfo, report);
     const reasons = [
       ...(passed && problem ? [`ward-a11y: ${problem}`] : []),
-      ...(unlisted.length > 0 ? [failureMessage(report, multi)] : []),
+      ...(report.failing.length > 0 ? [failureMessage(report, multi)] : []),
     ];
     this.#status(testInfo, reasons.length > 0 ? "failed" : testInfo.status);
     return reasons.length > 0 ? reasons.join("\n\n") : undefined;
-  }
-
-  #report(failing: Finding[]): RouteReport {
-    const { project, where } = this.#at;
-    return { project, where, failing, known: [], warnings: [], doubled: [] };
   }
 
   #write(report: RouteReport, matched: string[], finished: boolean): void {

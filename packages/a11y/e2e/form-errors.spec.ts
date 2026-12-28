@@ -2,9 +2,7 @@ import { expect, test } from "@playwright/test";
 import { expectAnnouncement } from "../src/checks/announce.ts";
 import { expectFormErrors } from "../src/checks/formErrors.ts";
 import type { Finding } from "../src/rules.ts";
-import { ctx, names, open, press } from "./scenario.ts";
-
-const soon = { timeout: 600 };
+import { ctx, names, open, press, soon } from "./scenario.ts";
 
 const FORMS: [rule: string, page: string, found: string[]][] = [
   [

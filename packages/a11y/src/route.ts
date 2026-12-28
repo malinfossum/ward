@@ -1,7 +1,6 @@
 import { dirname } from "node:path";
 import { errors, type Page, type TestInfo } from "@playwright/test";
 import { AXE_RULES } from "./axeRules.ts";
-import { checkBaseline, matchFindings, utcDay } from "./baseline.ts";
 import { checkAxe } from "./checks/axe.ts";
 import { checkForms } from "./checks/forms.ts";
 import { checkKeyboard, keyboardRules } from "./checks/keyboard.ts";
@@ -9,12 +8,13 @@ import { checkLayout, NARROW, ZOOM } from "./checks/layout.ts";
 import { checkMotion, recordAnimations } from "./checks/motion.ts";
 import { checkMain, checkStructure } from "./checks/structure.ts";
 import type { CheckContext } from "./checks/types.ts";
+import { attachReport, compareWithBaseline, emptyReport } from "./compare.ts";
 import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
 import { contextDestroyed, installPageHelpers, pageState, readPage, stopsNow } from "./inpage.ts";
 import { getRunOptions, metaOf, readyAdvice, readyFor, storageFor } from "./options.ts";
-import { isNotFoundPage, normalizeRoute, routeOfUrl, sameWhere } from "./paths.ts";
-import { readBaselineText, updateRecord, writeRecord } from "./records.ts";
-import { ATTACHMENT, describeEntry, failureMessage, type RouteReport } from "./report.ts";
+import { isNotFoundPage, normalizeRoute, routeOfUrl } from "./paths.ts";
+import { updateRecord, writeRecord } from "./records.ts";
+import { failureMessage } from "./report.ts";
 import {
   type Finding,
   oneLine,
@@ -326,21 +326,13 @@ async function checkRoute(
   const shown = oneLine(route);
   const meta = metaOf(testInfo.project);
   const { configDir, project, where, repeat } = at;
-  const blank: RouteReport = {
-    project,
-    where,
-    failing: [],
-    known: [],
-    warnings: [],
-    doubled: [],
-  };
   // Left behind if anything below throws, so the teardown can tell a route
   // that failed from a route that never ran. Written before the first await,
   // as registerRecord() in runRoute is: a body the suite file calls without
   // await returns at that await, and the guard must find this record to
   // write the test's status into. Nothing awaited may move above it.
   writeRecord(configDir, {
-    ...blank,
+    ...emptyReport(project, where),
     lang,
     title: "",
     matched: [],
@@ -508,19 +500,7 @@ async function checkRoute(
     throw new Error(`ward-a11y: ${shown} left its own URL while its checks ran.`);
   }
 
-  // The setup has already refused a baseline file with errors; here it is only read.
-  const { entries } = checkBaseline(readBaselineText(configDir), utcDay(new Date()));
-  const mine = entries.filter((entry) => sameWhere(entry.where, where));
-  // matchFindings counts every finding it gets toward a double match, so it
-  // only ever sees the findings of this one project and route.
-  const { unlisted, known, multi, matched } = matchFindings(findings, mine);
-  const report: RouteReport = {
-    ...blank,
-    failing: unlisted,
-    known,
-    warnings: findings.filter((found) => found.label === "warning"),
-    doubled: multi.map(describeEntry),
-  };
+  const { report, matched, multi } = compareWithBaseline({ configDir, project, where }, findings);
   writeRecord(configDir, {
     ...report,
     lang,
@@ -532,9 +512,6 @@ async function checkRoute(
     threw: false,
     repeat,
   });
-  await testInfo.attach(ATTACHMENT, {
-    body: JSON.stringify(report),
-    contentType: "application/json",
-  });
-  if (unlisted.length > 0 || multi.length > 0) throw new Error(failureMessage(report, multi));
+  await attachReport(testInfo, report);
+  if (report.failing.length > 0 || multi.length > 0) throw new Error(failureMessage(report, multi));
 }

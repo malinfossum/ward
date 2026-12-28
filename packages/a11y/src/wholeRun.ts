@@ -57,6 +57,12 @@ const firstOf = (runs: RunRecord[]): string => {
 
 const isScenario = (run: RunRecord): boolean => run.scenario !== undefined;
 
+// One error for all the tests of a kind that did the same wrong thing.
+const kindError = (runs: RunRecord[], kind: string, what: string, fix: string): string[] =>
+  runs.length > 0
+    ? [`${plural(runs.length, kind)} ${what} The first is ${firstOf(runs)}. ${fix}`]
+    : [];
+
 const SUITE_LINE = "defineSuite((title, body) => test(title, body));";
 
 // What the suite file did to the route tests, one line per kind. These hold
@@ -67,11 +73,7 @@ export function guardErrors(all: RunRecord[]): string[] {
   const errors: string[] = [];
   const records = all.filter((run) => !isScenario(run));
   const report = (runs: RunRecord[], what: string, fix: string): void => {
-    if (runs.length > 0) {
-      errors.push(
-        `${plural(runs.length, "route test")} ${what} The first is ${firstOf(runs)}. ${fix}`,
-      );
-    }
+    errors.push(...kindError(runs, "route test", what, fix));
   };
   const oneLineSuite = `The suite file is one line: ${SUITE_LINE}`;
   report(
@@ -119,19 +121,20 @@ export function guardErrors(all: RunRecord[]): string[] {
 // guard fails it after its last line. What is left is a test told to fail, a
 // second try, and two tests one baseline entry could not tell apart.
 function scenarioErrors(runs: RunRecord[]): string[] {
-  const errors: string[] = [];
-  const failing = runs.filter((run) => run.expectedStatus === "failed");
-  if (failing.length > 0) {
-    errors.push(
-      `${plural(failing.length, "scenario")} ran marked as expected to fail, so what it found counted as a pass. The first is ${firstOf(failing)}. Take test.fail() out and list the finding in a11y-baseline.json with a reason and an expiry date.`,
-    );
-  }
-  const again = runs.filter((run) => (run.retry ?? 0) > 0);
-  if (again.length > 0) {
-    errors.push(
-      `${plural(again.length, "scenario")} ran again after a failure, so one that fails only now and then would pass. The first is ${firstOf(again)}. No retries in e2e/a11y/ and no --retries on the command line.`,
-    );
-  }
+  const errors = [
+    ...kindError(
+      runs.filter((run) => run.expectedStatus === "failed"),
+      "scenario",
+      "ran marked as expected to fail, so what it found counted as a pass.",
+      "Take test.fail() out and list the finding in a11y-baseline.json with a reason and an expiry date.",
+    ),
+    ...kindError(
+      runs.filter((run) => (run.retry ?? 0) > 0),
+      "scenario",
+      "ran again after a failure, so one that fails only now and then would pass.",
+      "No retries in e2e/a11y/ and no --retries on the command line.",
+    ),
+  ];
   const ids = new Map<string, Set<string>>();
   for (const run of runs) {
     const key = `${run.project}\n${run.where}`;
