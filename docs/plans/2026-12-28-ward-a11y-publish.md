@@ -10,6 +10,8 @@
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md` (Reporting, Changes to Ward's core, Release, Testing the package, Docs, Not proven yet). Sharding is not in the spec: I decided it on 14.12.2026 (Varde's full run is sharded, never sampled) and 28.12.2026 (it lives in Ward's `ci.yml`). Task 5 adds it to the spec.
 
+**State:** Tasks 8 to 10 (the docs) are not written, and the plan is not stress-tested or reviewed. Not ready to build.
+
 **Plan 5b, not here:** the `web-react-ts` scaffold and Varde in `strict`, Varde's `build` as the prerendered build, the Playwright bump to Varde's version, `1.0.0`.
 
 ## Global Constraints
@@ -1200,3 +1202,108 @@ Run: `npm test && npm run lint`
 git add templates/dependabot.yml .github/dependabot.yml tools/templates.test.mjs
 git commit -m "Keep Playwright and the accessibility package on one Dependabot PR"
 ```
+
+### Tasks 8 to 10: the docs
+
+Not written yet. Task 8 is `packages/a11y/docs/rules.md` with a test, Task 9 the status table from one data file with a test, Task 10 the README and the manual checklist. They go here, ahead of Task 11.
+
+### Task 11: Review and the pull request
+
+- [ ] **Step 1:** Run every suite: root `npm test`, `npm run lint`, `npm run test:fixtures`, `npm run test:pins`; in `packages/a11y` `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e`, `npm run test:a11y`. The two folders do not share state, so they run side by side; `test:e2e` and `test:a11y` both use fixed ports, so those two run one after the other.
+- [ ] **Step 2:** Read the dependencies for usage data before the first install in another repo. Checked 28.12.2026 with a search for network calls in the pinned versions: `@axe-core/playwright`, `pixelmatch` and `pngjs` have none and none has an install script. `axe-core` has one `XMLHttpRequest`, which reads a stylesheet the page under test already links. Left to read: the match for "telemetry", "analytics" or "sendBeacon" in `playwright-core/lib/coreBundle.js` (`grep -nioE '.{0,80}(telemetry|analytics|sendBeacon).{0,80}'`). Anything that sends data is a stop and a question to me. Write the result under "Not proven yet" in the spec.
+- [ ] **Step 3:** `/code-review xhigh` (the change touches CI and publishing), fix, then the PR with its `## Review` section. Merge on my yes, as a merge commit.
+
+### Task 12: The first version, by hand
+
+I do the steps marked **me**. Nothing here can be undone in practice, so each waits for the one before.
+
+- [ ] **Step 1: The environment, before anything can use it.** GitHub creates a missing environment without protection the first time a job names it.
+
+```bash
+gh api -X PUT repos/malinfossum/ward/environments/npm-stage --input - <<'JSON'
+{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+JSON
+gh api -X POST repos/malinfossum/ward/environments/npm-stage/deployment-branch-policies -f name=main -f type=branch
+gh api repos/malinfossum/ward/environments/npm-stage/deployment-branch-policies --jq '[.branch_policies[].name]'
+```
+
+Expected: `["main"]`.
+
+- [ ] **Step 2 (me):** On npmjs.com, Account: two-factor authentication is on for authorization and publishing.
+- [ ] **Step 3:** From a fresh clone of `main` at the merge commit: `git status --porcelain` prints nothing, then in `packages/a11y` `npm ci` and `npm pack --dry-run`. I read the file list: `dist/`, `README.md`, `LICENSE`, `package.json`.
+- [ ] **Step 4 (me):** `npm login` if needed, then `npm publish` in that folder, and the 2FA prompt. Version `0.1.0`, no provenance.
+- [ ] **Step 5:** `npm view @malinfossum/ward-a11y version dist.shasum` answers `0.1.0`.
+
+The trusted publisher waits for Task 13. It expires after two days unless it is used, and using it takes a version that is not published yet.
+
+### Task 13: The published package, in parts, through the real gate
+
+A second pull request, on `feat/a11y-published`. It is what proves Task 5 and what the first staged version ships.
+
+**Files:**
+- Create: `fixtures/node-a11y-parts/` (`package.json`, `package-lock.json`, `ok.test.js`, `serve.mjs`, `playwright.a11y.config.ts`, `e2e/a11y/suite.spec.ts`, `site/`)
+- Modify: `.github/workflows/ward.yml`, `.github/dependabot.yml`, `tools/workflows.test.mjs`, `packages/a11y/package.json` and its lock (version `0.1.1`), `README.md` (the node row), `docs/project-note.md` line 74, `docs/development.md` line 36
+
+- [ ] **Step 1: The fixture.** Copy `site/`, `playwright.a11y.config.ts` and `e2e/a11y/suite.spec.ts` from `packages/a11y/fixtures/consumer/`, `serve.mjs` from `packages/a11y/fixtures/`, `ok.test.js` from `fixtures/node-ok/`. `package.json`:
+
+```json
+{
+  "name": "node-a11y-parts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node -e \"process.exitCode = 0\"",
+    "test": "node --test ok.test.js",
+    "preview": "node serve.mjs site 4173",
+    "test:a11y": "playwright test -c playwright.a11y.config.ts"
+  },
+  "devDependencies": {
+    "@malinfossum/ward-a11y": "0.1.0",
+    "@playwright/test": "1.65.2"
+  }
+}
+```
+
+Run `npm install` in it for the lockfile, then `npm run test:a11y`: green, installed from npm.
+
+- [ ] **Step 2: The caller, test first.** In `tools/workflows.test.mjs`:
+
+```js
+test("Ward runs a split accessibility suite with the published package", () => {
+  const job = jobsOf(".github/workflows/ward.yml").find((item) => item.name === "ward-a11y-parts");
+  assert.ok(job, "no ward-a11y-parts job in ward.yml");
+  assert.match(job.body, /uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.match(job.body, /node: fixtures\/node-a11y-parts/);
+  assert.match(job.body, /a11y: strict/);
+  assert.match(job.body, /a11y-parts: 2/);
+});
+```
+
+In `ward.yml` after `ward-a11y`:
+
+```yaml
+  # The split run, with the package as npm serves it: two parts and a merge.
+  ward-a11y-parts:
+    uses: ./.github/workflows/ci.yml
+    with:
+      node: fixtures/node-a11y-parts
+      a11y: strict
+      a11y-parts: 2
+```
+
+Add `/fixtures/node-a11y-parts` to `.github/dependabot.yml` as its own npm block with the `a11y` group from the template.
+
+- [ ] **Step 3: Prove the red path once, on the branch.** Push a commit with a stale entry in the fixture's `a11y-baseline.json`. Expected: both parts green, `a11y-merge` red with "matches no finding", `ward-a11y-parts / gate` red. Then re-run only the failed jobs: `a11y-merge` finds the records again. Drop the commit.
+- [ ] **Step 4:** Docs: the README's node row and `docs/development.md` say the package is on npm, `docs/project-note.md` no longer says it is what I build next. Version `0.1.1` in `packages/a11y`.
+- [ ] **Step 5:** `/code-review xhigh`, PR, green, merge on my yes. Add `ward-a11y-parts / gate` to the required checks on Ward's `main`.
+- [ ] **Step 6 (me):** the trusted publisher, stage only, then dispatch within two days:
+
+```bash
+npm trust github @malinfossum/ward-a11y --file publish-a11y.yml --repo malinfossum/ward --env npm-stage --allow-stage-publish
+gh workflow run publish-a11y.yml --ref main
+```
+
+- [ ] **Step 7 (me):** On npmjs.com compare the staged version's shasum with the one in the run's summary, then approve with 2FA. In the package's settings choose "Require two-factor authentication and disallow tokens".
+- [ ] **Step 8:** `npm view @malinfossum/ward-a11y@0.1.1 dist.attestations` shows provenance. If the tokenless route fails for this repo (npm/cli#9969), reject the staged version and publish by hand as in Task 12, and write that in the spec.
+- [ ] **Step 9:** Ask me for the Ward release that carries `a11y-parts`, `v1.13.0`, with the `v1` tag moved.
