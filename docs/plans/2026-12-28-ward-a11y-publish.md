@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-01-a11y-package-design.md` (Reporting, Changes to Ward's core, Release, Testing the package, Docs, Not proven yet). Sharding is not in the spec: I decided it on 14.12.2026 (Varde's full run is sharded, never sampled) and 28.12.2026 (it lives in Ward's `ci.yml`). Task 5 adds it to the spec.
 
-**State:** Tasks 9 and 10 (the status table, the README and the checklist) are not written, and the plan is not stress-tested or reviewed. Not ready to build.
+**State:** Every task is written. Tasks 8 to 10 ran green as trial files on 28.12.2026, no code from the other tasks has run. Self-review and stress test are not done. Not ready to build.
 
 **Plan 5b, not here:** the `web-react-ts` scaffold and Varde in `strict`, Varde's `build` as the prerendered build, the Playwright bump to Varde's version, `1.0.0`.
 
@@ -45,7 +45,9 @@
 | `.github/workflows/ci.yml` | `a11y-parts`, jobs `a11y-part` and `a11y-merge` |
 | `.github/workflows/publish-a11y.yml` (new) | Build job, then stage job |
 | `templates/dependabot.yml`, `.github/dependabot.yml` | The `a11y` group, Ward's own block |
-| `packages/a11y/docs/`, `packages/a11y/README.md` | Tasks 8 to 10 |
+| `packages/a11y/docs/rules.md` (new) | One help text per rule |
+| `packages/a11y/docs/coverage.json`, `packages/a11y/scripts/docs.ts` (new) | The data and the script behind `docs/coverage.md` |
+| `packages/a11y/docs/manual-checklist.md` (new), `packages/a11y/README.md` | What a person checks, and the npm page |
 
 ---
 
@@ -1654,9 +1656,593 @@ git add docs/rules.md test/docs.test.ts
 git commit -m "Give every rule a help text at the link its findings carry"
 ```
 
-### Tasks 9 and 10: the status table, the README and the checklist
+### Task 9: The coverage table
 
-Not written yet. Task 9 is the status table from one data file with a test, Task 10 the README and the manual checklist. They go here, ahead of Task 11.
+**Files:**
+- Create: `packages/a11y/docs/coverage.json`, `packages/a11y/scripts/docs.ts`, `packages/a11y/docs/coverage.md` (written by the script)
+- Modify: `packages/a11y/package.json` (the `docs` script)
+- Test: `packages/a11y/test/docs.test.ts`
+
+**Interfaces:**
+- Consumes: `RULES`, `SCENARIO_RULES`, `plural` from `src/rules.ts`, `AXE_RULES` from `src/axeRules.ts`, `criterionOf` and `pinnedAxe` from `src/checks/axe.ts`, `read(name)` from Task 8.
+- Produces: `coverage`, `ownRulesFor(criterion)`, `axeRulesFor(criterion)`, `render()` from `scripts/docs.ts`, and `npm run docs`.
+
+A rule's row comes from `RULES`, so none can be missing. "Checked by" comes from the rules' own criteria and axe's tags, so an axe bump that changes them turns the test red. Four criteria (1.2.2, 1.4.2, 2.4.1, 3.3.2) have an axe rule that can only ask for a manual look, read in axe-core 4.14.1, and their notes say that they only warn.
+
+- [ ] **Step 1: Write the failing tests** in `test/docs.test.ts`, with this import under `node:test`:
+
+```ts
+import { axeRulesFor, coverage, ownRulesFor, render } from "../scripts/docs.ts";
+```
+
+```ts
+test("docs/coverage.md is what npm run docs writes", () => {
+  assert.equal(read("docs/coverage.md"), render(), "run npm run docs");
+});
+
+test("the coverage table has each of the 55 criteria of WCAG 2.2 A and AA once", () => {
+  const { criteria } = coverage;
+  assert.equal(new Set(criteria.map(({ id }) => id)).size, 55);
+  assert.equal(criteria.filter(({ level }) => level === "A").length, 31);
+  assert.equal(criteria.filter(({ level }) => level === "AA").length, 24);
+});
+
+test("a criterion a rule checks is automated or partly so, and no other is", () => {
+  for (const { id, status, note } of coverage.criteria) {
+    const checked = ownRulesFor(id).length + axeRulesFor(id).length > 0;
+    assert.equal(status === "automated" || status === "partly", checked, id);
+    // A claim that something is checked says where it stops.
+    if (checked) assert.notEqual(note, "", id);
+  }
+  const ids = coverage.criteria.map(({ id }) => id);
+  for (const [rule, { criterion }] of Object.entries<{ label: string; criterion?: string }>(
+    RULES,
+  )) {
+    if (criterion) assert.ok(ids.includes(criterion), `${rule}: ${criterion} has no row`);
+  }
+});
+
+test("a note belongs to a rule, and every keyboard rule says how it reads a shadow root", () => {
+  for (const id of Object.keys(coverage.ruleNotes)) assert.ok(Object.hasOwn(RULES, id), id);
+  for (const id of Object.keys(RULES).filter((rule) => rule.startsWith("keyboard/"))) {
+    assert.match(coverage.ruleNotes[id] ?? "", /shadow root is one stop on its host/, id);
+  }
+});
+```
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `node --test test/docs.test.ts`
+Expected: FAIL, `scripts/docs.ts` not found.
+
+- [ ] **Step 3: Write `docs/coverage.json`** (Biome puts each entry on several lines in Step 5)
+
+```json
+{
+  "criteria": [
+    { "id": "1.1.1", "name": "Non-text Content", "level": "A", "status": "partly", "note": "That an image has a text alternative, not that it says the right thing." },
+    { "id": "1.2.1", "name": "Audio-only and Video-only (Prerecorded)", "level": "A", "status": "not tested", "note": "The checklist assumes a site with no audio or video." },
+    { "id": "1.2.2", "name": "Captions (Prerecorded)", "level": "A", "status": "partly", "note": "Only warns: axe asks for a look at a video without a captions track." },
+    { "id": "1.2.3", "name": "Audio Description or Media Alternative (Prerecorded)", "level": "A", "status": "not tested", "note": "As for 1.2.1." },
+    { "id": "1.2.4", "name": "Captions (Live)", "level": "AA", "status": "not tested", "note": "As for 1.2.1." },
+    { "id": "1.2.5", "name": "Audio Description (Prerecorded)", "level": "AA", "status": "not tested", "note": "As for 1.2.1." },
+    { "id": "1.3.1", "name": "Info and Relationships", "level": "A", "status": "partly", "note": "Lists, table headers and ARIA parents and children. Text that only looks like a heading, a list or a table is not found." },
+    { "id": "1.3.2", "name": "Meaningful Sequence", "level": "A", "status": "manual", "note": "" },
+    { "id": "1.3.3", "name": "Sensory Characteristics", "level": "A", "status": "manual", "note": "" },
+    { "id": "1.3.4", "name": "Orientation", "level": "AA", "status": "manual", "note": "" },
+    { "id": "1.3.5", "name": "Identify Input Purpose", "level": "AA", "status": "partly", "note": "That an `autocomplete` value is valid. `forms/autocomplete` asks for one on email, phone and password fields, and no rule asks for it on a name or an address." },
+    { "id": "1.4.1", "name": "Use of Color", "level": "A", "status": "partly", "note": "Links in running text only. Color as the only signal in a chart, a status or a field is not found." },
+    { "id": "1.4.2", "name": "Audio Control", "level": "A", "status": "partly", "note": "Only warns: axe asks for a look at sound that starts by itself." },
+    { "id": "1.4.3", "name": "Contrast (Minimum)", "level": "AA", "status": "partly", "note": "The page as it loads, in every theme. Text on an image or a gradient gets a warning, and a hover state is not seen." },
+    { "id": "1.4.4", "name": "Resize Text", "level": "AA", "status": "partly", "note": "That the viewport tag allows zoom. `layout/zoom-200` warns about content cut off at the size of 200 % zoom, which is not real zoom." },
+    { "id": "1.4.5", "name": "Images of Text", "level": "AA", "status": "manual", "note": "" },
+    { "id": "1.4.10", "name": "Reflow", "level": "AA", "status": "partly", "note": "At 320 px wide. Text cut off with an ellipsis or a line clamp is never counted, and tables, images, code blocks and toolbars only warn." },
+    { "id": "1.4.11", "name": "Non-text Contrast", "level": "AA", "status": "manual", "note": "The focus ring's contrast included." },
+    { "id": "1.4.12", "name": "Text Spacing", "level": "AA", "status": "partly", "note": "Content that is cut off with the spacing on. Text that overlaps with it on is not found." },
+    { "id": "1.4.13", "name": "Content on Hover or Focus", "level": "AA", "status": "manual", "note": "" },
+    { "id": "2.1.1", "name": "Keyboard", "level": "A", "status": "partly", "note": "Scroll areas and frames the keyboard cannot reach. A control that works only with a pointer is not found." },
+    { "id": "2.1.2", "name": "No Keyboard Trap", "level": "A", "status": "automated", "note": "The page as it loads. A component that tells the user its own exit key fails too, although WCAG allows it. Not inside an iframe." },
+    { "id": "2.1.4", "name": "Character Key Shortcuts", "level": "A", "status": "manual", "note": "" },
+    { "id": "2.2.1", "name": "Timing Adjustable", "level": "A", "status": "partly", "note": "A timed refresh in a `meta` tag only. A session that runs out is not found." },
+    { "id": "2.2.2", "name": "Pause, Stop, Hide", "level": "A", "status": "partly", "note": "`blink` and `marquee`. `motion/long` warns about long animations, and a canvas or an animation run by a script is not seen." },
+    { "id": "2.3.1", "name": "Three Flashes or Below Threshold", "level": "A", "status": "manual", "note": "" },
+    { "id": "2.4.1", "name": "Bypass Blocks", "level": "A", "status": "partly", "note": "Only warns, when a page has no heading, no main landmark and no skip link. `structure/main` and `keyboard/skip-link` are stricter." },
+    { "id": "2.4.2", "name": "Page Titled", "level": "A", "status": "partly", "note": "That there is a title, not that it describes the page." },
+    { "id": "2.4.3", "name": "Focus Order", "level": "A", "status": "manual", "note": "`keyboard/order` warns and the dialog rules come close. Whether the order makes sense is for a person." },
+    { "id": "2.4.4", "name": "Link Purpose (In Context)", "level": "A", "status": "partly", "note": "That a link has a name, not that the name says where it goes." },
+    { "id": "2.4.5", "name": "Multiple Ways", "level": "AA", "status": "manual", "note": "" },
+    { "id": "2.4.6", "name": "Headings and Labels", "level": "AA", "status": "manual", "note": "" },
+    { "id": "2.4.7", "name": "Focus Visible", "level": "AA", "status": "automated", "note": "The page as it loads. A field that draws an error when it loses focus can pass on that change alone. Not inside an iframe." },
+    { "id": "2.4.11", "name": "Focus Not Obscured (Minimum)", "level": "AA", "status": "partly", "note": "Fixed and sticky content only, and none that ignores the pointer." },
+    { "id": "2.5.1", "name": "Pointer Gestures", "level": "A", "status": "manual", "note": "" },
+    { "id": "2.5.2", "name": "Pointer Cancellation", "level": "A", "status": "manual", "note": "" },
+    { "id": "2.5.3", "name": "Label in Name", "level": "A", "status": "partly", "note": "Text in the page only. Text in an image is not read." },
+    { "id": "2.5.4", "name": "Motion Actuation", "level": "A", "status": "not tested", "note": "The checklist assumes a site that does not react to the device being moved." },
+    { "id": "2.5.7", "name": "Dragging Movements", "level": "AA", "status": "manual", "note": "" },
+    { "id": "2.5.8", "name": "Target Size (Minimum)", "level": "AA", "status": "automated", "note": "At 1280 by 720. A target that something else partly covers may get a warning. `layout/target-44` asks for 44 px, at 320 px wide too." },
+    { "id": "3.1.1", "name": "Language of Page", "level": "A", "status": "automated", "note": "Against the language the route is listed under, as the page loads. A switch on an open page is on the checklist." },
+    { "id": "3.1.2", "name": "Language of Parts", "level": "AA", "status": "partly", "note": "That a `lang` value is valid. A quote in another language with no `lang` is not found." },
+    { "id": "3.2.1", "name": "On Focus", "level": "A", "status": "manual", "note": "The keyboard walk stops with an error when focus alone leaves the page." },
+    { "id": "3.2.2", "name": "On Input", "level": "A", "status": "manual", "note": "" },
+    { "id": "3.2.3", "name": "Consistent Navigation", "level": "AA", "status": "manual", "note": "" },
+    { "id": "3.2.4", "name": "Consistent Identification", "level": "AA", "status": "manual", "note": "" },
+    { "id": "3.2.6", "name": "Consistent Help", "level": "A", "status": "manual", "note": "" },
+    { "id": "3.3.1", "name": "Error Identification", "level": "A", "status": "manual", "note": "The `forms/error-*` rules check how an error is marked and tied to its field. Whether the text says what is wrong is for a person." },
+    { "id": "3.3.2", "name": "Labels or Instructions", "level": "A", "status": "partly", "note": "Only warns, about a field with more than one label. A field with no label at all fails under 4.1.2." },
+    { "id": "3.3.3", "name": "Error Suggestion", "level": "AA", "status": "manual", "note": "" },
+    { "id": "3.3.4", "name": "Error Prevention (Legal, Financial, Data)", "level": "AA", "status": "manual", "note": "" },
+    { "id": "3.3.7", "name": "Redundant Entry", "level": "A", "status": "manual", "note": "" },
+    { "id": "3.3.8", "name": "Accessible Authentication (Minimum)", "level": "AA", "status": "manual", "note": "`forms/paste-blocked` finds a password field that refuses a paste." },
+    { "id": "4.1.2", "name": "Name, Role, Value", "level": "A", "status": "partly", "note": "The page as it loads. A state that does not follow what the control does is not found." },
+    { "id": "4.1.3", "name": "Status Messages", "level": "AA", "status": "partly", "note": "Only the messages a scenario asks about, with `expectAnnouncement()`." }
+  ],
+  "ruleNotes": {
+    "structure/lang": "Read as the page loads.",
+    "motion/reduced": "A canvas and an animation run by a script are not seen.",
+    "motion/long": "A canvas and an animation run by a script are not seen.",
+    "forms/autocomplete": "A field in a shadow root is not read.",
+    "forms/paste-blocked": "A field in a shadow root is not read, and a handler that ignores events made by a script passes.",
+    "layout/reflow": "An ellipsis and a line clamp are never counted.",
+    "layout/text-spacing": "Text that overlaps with the spacing on is not found.",
+    "layout/zoom-200": "The size of the page at that zoom, not real zoom.",
+    "keyboard/focus-dropped": "Focus in a shadow root is one stop on its host.",
+    "keyboard/trap": "Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found.",
+    "keyboard/positive-tabindex": "Focus in a shadow root is one stop on its host.",
+    "keyboard/invisible-stop": "Focus in a shadow root is one stop on its host.",
+    "keyboard/hidden-attribute": "Focus in a shadow root is one stop on its host.",
+    "keyboard/order": "Focus in a shadow root is one stop on its host. Fixed and sticky stops are left out.",
+    "keyboard/skip-link": "Focus in a shadow root is one stop on its host. A page without a skip link gets no finding.",
+    "focus/not-visible": "The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass.",
+    "focus/faint": "The contrast of the ring is not measured.",
+    "focus/forced-colors": "Chromium's emulation, not a real Windows contrast theme.",
+    "focus/obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
+    "focus/partly-obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
+    "forms/error-unlinked": "A field tied to its hint alone passes."
+  }
+}
+```
+
+- [ ] **Step 4: Write `scripts/docs.ts`**
+
+```ts
+import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { AXE_RULES } from "../src/axeRules.ts";
+import { criterionOf, pinnedAxe } from "../src/checks/axe.ts";
+import { plural, RULES, SCENARIO_RULES } from "../src/rules.ts";
+
+// Writes docs/coverage.md from docs/coverage.json, the rule list and axe-core's
+// own tags. "npm run docs" runs it, and test/docs.test.ts compares the file.
+export interface Criterion {
+  id: string;
+  name: string;
+  level: "A" | "AA";
+  status: "automated" | "partly" | "manual" | "not tested";
+  note: string;
+}
+
+interface Coverage {
+  criteria: Criterion[];
+  ruleNotes: Record<string, string>;
+}
+
+const docs = new URL("../docs/", import.meta.url);
+
+export const coverage = JSON.parse(
+  readFileSync(new URL("coverage.json", docs), "utf8"),
+) as Coverage;
+
+const axe = createRequire(import.meta.url)("axe-core") as typeof import("axe-core");
+const rules: [id: string, rule: { label: string; criterion?: string; title: string }][] =
+  Object.entries(RULES);
+
+export const ownRulesFor = (criterion: string): string[] =>
+  rules.filter(([, rule]) => rule.criterion === criterion).map(([id]) => id);
+
+export const axeRulesFor = (criterion: string): string[] =>
+  axe
+    .getRules()
+    .filter(({ ruleId }) => AXE_RULES.includes(ruleId))
+    .filter(({ tags }) => criterionOf(tags)?.split(", ").includes(criterion))
+    .map(({ ruleId }) => ruleId)
+    .sort();
+
+const LABELS: Record<string, string> = { wcag: "WCAG", house: "house rule", warning: "warning" };
+const STATUS = { automated: "automated", partly: "partly automated" } as const;
+
+const link = (id: string): string => `[\`${id}\`](rules.md#${id.replaceAll("/", "")})`;
+const row = (...cells: string[]): string =>
+  `|${cells.map((cell) => (cell === "" ? " |" : ` ${cell} |`)).join("")}`;
+
+function checkedBy(id: string): string {
+  const count = axeRulesFor(id).length;
+  const fromAxe = count > 0 ? [`[axe, ${plural(count, "rule")}](#axe-rules-by-criterion)`] : [];
+  return [...ownRulesFor(id).map(link), ...fromAxe].join(", ");
+}
+
+export function render(): string {
+  const { criteria, ruleNotes } = coverage;
+  const count = (status: Criterion["status"]): number =>
+    criteria.filter((item) => item.status === status).length;
+  return `${[
+    "# Ward a11y coverage",
+    "",
+    "`npm run docs` writes this page from `coverage.json` and the rules, so a change goes there.",
+    "",
+    "A green run does not mean that a site meets WCAG. This page says what a run checks and what it leaves to a person.",
+    "",
+    "- **Automated:** the run fails when a listed route breaks it, within the limits in the last column.",
+    "- **Partly automated:** a rule catches some of the ways to break it. Where it only warns, the last column says so.",
+    "- **Manual:** no rule decides it. It is on the [manual checklist](manual-checklist.md).",
+    "- **Not tested:** neither the run nor the checklist covers it.",
+    "",
+    "## WCAG 2.2, level A and AA",
+    "",
+    `Of ${criteria.length} criteria, ${count("automated")} are automated, ${count("partly")} partly automated, ${count("manual")} manual and ${count("not tested")} not tested.`,
+    "",
+    row("Criterion", "Level", "Status", "Checked by", "Limits"),
+    row("---", "---", "---", "---", "---"),
+    ...criteria.map((item) =>
+      row(
+        `${item.id} ${item.name}`,
+        item.level,
+        item.status === "partly" ? STATUS.partly : item.status,
+        checkedBy(item.id),
+        item.note,
+      ),
+    ),
+    "",
+    "## axe rules by criterion",
+    "",
+    `From axe-core ${pinnedAxe()}. A rule can count for more than one criterion.`,
+    "",
+    ...criteria
+      .filter((item) => axeRulesFor(item.id).length > 0)
+      .map(
+        (item) =>
+          `- **${item.id}:** ${axeRulesFor(item.id)
+            .map((id) => `\`${id}\``)
+            .join(", ")}`,
+      ),
+    "",
+    "## The package's own rules",
+    "",
+    "An automated rule runs on every listed route. A partly automated one runs only in a scenario that calls its helper. A warning never fails the run.",
+    "",
+    row("Rule", "Label", "Status", "What it asks for", "Limits"),
+    row("---", "---", "---", "---", "---"),
+    ...rules.map(([id, rule]) =>
+      row(
+        link(id),
+        LABELS[rule.label] ?? rule.label,
+        SCENARIO_RULES.includes(id) ? STATUS.partly : STATUS.automated,
+        rule.title,
+        ruleNotes[id] ?? "",
+      ),
+    ),
+  ].join("\n")}\n`;
+}
+
+if (import.meta.main) writeFileSync(new URL("coverage.md", docs), render());
+```
+
+In `package.json`, after `"prepack"`: `"docs": "node scripts/docs.ts",`.
+
+- [ ] **Step 5: Write the page and run the tests**
+
+Run: `npx biome check --write docs scripts test package.json && npm run docs && node --test test/docs.test.ts && npm run lint && npm run typecheck`
+Expected: pass. `docs/coverage.md` says "Of 55 criteria, 4 are automated, 22 partly automated, 24 manual and 5 not tested."
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add docs scripts/docs.ts test/docs.test.ts package.json
+git commit -m "Say for each WCAG criterion and rule what a run checks"
+```
+
+### Task 10: The README and the manual checklist
+
+**Files:**
+- Modify: `packages/a11y/README.md` (the whole file)
+- Create: `packages/a11y/docs/manual-checklist.md`
+- Test: `packages/a11y/test/docs.test.ts`
+
+**Interfaces:**
+- Consumes: `coverage` from Task 9, `read(name)` from Task 8.
+
+The README is also the npm page, so its links are full addresses. It describes the package as published: it lands on `main` with Task 11, right before Task 12.
+
+- [ ] **Step 1: Write the failing tests**, and add `existsSync` to the `node:fs` import
+
+```ts
+test("every manual criterion is on the manual checklist", () => {
+  const checklist = read("docs/manual-checklist.md");
+  const manual = coverage.criteria.filter(({ status }) => status === "manual");
+  for (const { id } of manual) {
+    assert.match(checklist, new RegExp(`^- \\[ \\] .*\\b${id.replaceAll(".", "\\.")}\\b`, "m"), id);
+  }
+});
+
+test("the README names every helper of the a11y fixture", () => {
+  const source = read("src/scenario.ts");
+  const fixture = source.slice(source.indexOf("export interface A11y {"));
+  const helpers = [...fixture.slice(0, fixture.indexOf("\n}")).matchAll(/^ {2}(\w+)\(/gm)];
+  assert.ok(helpers.length > 0);
+  for (const [, name] of helpers) assert.ok(read("README.md").includes(`${name}(`), name);
+});
+
+test("the README's suite file is the one the consumer fixture runs", () => {
+  assert.ok(read("README.md").includes(read("fixtures/consumer/e2e/a11y/suite.spec.ts")));
+});
+
+// npm shows the README without the repo around it, so a relative link breaks there.
+test("the README links with full addresses, and no page links to a file that is not there", () => {
+  const blob = "https://github.com/malinfossum/ward/blob/main/";
+  const links = (name: string): string[] =>
+    [...read(name).matchAll(/\]\(([^)#]+)/g)].map(([, target]) => target ?? "");
+  for (const target of links("README.md")) {
+    assert.match(target, /^https:\/\//);
+    if (target.startsWith(blob)) {
+      assert.ok(existsSync(join(packageRoot, "..", "..", target.slice(blob.length))), target);
+    }
+  }
+  for (const page of ["coverage.md", "manual-checklist.md", "rules.md"]) {
+    for (const target of links(`docs/${page}`)) {
+      if (target.startsWith("https://")) continue;
+      assert.ok(existsSync(join(packageRoot, "docs", target)), `${page}: ${target}`);
+    }
+  }
+});
+```
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `node --test test/docs.test.ts`
+Expected: the four new tests FAIL.
+
+- [ ] **Step 3: Write `docs/manual-checklist.md`**
+
+````markdown
+# Ward a11y manual checklist
+
+What the suite leaves to a person. Go through it before a release that changes the interface, on the production build, with test data. The numbers are WCAG 2.2 criteria, and [coverage.md](coverage.md) says what a run has checked already.
+
+It assumes a site with no audio or video that does not react to the device being moved. A site that has either needs 1.2.1 to 1.2.5 or 2.5.4 as well.
+
+## Keyboard and pointer
+
+- [ ] Everything a pointer can do, the keyboard can do too, hover menus and drag included. (2.1.1)
+- [ ] The Tab order makes sense on each kind of page, and after something opens or closes. (2.4.3)
+- [ ] Focus alone never opens, submits or moves anything. (3.2.1)
+- [ ] Changing a field or a select does not load a page or move focus without a word about it first. (3.2.2)
+- [ ] What shows on hover or focus stays while the pointer is on it, and Escape closes it. (1.4.13)
+- [ ] A shortcut with one letter or sign can be turned off or changed, or works only while its control has focus. (2.1.4)
+- [ ] A swipe, a pinch or a path has a plain click that does the same. (2.5.1)
+- [ ] A press takes effect when the button is released, and sliding off it cancels. (2.5.2)
+- [ ] Whatever is dragged can also be moved with single clicks. (2.5.7)
+
+## Seeing
+
+- [ ] Icons, borders of fields, chart parts and the focus ring have a contrast of at least 3:1 with what is beside them. (1.4.11)
+- [ ] Color is never the only signal: look at errors, links, charts and states in grayscale. (1.4.1)
+- [ ] No picture shows text that could be real text, logos aside. (1.4.5)
+- [ ] Nothing flashes more than three times in a second. (2.3.1)
+- [ ] The page works upright and sideways on a phone. (1.3.4)
+- [ ] At 200 % and 400 % zoom in a real browser, nothing is lost and text does not overlap. (1.4.4, 1.4.10)
+- [ ] With text spacing from a bookmarklet, no text overlaps. (1.4.12)
+- [ ] In a Windows contrast theme, icons, selected states and the focus ring still show.
+- [ ] Movement by a script or on a canvas stops with reduced motion on, and can be paused. (2.2.2)
+
+## Meaning
+
+- [ ] The source order reads right with the CSS turned off. (1.3.2)
+- [ ] No instruction rests on shape, size, place or sound alone, such as "the button on the right". (1.3.3)
+- [ ] Alt texts, titles and link texts say the right thing. (1.1.1, 2.4.2, 2.4.4)
+- [ ] Headings and labels describe what they belong to. (2.4.6)
+- [ ] A page can be found in more than one way, such as a menu and a search. (2.4.5)
+- [ ] Menus come in the same order on every page. (3.2.3)
+- [ ] The same function has the same name and icon everywhere. (3.2.4)
+- [ ] Help or contact sits in the same place on every page that has it. (3.2.6)
+- [ ] The language switch changes `<html lang>` on the open page, and a quote in another language has its own `lang`. (3.1.1, 3.1.2)
+
+## Forms and sign-in
+
+- [ ] An error says in text which field is wrong and what is wrong with it. (3.3.1)
+- [ ] It also says how to fix it, when that is known. (3.3.3)
+- [ ] A field that needs a format or is required says so before it is filled in. (3.3.2)
+- [ ] A legal, financial or data-changing step can be undone, checked or confirmed. (3.3.4)
+- [ ] Nobody has to give the same information twice in one process. (3.3.7)
+- [ ] Sign-in needs no memory test or puzzle: paste, a password manager or a passkey works. (3.3.8)
+- [ ] A session that runs out warns first and can be extended. (2.2.1)
+
+## With NVDA
+
+In Firefox or Chrome on Windows, with the speech viewer on (NVDA menu, Tools).
+
+- [ ] Reading with the down arrow gives the page in order, with nothing hidden read and nothing shown left out. (1.3.2)
+- [ ] H and D jump through headings and landmarks that make sense as an outline. (1.3.1, 2.4.6)
+- [ ] Each control says its name, its role and its state, and the state follows when it changes. (4.1.2)
+- [ ] A dialog says its name when it opens, and the opener is read when it closes.
+- [ ] A refused form reads the summary, and each field reads its error. (3.3.1)
+- [ ] A route change reads the new heading, once.
+- [ ] Each status message is read once, whole, and does not cut off something more important. (4.1.3)
+- [ ] A message that shows because a class changed on text already in the region is read. The suite counts it as announced, and I have not heard it in NVDA yet.
+````
+
+- [ ] **Step 4: Write `README.md`**
+
+````markdown
+# Ward a11y
+
+Accessibility checks for a website, as one Playwright suite: `@malinfossum/ward-a11y`.
+
+It opens every route in every theme and language and runs axe, a keyboard walk and checks for focus, reflow, text spacing, target size, motion and structure. Short scenarios cover what a page load cannot reach: dialogs, forms, route changes and status messages.
+
+I built it for my own repos, so its house rules are stricter than WCAG. A green run does not mean that a site meets WCAG. The [coverage table](https://github.com/malinfossum/ward/blob/main/packages/a11y/docs/coverage.md) says what is checked, criterion by criterion, and what is not.
+
+---
+
+## Quick start
+
+You need Node 24 or newer, a production build in a folder, and a `preview` script that serves it on port 4173, as `vite preview` does.
+
+```bash
+npm install --save-dev @malinfossum/ward-a11y @playwright/test
+npx playwright install --only-shell chromium
+```
+
+`playwright.a11y.config.ts`:
+
+```ts
+import { defineA11yConfig } from "@malinfossum/ward-a11y";
+
+export default defineA11yConfig({
+  build: "dist",
+  themes: ["dark", "light"],
+  languages: {
+    nb: { routes: ["/", "/about"] },
+    en: { routes: ["/en/", "/en/about"] },
+  },
+});
+```
+
+`e2e/a11y/suite.spec.ts`:
+
+```ts
+import { defineSuite, test } from "@malinfossum/ward-a11y";
+
+defineSuite((title, body) => test(title, body));
+```
+
+The script in `package.json`:
+
+```json
+"test:a11y": "playwright test -c playwright.a11y.config.ts"
+```
+
+Then:
+
+1. Add `a11y-results/` and `a11y-report/` to `.gitignore`.
+2. Add `testIgnore: "**/a11y/**"` to your other Playwright config, if you have one.
+3. Run `npm run build` and `npm run test:a11y`.
+
+---
+
+## Config
+
+| Option | What it is |
+| --- | --- |
+| `build` | The folder of the production build. Every `.html` page in it must be a listed route, or the run fails. |
+| `themes` | The themes. Each is written to `localStorage` under `theme` before the page loads, and `<html data-theme>` must follow. The first one is the primary theme. |
+| `languages` | The routes of each language, by its code: `nb` accepts `<html lang="nb">` and `nb-NO`. |
+| `languages.*.storage` | Keys for `localStorage`, for a site that keeps its language there: `en: { routes: ["/"], storage: { lang: "en" } }`. |
+| `ready` | Optional. A selector that shows when the page has loaded, for all routes or per route. |
+| `notFound` | Optional. A selector that only the not-found view renders. A listed route that shows it fails. |
+
+A route has 120 s. Nothing is retried. With `CI` set, a filtered run fails, since it checked only a part.
+
+A long run can be split across machines. In a repo that uses Ward's workflow, that is the input `a11y-parts`. Elsewhere, set `WARD_A11Y_SHARD=1/4` to `4/4` on four machines, gather each one's `a11y-results/.run/` in one folder, and run `npx ward-a11y-merge`.
+
+---
+
+## Scenarios
+
+A scenario is a test in `e2e/a11y/`, with the fixture `a11y`. It runs in the primary theme, once per language.
+
+```ts
+import { test } from "@malinfossum/ward-a11y";
+
+const save: Record<string, string> = { nb: "Lagre filter", en: "Save filter" };
+
+test("saving a filter announces the result", async ({ page, a11y }) => {
+  await page.goto(a11y.route({ nb: "/sok", en: "/en/search" }));
+  await a11y.expectAnnouncement({ nb: "Filter lagret", en: "Filter saved" }, async () => {
+    await page.getByRole("button", { name: save[a11y.lang] }).click();
+  });
+});
+```
+
+| Helper | What it checks |
+| --- | --- |
+| `audit(scope?)` | axe and the 44 px targets on the page as it is now, or on one element |
+| `auditDialog(open)` | A modal dialog: focus in, Tab, axe, Escape, and focus back to the opener |
+| `expectAnnouncement(text, action)` | The action announces exactly this text, once |
+| `expectNoAnnouncement(action)` | Nothing is announced until 500 ms after the action |
+| `expectRouteChange(action)` | The URL changes, and focus lands on the new page's `h1` |
+| `expectFormErrors(submit)` | Each field with an error is marked and tied to a text, and focus lands on a summary that links to it |
+
+`a11y.lang` and `a11y.theme` are the ones the test runs in, and `a11y.route()` picks the route for the language. All but `audit()` and `expectNoAnnouncement()` take `{ timeout }` as the last argument, 5 s by default.
+
+- **A slow save:** wait for the answer inside `expectNoAnnouncement()`, for example with `page.waitForResponse()`. One that comes more than 500 ms after the action is not seen.
+- **Test data only:** a report can hold page text and screenshots, and anyone signed in to GitHub can download the artifacts of a public repo.
+
+---
+
+## Findings
+
+| Label | Fails the run | Can be listed in the baseline |
+| --- | --- | --- |
+| WCAG | yes | yes |
+| house rule | yes | yes |
+| warning | no | no |
+
+A failed run prints each finding with its element and a link to its [help text](https://github.com/malinfossum/ward/blob/main/packages/a11y/docs/rules.md). The full report is in `a11y-report/`.
+
+A defect you cannot fix today goes in `a11y-baseline.json`, beside the config:
+
+```json
+{
+  "entries": [
+    {
+      "where": "/search",
+      "rule": "layout/target-44",
+      "target": "#filter-reset",
+      "reason": "Comes from the map widget, replaced in the search redesign",
+      "issue": "https://github.com/malinfossum/example/issues/12",
+      "expires": "2027-02-15"
+    }
+  ]
+}
+```
+
+`where` is the route, or the title of the scenario. The run prints an entry ready to paste. You fill in `reason`, `issue` and `expires`, which is at most 90 days ahead. An entry warns from 14 days before it expires. The run fails on an expired entry, and on one that matches no finding any more.
+
+---
+
+## What it does not test
+
+The [manual checklist](https://github.com/malinfossum/ward/blob/main/packages/a11y/docs/manual-checklist.md) covers most of this, with NVDA.
+
+- **Places it does not look:** iframes, a second page or popup a scenario opens, closed shadow roots, and routes in the client router that you did not list. The keyboard walk counts a shadow root as one stop on its host. Form fields inside one are not read.
+- **Browsers and settings:** Firefox, WebKit, real zoom and real Windows contrast themes. A keyboard trap, an order problem or covered focus that exists only in forced colors is not found, nor are selected states there.
+- **Keyboard and pointer:** controls that work only with a pointer, whether the focus order makes sense, focus moved by a handler that waits longer than `setTimeout(0)`, drag without another way, and single-key shortcuts.
+- **What is seen:** non-text contrast, the focus ring's included, color as the only signal, a canvas, and animation run by a script. A field that draws an error when it loses focus can pass the focus check. Content that ignores the pointer can cover a focused element unseen.
+- **Meaning:** whether an alt text, a title or an error message says the right thing, asking for the same information twice, time limits, and the language switch on an open page.
+- **What a screen reader says:** the helpers check what the page hands to it. Order, interruption and wording need NVDA and a person.
+- **WCAG 4.1.1 Parsing:** WCAG 2.2 removed it, and WCAG 2.1 now says it is [always satisfied](https://www.w3.org/TR/WCAG21/#parsing) for HTML. The Norwegian regulation [still lists it](https://www.uutilsynet.no/fremtidig-regelverk/status-nyere-versjoner-av-wcag/1868) (both read 28.12.2026).
+
+Next: a test with a real screen reader, and the same standard for WPF apps.
+
+---
+
+## License
+
+MIT. The checks run [axe-core](https://github.com/dequelabs/axe-core), which is licensed under MPL-2.0 and installed as a dependency.
+
+Contributions to this package are licensed under MIT.
+````
+
+- [ ] **Step 5: Run the tests and lint**
+
+Run: `npm test && npm run lint && npm run typecheck`
+Expected: pass.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add README.md docs/manual-checklist.md test/docs.test.ts
+git commit -m "Write the README npm shows and the checklist for what a run cannot see"
+```
 
 ### Task 11: Review and the pull request
 
