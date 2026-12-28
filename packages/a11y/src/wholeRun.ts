@@ -176,7 +176,8 @@ const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])]
 // than once, and each repeat keeps its own record. The checks after the run
 // read the route once: the first repeat's title, every rule that ran and
 // every entry that matched in any repeat, and a repeat that did not finish
-// or threw counts for the route.
+// or threw counts for the route. Scenario repeats that skipped themselves are
+// taken out first and merged on their own (afterRun).
 export function mergeRepeats(records: RunRecord[]): RunRecord[] {
   const byRoute = new Map<string, RunRecord>();
   for (const run of records.toSorted((a, b) => a.repeat - b.repeat)) {
@@ -199,10 +200,10 @@ export function mergeRepeats(records: RunRecord[]): RunRecord[] {
 }
 
 // The checks that need the whole run. The guard errors come first, read every
-// repeat and always count; the rest read one merged record per route and only
-// mean something when every route ran in every project.
+// repeat and always count; the rest only mean something when every route ran
+// in every project.
 export function wholeRun(input: WholeRunInput): { errors: string[]; notes: string[] } {
-  const rest = afterRun({ ...input, records: mergeRepeats(input.records) });
+  const rest = afterRun(input);
   return { errors: [...guardErrors(input.records), ...rest.errors], notes: rest.notes };
 }
 
@@ -210,9 +211,12 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   errors: string[];
   notes: string[];
 } {
-  // A scenario that skipped itself checked nothing, so it did not run.
-  const asleep = all.filter((run) => isScenario(run) && run.status === "skipped");
-  const records = all.filter((run) => !asleep.includes(run));
+  // A scenario that skipped itself did not run to its end. Taken
+  // out before the repeats are merged: one skipped repeat would else make the
+  // scenario look unfinished, and that stops the checks without an error.
+  const skips = (run: RunRecord): boolean => isScenario(run) && run.status === "skipped";
+  const asleep = mergeRepeats(all.filter(skips));
+  const records = mergeRepeats(all.filter((run) => !skips(run)));
   const started = new Set(records.map((run) => `${run.project}\n${run.where}`));
   const missing = expected.filter((route) => !started.has(`${route.project}\n${route.where}`));
   if (missing.length > 0) {
@@ -260,10 +264,14 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   const notes: string[] = [];
   if (asleep.length > 0) {
     const what = `${plural(asleep.length, "scenario")} skipped itself. The first is ${firstOf(asleep)}.`;
-    if (ci) errors.push(`${what} In CI and in a merge every scenario runs in every language.`);
+    if (ci)
+      errors.push(
+        `${what} In CI and in a merge every scenario runs in every language and every repeat.`,
+      );
     else notes.push(`ward-a11y: ${what}`);
   }
-  const matched = new Set(records.flatMap((run) => run.matched));
+  // What a scenario matched before it skipped itself is still a finding.
+  const matched = new Set([...records, ...asleep].flatMap((run) => run.matched));
   const unlisted: Finding[] = [];
   for (const found of duplicateTitles(records)) {
     const mine = entries.filter((entry) => sameWhere(entry.where, found.where));
@@ -294,9 +302,12 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     matched,
   )) {
     const ran = isRoute(entry.where) || records.some((run) => run.where === entry.where);
-    const why = ran
-      ? "The defect is fixed, so the entry goes."
-      : "No scenario with that title ran: it was renamed, removed or skipped.";
+    const partly = ran && asleep.some((run) => run.where === entry.where);
+    const why = partly
+      ? "Its scenario skipped itself in part of this run, so the defect may still be there. Take the skip out first."
+      : ran
+        ? "The defect is fixed, so the entry goes."
+        : "No scenario with that title ran: it was renamed, removed or skipped.";
     errors.push(
       `The baseline entry ${oneLine(`${entry.where} ${entry.rule} ${entry.target}`)} matches no finding. ${why}`,
     );
