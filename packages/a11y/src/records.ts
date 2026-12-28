@@ -65,17 +65,24 @@ function recordFile({ configDir, project, where, repeat, scenario = "" }: Record
   return join(recordsDir(configDir), `${name.slice(0, 32)}.json`);
 }
 
-// A worker that is killed while it writes leaves half a file, and so does a
-// copy that stops on the way.
-function readJson<T>(dir: string, name: string): T {
-  const text = readFileSync(join(dir, name), "utf8");
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(
-      `The file ${name} in a11y-results/.run/ is cut off. The worker that wrote it was stopped, or the copy was. Run that part, or the whole run, again.`,
-    );
-  }
+// Every file of one kind. No folder means no test has written a record yet;
+// any other error is real. A worker that is killed while it writes leaves half
+// a file, and so does a copy that stops on the way.
+function readAll<T>(configDir: string, extension: string): T[] {
+  const dir = recordsDir(configDir);
+  const names = ifExists(() => readdirSync(dir)) ?? [];
+  return names
+    .filter((name) => name.endsWith(extension))
+    .map((name) => {
+      const text = readFileSync(join(dir, name), "utf8");
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        throw new Error(
+          `The file ${name} in a11y-results/.run/ is cut off. The worker that wrote it was stopped, or the copy was. Run that part, or the whole run, again.`,
+        );
+      }
+    });
 }
 
 export function writeRecord(configDir: string, record: RunRecord): void {
@@ -92,13 +99,8 @@ export function updateRecord(at: RecordAt, change: Partial<RunRecord>): void {
   writeFileSync(file, JSON.stringify({ ...(JSON.parse(text) as RunRecord), ...change }));
 }
 
-// No folder means no test has written a record yet; any other error is real.
 export function readRecords(configDir: string): RunRecord[] {
-  const dir = recordsDir(configDir);
-  const names = ifExists(() => readdirSync(dir)) ?? [];
-  return names
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => readJson<RunRecord>(dir, name));
+  return readAll<RunRecord>(configDir, ".json");
 }
 
 export function clearRecords(configDir: string): void {
@@ -114,10 +116,7 @@ export function writePart(configDir: string, part: RunPart): void {
 }
 
 export function readParts(configDir: string): RunPart[] {
-  const dir = recordsDir(configDir);
-  return (ifExists(() => readdirSync(dir)) ?? [])
-    .filter((name) => name.endsWith(PART))
-    .map((name) => readJson<RunPart>(dir, name));
+  return readAll<RunPart>(configDir, PART);
 }
 
 const REFUSED = ".refused";

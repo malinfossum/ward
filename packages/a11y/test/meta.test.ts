@@ -168,6 +168,10 @@ const GUARDS: Record<string, [file: string, text: string]> = {
     "a page name with a line break",
   ],
   "a part of a split run that left no records": ["fixtures/variants.mjs", 'name: "parts-lost"'],
+  "a test that failed in one part of a split run": [
+    "fixtures/variants.mjs",
+    'name: "parts-failed"',
+  ],
   "a stale entry in a split run": ["fixtures/variants.mjs", 'name: "parts-stale-entry"'],
 };
 

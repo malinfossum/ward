@@ -299,7 +299,9 @@ test("the a11y group comes before the catch-all and takes majors, so Playwright 
 test("Ward's own Dependabot config covers the accessibility package", () => {
   const block = read(".github/dependabot.yml").split(/directory: \/packages\/a11y\r?\n/)[1];
   assert.ok(block, "no block for /packages/a11y");
-  // The group of what ships comes first, or the catch-all takes its bumps.
-  assert.ok(block.indexOf("runtime:") > 0);
-  assert.ok(block.indexOf("runtime:") < block.indexOf("npm-minor-patch:"));
+  // What ships and what builds it come first, or the catch-all takes their bumps.
+  for (const group of ["runtime:", "compiler:"]) {
+    assert.ok(block.indexOf(group) > 0, group);
+    assert.ok(block.indexOf(group) < block.indexOf("npm-minor-patch:"), group);
+  }
 });
