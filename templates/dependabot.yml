@@ -38,6 +38,8 @@ updates:
         patterns:
           - "@malinfossum/ward-a11y"
           - "@playwright/test"
+          - "playwright"
+          - "playwright-core"
       npm-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]

@@ -30,10 +30,11 @@ updates:
     cooldown:
       semver-major-days: 21
     groups:
-      # What ships in the package. Such a bump stays red until I have read it,
-      # moved the pins in test/pack.test.ts and run npm run docs on its branch.
+      # What ships in the package, and the compiler that writes dist/. Such a
+      # bump stays red until I have read it, moved the pins in test/pack.test.ts
+      # and run npm run docs on its branch.
       runtime:
-        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs"]
+        patterns: ["axe-core", "@axe-core/*", "pixelmatch", "pngjs", "typescript"]
       npm-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]

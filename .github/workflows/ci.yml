@@ -229,7 +229,8 @@ jobs:
           overwrite: true
           retention-days: 14
       # .run is a hidden folder, which the action leaves out unless told. A part
-      # that left nothing is the merge's to name, softly in warn.
+      # that left nothing is the merge's to name, softly in warn. When a re-run
+      # leaves nothing, its first records stand in: they are of the same commit.
       - name: Hand the records to the merge
         if: ${{ !cancelled() }}
         continue-on-error: ${{ inputs.a11y == 'warn' }}
@@ -282,6 +283,8 @@ jobs:
           hash="$(printf %s "$NODE_DIR" | sha256sum | cut -c 1-8)"
           echo "name=$name-$hash" >> "$GITHUB_OUTPUT"
       - name: Fetch the records of every part
+        # In warn a failed download is the merge's to report, softly.
+        continue-on-error: ${{ inputs.a11y == 'warn' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: a11y-records-${{ steps.folder.outputs.name }}.*

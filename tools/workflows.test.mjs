@@ -411,6 +411,26 @@ test("the records of a part survive a hidden folder, a re-run and a neighbor's n
   const merge = jobs.find((job) => job.name === "a11y-merge").body;
   assert.match(merge, /pattern: a11y-records-\$\{\{ steps\.folder\.outputs\.name \}\}\.\*/);
   assert.match(merge, /merge-multiple: true/);
+  // In warn a failed download leaves no parts, and the merge says that softly.
+  const fetch = merge.slice(merge.indexOf("- name: Fetch the records of every part"));
+  assert.match(
+    fetch.slice(0, fetch.indexOf("- name: Judge")),
+    /continue-on-error: \$\{\{ inputs\.a11y == 'warn' \}\}\n/,
+  );
+});
+
+test("a bump of what builds or ships in the package waits for me", () => {
+  const config = readFileSync(".github/dependabot.yml", "utf8");
+  const group = config.match(/ {6}runtime:\r?\n {8}patterns: (\[.+\])/);
+  assert.ok(group, "no runtime group for packages/a11y");
+  const pkg = JSON.parse(readFileSync("packages/a11y/package.json", "utf8"));
+  const patterns = JSON.parse(group[1]);
+  for (const name of [...Object.keys(pkg.dependencies), "typescript"]) {
+    assert.ok(
+      patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : p === name)),
+      `${name} would auto-merge`,
+    );
+  }
 });
 
 test("a part and the merge name the records alike, and two folders never share a name", () => {

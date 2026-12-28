@@ -282,7 +282,12 @@ test("the a11y group comes before the catch-all and takes majors, so Playwright 
   );
   const group = npm.match(/ {6}a11y:\n {8}patterns:\n((?: {10}- .+\n)+)/);
   assert.ok(group, "no a11y group in the npm block");
-  assert.deepEqual(group[1].match(/"(.+?)"/g), ['"@malinfossum/ward-a11y"', '"@playwright/test"']);
+  assert.deepEqual(group[1].match(/"(.+?)"/g), [
+    '"@malinfossum/ward-a11y"',
+    '"@playwright/test"',
+    '"playwright"',
+    '"playwright-core"',
+  ]);
   // Dependabot puts a package in the first group that matches it.
   assert.ok(npm.indexOf("a11y:") < npm.indexOf("npm-minor-patch:"));
   assert.doesNotMatch(
