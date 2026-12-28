@@ -442,6 +442,11 @@ test("an entry matched in the repeat that ran is not stale because another repea
   }
 });
 
+test("an entry matched before a scenario skipped itself is not stale", () => {
+  const runs = [scenario(), { ...asleep, repeat: 1, matched: [entryKey(listed)] }];
+  assert.deepEqual(wholeRun({ ...withScenario(...runs), ci: false }).errors, []);
+});
+
 test("a scenario's rule listed on a route covers nothing and is stale", () => {
   const wrong = entry({ where: "/about", rule: "dialog/escape", target: "#dialog" });
   // What a route test says it ran holds no scenario rule.
