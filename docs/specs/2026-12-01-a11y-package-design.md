@@ -817,8 +817,8 @@ single file) is an error. On my own machine a filtered run is how I work on one 
 the whole-run checks are skipped with a line that says so. The config lists no scenarios, so a
 filter that drops only scenarios is read off the command line: `--grep`, `--grep-invert`,
 `--project`, `--shard`, `--last-failed`, `--only-changed`, a test list or a file. An entry for a
-scenario that skipped itself is stale, since nothing checked it, and in CI a scenario that skipped
-itself fails the run. One declared with `test.skip("title", ...)`, `test.fixme()` or in a
+scenario that skipped itself is stale unless it matched before the skip, and in CI a scenario that
+skipped itself in any repeat fails the run. One declared with `test.skip("title", ...)`, `test.fixme()` or in a
 `describe.skip` never starts, so it leaves no record and Ward cannot see it. A scenario marked with
 `test.fail()` or run again by a retry fails the run, as a route test does.
 

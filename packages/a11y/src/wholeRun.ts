@@ -211,7 +211,7 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
   errors: string[];
   notes: string[];
 } {
-  // A scenario that skipped itself checked nothing, so it did not run. Taken
+  // A scenario that skipped itself did not run to its end. Taken
   // out before the repeats are merged: one skipped repeat would else make the
   // scenario look unfinished, and that stops the checks without an error.
   const skips = (run: RunRecord): boolean => isScenario(run) && run.status === "skipped";
@@ -302,9 +302,12 @@ function afterRun({ expected, records: all, entries, ci, filters = [] }: WholeRu
     matched,
   )) {
     const ran = isRoute(entry.where) || records.some((run) => run.where === entry.where);
-    const why = ran
-      ? "The defect is fixed, so the entry goes."
-      : "No scenario with that title ran: it was renamed, removed or skipped.";
+    const partly = ran && asleep.some((run) => run.where === entry.where);
+    const why = partly
+      ? "Its scenario skipped itself in part of this run, so the defect may still be there. Take the skip out first."
+      : ran
+        ? "The defect is fixed, so the entry goes."
+        : "No scenario with that title ran: it was renamed, removed or skipped.";
     errors.push(
       `The baseline entry ${oneLine(`${entry.where} ${entry.rule} ${entry.target}`)} matches no finding. ${why}`,
     );

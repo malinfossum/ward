@@ -447,6 +447,24 @@ test("an entry matched before a scenario skipped itself is not stale", () => {
   assert.deepEqual(wholeRun({ ...withScenario(...runs), ci: false }).errors, []);
 });
 
+test("a scenario that matched its entry and always skips itself fails on the skip alone", () => {
+  const input = withScenario({ ...asleep, matched: [entryKey(listed)] });
+  const { errors } = wholeRun(input);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /skipped itself.* in every language and every repeat\./);
+  assert.deepEqual(wholeRun({ ...input, ci: false }).errors, []);
+});
+
+test("an entry is not called fixed while a run of its scenario skipped itself", () => {
+  const { errors } = wholeRun({
+    ...withScenario(scenario(), { ...asleep, project: "dark-en" }),
+    ci: false,
+  });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /skipped itself in part of this run/);
+  assert.doesNotMatch(errors[0] ?? "", /the entry goes/);
+});
+
 test("a scenario's rule listed on a route covers nothing and is stale", () => {
   const wrong = entry({ where: "/about", rule: "dialog/escape", target: "#dialog" });
   // What a route test says it ran holds no scenario rule.
