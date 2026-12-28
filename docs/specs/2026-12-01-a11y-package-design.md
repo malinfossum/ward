@@ -1049,7 +1049,10 @@ The plan proves these with a failing test first, before anything is built on the
   a new trusted publisher from expiring; and that a pending staged version blocks its version
   number.
 - That none of the five dependencies sends usage data at run time. The registry shows no install
-  script on any of them at the listed versions. The plan reads their sources for network calls
-  before the first install in a repo.
+  script on any of them at the listed versions. Read on 28.12.2026 in the pinned versions, by
+  searching the sources: `@axe-core/playwright`, `pixelmatch` and `pngjs` make no network calls.
+  `axe-core` has one request, for a stylesheet the page under test already links. Playwright 1.65.2
+  has one match for telemetry, analytics or `sendBeacon`, among the Firefox preferences that turn
+  Firefox's own reporting off.
 
 > Stress-tested 2026-12-01 (skill 963c211): 30 applied, 6 adapted, 2 decided by me.
