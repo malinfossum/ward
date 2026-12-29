@@ -41,7 +41,8 @@ test("the tarball holds dist, the README, the license and package.json, and noth
   );
 });
 
-test("package.json says MIT, ships dist only and has Playwright as its one peer", () => {
+test("package.json names me, says MIT, ships dist only and has Playwright as its one peer", () => {
+  assert.equal(pkg.author, "Malin Fossum <malinfossum.dev@proton.me>");
   assert.equal(pkg.license, "MIT");
   assert.deepEqual(pkg.files, ["dist"]);
   assert.deepEqual(pkg.peerDependencies, { "@playwright/test": ">=1.65.0 <2" });

@@ -2,6 +2,7 @@
   "name": "@malinfossum/ward-a11y",
   "version": "0.1.0",
   "description": "Accessibility checks for my web repos: one Playwright suite, a baseline file and three labels.",
+  "author": "Malin Fossum <malinfossum.dev@proton.me>",
   "license": "MIT",
   "type": "module",
   "repository": {
