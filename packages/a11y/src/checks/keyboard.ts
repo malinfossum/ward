@@ -1078,11 +1078,12 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     proven = true;
   };
   await fresh();
-  // first.before is the number of tab stops the group started with.
+  // first.before is the number of tab stops the group started with. The
+  // obscured read goes first: the compare may not get focus back to the stop.
   const first = await countedWalk(
     page,
     ctx.where,
-    [compareHook(ctx.where, changed), obscuredHook(ctx.where)],
+    [obscuredHook(ctx.where), compareHook(ctx.where, changed)],
     guard,
   );
   const { walk, findings } = first;

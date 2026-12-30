@@ -172,13 +172,15 @@ export async function auditDialog(
   }
   const opened = await openedDialog(page, before, timeout);
   if (opened === null) {
-    // One that opened where a screen reader cannot get to it.
+    // One that opened where a screen reader cannot get to it. With the
+    // attribute on itself it is a dialog that is there and still closed.
     const muted = await page.evaluate(
       ([old, css]) => {
-        const { rendered, selector, hostOf } = globalThis.__wardA11y;
+        const { rendered, shown, selector, hostOf } = globalThis.__wardA11y;
         const el = globalThis.__wardA11yRecorder
           .find(css)
-          .findLast((one) => !old.has(one) && rendered(one));
+          .filter((one) => !old.has(one) && rendered(one) && !shown(one))
+          .findLast((one) => !one.matches('[inert], [aria-hidden="true"]'));
         return el ? selector(hostOf(el)) : null;
       },
       [before, DIALOGS] as const,

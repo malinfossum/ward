@@ -915,3 +915,140 @@ test("a link in an image map is compared and not taken for hidden", async ({ pag
   expect(lines).toEqual([]);
   expect(found).toEqual(["focus/not-visible #north"]);
 });
+
+// Menus whose links take focus only once the menu shows, with the ids Tab
+// reaches in each. The delays keep the links hidden until the motion is ended.
+const MENU = ["top1", "s1", "s2", "s3", "top2"];
+const menuOf = (style: string, bar = ""): string => {
+  const link = (id: string): string => `<a id="${id}" href="#${id}">${id}</a>`;
+  return `<style>${style}</style><div class="wrap"><ul class="${bar}"><li>${link("top1")}<ul class="sub">${["s1", "s2", "s3"].map((id) => `<li>${link(id)}</li>`).join("")}</ul></li><li>${link("top2")}</li></ul></div>`;
+};
+for (const [name, html] of [
+  [
+    "in a wrapper that never shows itself",
+    menuOf(
+      ".wrap { visibility: hidden } .bar { visibility: visible } .sub { display: none } li:focus-within > .sub { display: block }",
+      "bar",
+    ),
+  ],
+  [
+    "that fades in, with a transition on every property of its links",
+    menuOf(
+      "a { transition: all 1s 1s } .sub { visibility: hidden; opacity: 0; transition: opacity 2s, visibility 2s } li:focus-within > .sub { visibility: visible; opacity: 1 }",
+    ),
+  ],
+  [
+    "that opens with an animation from hidden",
+    menuOf(
+      "@keyframes show { from { visibility: hidden; opacity: 0 } } .sub { display: none } li:focus-within > .sub { display: block; animation: show 2s }",
+    ),
+  ],
+] as const) {
+  for (const [how, hooks] of [
+    ["the compare", [compareHook("/fixture")]],
+    ["the obscured read alone", [obscuredHook("/fixture")]],
+  ] as const) {
+    test(`a submenu ${name} is walked to its end with ${how}`, async ({ page }) => {
+      await open(page, "/focus/not-visible/pass");
+      await page.evaluate(
+        (menu) => document.querySelector("main")?.insertAdjacentHTML("beforeend", menu),
+        html,
+      );
+      const targets: string[] = [];
+      const lines = await logged(async () => {
+        const { walk } = await walkPage(page, "/fixture", [...hooks]);
+        expect(walk.events).toEqual([]);
+        targets.push(...walk.stops.map((stop) => stop.target));
+      });
+      expect(targets.slice(-5)).toEqual(MENU.map((id) => `#${id}`));
+      expect(lines.filter((line) => line.includes("moved focus"))).toEqual([]);
+    });
+  }
+}
+
+test("links slotted into a menu that fades in from inside a shadow root are walked", async ({
+  page,
+}) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<my-menu><a id="top" slot="top" href="#top">Meny</a><a id="s1" href="#s1">En</a><a id="s2" href="#s2">To</a></my-menu><a id="after" href="#after">Etter</a>',
+      );
+    const root = document.querySelector("my-menu")?.attachShadow({ mode: "open" });
+    if (!root) return;
+    root.innerHTML =
+      '<style>.p { visibility: hidden; transition: visibility 1s 1s } .w:focus-within .p { visibility: visible }</style><div class="w"><slot name="top"></slot><div class="p"><slot></slot></div></div>';
+  });
+  const { walk } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(walk.stops.map((stop) => stop.target).slice(-4)).toEqual(["#top", "#s1", "#s2", "#after"]);
+});
+
+// Only an animation that keeps its box hidden is ended early.
+test("a notice that goes away by itself is still there for the walk", async ({ page }) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<style>@keyframes go { 99% { visibility: visible } to { visibility: hidden } } #notice { animation: go 60s forwards }</style><p id="notice"><a id="undo" href="#undo">Angre</a></p>',
+      );
+  });
+  const { walk } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
+  expect(walk.stops.at(-1)?.target).toBe("#undo");
+});
+
+test("a button the page disables on blur gets a log line and a changed page, not a pass", async ({
+  page,
+}) => {
+  await page.goto("/focus/not-visible/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<button id="once" type="button" style="outline: none">Send</button>',
+      );
+    // On window and before the helpers, so the guard does not stop it.
+    addEventListener(
+      "blur",
+      (event) => {
+        if (event.target instanceof HTMLButtonElement) event.target.disabled = true;
+      },
+      true,
+    );
+  });
+  await installPageHelpers(page);
+  let lost = 0;
+  const lines = await logged(async () => {
+    await walkPage(page, "/fixture", [compareHook("/fixture", () => lost++)]);
+  });
+  expect(lines.filter((line) => /#once was blurred/.test(line))).toHaveLength(1);
+  expect(lost).toBeGreaterThan(0);
+});
+
+test("what covers a stop is read before the compare can lose its focus", async ({ page }) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<button id="low" type="button" style="position: fixed; left: 0; bottom: 0; height: 60px; width: 200px; outline: none">Lagre</button><div id="bar" style="position: fixed; left: 0; right: 0; bottom: 0; height: 30px; background: rgb(0, 0, 0)"></div>',
+      );
+    // Disabled, it cannot take focus back after the compare.
+    const low = document.querySelector<HTMLButtonElement>("#low");
+    low?.addEventListener("blur", () => {
+      low.disabled = true;
+    });
+  });
+  const found: string[] = [];
+  await logged(async () => {
+    const all = await checkKeyboard(page, { ...ctx(), primary: false });
+    found.push(...all.map((one) => `${one.rule} ${one.target}`));
+  });
+  expect(found).toContain("focus/partly-obscured #low");
+});

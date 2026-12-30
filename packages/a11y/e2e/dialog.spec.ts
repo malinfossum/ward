@@ -136,6 +136,19 @@ test("a dialog that opens under aria-hidden is named as hidden from screen reade
   );
 });
 
+// Its own attribute is right while it is closed, so the message must not say to take it off.
+test("a drawer the action only puts on the page, still closed, is no dialog that opened", async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<button id="open" type="button" onclick="document.body.insertAdjacentHTML('beforeend', '<div id=drawer role=dialog aria-hidden=true>Hei</div>')">Filter</button>`,
+  );
+  await expect(auditDialog(page, ctx, press(page, button), soon)).rejects.toThrow(
+    /no dialog opened/,
+  );
+});
+
 // showModal() takes a dialog out of an ancestor's inert, and not out of its aria-hidden.
 test("a modal dialog in an inert parent counts as open", async ({ page }) => {
   await show(

@@ -137,9 +137,9 @@ const HELD = "__wardA11yHeld";
 
 // What hold() keeps for release().
 interface Held {
-  // Whether the element rendered while it had focus. An area in an image map
-  // never does.
-  rendered: boolean;
+  // The element and the boxes around it that rendered while it had focus. An
+  // area in an image map never does, nor does a wrapper that is itself hidden.
+  rendered: Set<Element>;
   // Set when the guarded blur took the element off the page.
   hidden?: boolean;
   el: Element | null;
@@ -181,7 +181,10 @@ function hold(key: string): Box | null {
     }
   };
   guard(true);
-  const rendered = el !== null && globalThis.__wardA11y.rendered(el);
+  const rendered = new Set<Element>();
+  for (let up = el; up; up = globalThis.__wardA11y.flatParent(up)) {
+    if (globalThis.__wardA11y.rendered(up)) rendered.add(up);
+  }
   Reflect.set(globalThis, key, { el, rendered, range, text, guard });
   if (!(el instanceof HTMLInputElement) || !globalThis.__wardA11y.takesText(el)) return null;
   if (el.value === "" || el.selectionStart !== null) return null;
@@ -231,7 +234,8 @@ async function takeBack(key: string): Promise<boolean> {
 // submenu that shows only under :focus-within.
 function hiddenByBlur(key: string): boolean {
   const held = Reflect.get(globalThis, key) as Held;
-  held.hidden = held.rendered && held.el !== null && !globalThis.__wardA11y.rendered(held.el);
+  const { el, rendered } = held;
+  held.hidden = el !== null && rendered.has(el) && !globalThis.__wardA11y.rendered(el);
   return held.hidden;
 }
 
@@ -253,11 +257,11 @@ function release(key: string): boolean {
     // What shows by a transition is not there to focus before it ends.
     finishMotion();
   };
-  // The outermost box that is hidden. display: contents has no box to show.
+  // The outermost box the blur hid.
   const outermost = (): Element | null => {
     let found: Element | null = null;
     for (let up = el; up; up = flatParent(up)) {
-      if (!rendered(up) && getComputedStyle(up).display !== "contents") found = up;
+      if (held.rendered.has(up) && !rendered(up)) found = up;
     }
     return found;
   };
@@ -330,7 +334,7 @@ async function pairOf(
       back = await page.evaluate(release, HELD);
     },
   );
-  return pair === "hidden" && !back ? "moved" : pair;
+  return back ? pair : "moved";
 }
 
 // How many pixels differ around the focused element between a capture with

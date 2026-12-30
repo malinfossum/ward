@@ -194,14 +194,19 @@ function pageHelpers(): PageHelpers {
     return true;
   }
 
+  // The document or root given and every open shadow root in it.
+  function rootsIn(from: Document | ShadowRoot = document): (Document | ShadowRoot)[] {
+    const inner = [...from.querySelectorAll("*")].flatMap((el) => el.shadowRoot ?? []);
+    return [from, ...inner.flatMap(rootsIn)];
+  }
+
   // Every scrolled box, in shadow roots too.
-  function scrolled(from: Document | ShadowRoot = document): Element[] {
-    return [...from.querySelectorAll("*")].flatMap((el) => [
-      ...(el !== document.scrollingElement && (el.scrollLeft !== 0 || el.scrollTop !== 0)
-        ? [el]
-        : []),
-      ...(el.shadowRoot ? scrolled(el.shadowRoot) : []),
-    ]);
+  function scrolled(): Element[] {
+    return rootsIn()
+      .flatMap((root) => [...root.querySelectorAll("*")])
+      .filter(
+        (el) => el !== document.scrollingElement && (el.scrollLeft !== 0 || el.scrollTop !== 0),
+      );
   }
 
   let scrolls = new Map<Element, [left: number, top: number]>();
@@ -1019,19 +1024,32 @@ function pageHelpers(): PageHelpers {
   // slides in is still off screen when the key's read runs. A capture ends
   // them too, and would show the link outside the clip around the old box.
   // One that never ends, is paused or follows the scroll is left alone. A
-  // transition that shows or hides a box ends anywhere on the page: a submenu
+  // transition that shows or hides a box ends anywhere on the page, shadow
+  // roots included, and so does an animation whose box is hidden now: a submenu
   // that fades in beside the focused link is not there for the next Tab before.
+  // An animation on a box that shows is left alone, since it may be a notice
+  // that goes away by itself.
   const SHOWS = ["visibility", "display", "content-visibility"];
+  function showsBox(motion: Animation): boolean {
+    if (motion instanceof CSSTransition) return SHOWS.includes(motion.transitionProperty);
+    const target = motion.effect instanceof KeyframeEffect ? motion.effect.target : null;
+    return motion instanceof CSSAnimation && target !== null && !rendered(target);
+  }
+  function endsByItself(motion: Animation): boolean {
+    const end = Number(motion.effect?.getComputedTiming().endTime);
+    if (motion.playState !== "running" || motion.playbackRate === 0) return false;
+    return motion.timeline === document.timeline && Number.isFinite(end);
+  }
   function finishMotion(): void {
-    const motions = document
-      .getAnimations()
-      .filter((one) => one instanceof CSSTransition && SHOWS.includes(one.transitionProperty));
-    for (let up = deepFocus(); up; up = flatParent(up)) motions.push(...up.getAnimations());
-    for (const motion of motions) {
-      const end = Number(motion.effect?.getComputedTiming().endTime);
-      if (motion.playState !== "running" || motion.playbackRate === 0) continue;
-      if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
-      motion.finish();
+    const roots = rootsIn();
+    // A menu that has faded in starts the transitions its links inherit, so
+    // it goes on until nothing runs. The cap is for motion that starts itself.
+    for (let round = 0; round < 10; round++) {
+      const motions = roots.flatMap((root) => root.getAnimations()).filter(showsBox);
+      for (let up = deepFocus(); up; up = flatParent(up)) motions.push(...up.getAnimations());
+      const running = motions.filter(endsByItself);
+      if (running.length === 0) return;
+      for (const motion of running) motion.finish();
     }
   }
 

@@ -34,11 +34,12 @@ const AS_WRITTEN = "WARD_A11Y_ROUTES_AS_WRITTEN";
 
 // Asks the preview once for a page in a folder. Astro's answers 404 to every
 // trailing slash with trailingSlash: "never", and serves /about as it is
-// written. A preview that does not answer at all fails each route by itself.
+// written. A preview that does not answer in time fails each route by itself.
 export async function askPreview(
   options: A11yOptions,
   build: string,
   origin: string,
+  patience = 10_000,
 ): Promise<void> {
   delete process.env[AS_WRITTEN];
   const address = Object.values(options.languages)
@@ -46,7 +47,8 @@ export async function askPreview(
     .filter((route) => !isNotFoundPage(route) && addressOf(route, build) !== route)
     .map((route) => addressOf(route, build))[0];
   if (address === undefined) return;
-  const response = await fetch(new URL(address, origin)).catch(() => undefined);
+  const signal = AbortSignal.timeout(patience);
+  const response = await fetch(new URL(address, origin), { signal }).catch(() => undefined);
   await response?.body?.cancel();
   if (response?.status === 404) process.env[AS_WRITTEN] = "true";
 }

@@ -134,3 +134,19 @@ test("a preview that answers 404 to a trailing slash is asked for routes as they
     cleanup(dir);
   }
 });
+
+test("a preview that never answers does not hold up the setup", async () => {
+  const dir = build(["index.html", "about/index.html"]);
+  const options = { build: dir, themes: ["dark"], languages: { nb: { routes: ["/about"] } } };
+  const server = createServer(() => {});
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    await askPreview(options, dir, origin, 50);
+    assert.equal(addressOf("/about", dir), "/about/");
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    cleanup(dir);
+  }
+});
