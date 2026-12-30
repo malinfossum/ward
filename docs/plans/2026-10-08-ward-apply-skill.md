@@ -2191,7 +2191,7 @@ BODY
 cd ~\.claude\loadout; git switch main; git pull --ff-only; .\install.ps1; .\verify.ps1
 ```
 
-Expected: `OK      hooks  pre-push gates on (global core.hooksPath -> C:/Users/Nugget/Documents/Development/GitHub/repos/loadout/.githooks)`, and `skill:ward` linked. From here every push from this machine runs the gate.
+Expected: `OK      hooks  pre-push gates on (global core.hooksPath -> C:/Users/me/Documents/Development/GitHub/repos/loadout/.githooks)`, and `skill:ward` linked. From here every push from this machine runs the gate.
 
 - [ ] **Step 2: Malin creates the two throwaway repos** (public, empty, no README): `malinfossum/ward-test-web` and `malinfossum/ward-test-dotnet`, in the browser or with her go for `gh repo create malinfossum/ward-test-web --public` and the same for `-dotnet`.
 
