@@ -68,3 +68,31 @@ test("an action that loads a new page is an error", async ({ page }) => {
   const load = () => page.goto("/dialog/escape/fail");
   await expect(auditDialog(page, ctx, load, soon)).rejects.toThrow(/opened a new page/);
 });
+
+for (const closed of ["inert", 'aria-hidden="true"']) {
+  test(`a dialog that stays rendered while closed counts as closed (${closed})`, async ({
+    page,
+  }) => {
+    await open(page, "/dialog/escape/pass");
+    await page.evaluate((state) => {
+      const [name = "", value = ""] = state.replaceAll('"', "").split("=");
+      document.body.innerHTML = `<main><h1>Side</h1><button id="open" type="button" style="min-height: 44px">Filter</button></main><div id="dialog" role="dialog" aria-modal="true" aria-label="Filter" ${state} style="transform: translateX(-100%)"><button id="close" type="button" style="min-height: 44px">Lukk</button></div>`;
+      const opener = document.querySelector<HTMLElement>("#open");
+      const box = document.querySelector<HTMLElement>("#dialog");
+      const button = document.querySelector<HTMLElement>("#close");
+      opener?.addEventListener("click", () => {
+        box?.removeAttribute(name);
+        if (box) box.style.transform = "none";
+        button?.focus();
+      });
+      box?.addEventListener("keydown", (event) => {
+        if (event.key === "Tab") event.preventDefault();
+        if (event.key !== "Escape") return;
+        box.setAttribute(name, value);
+        box.style.transform = "translateX(-100%)";
+        opener?.focus();
+      });
+    }, closed);
+    expect(names(await auditDialog(page, ctx, press(page, button), soon))).toEqual([]);
+  });
+}

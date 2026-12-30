@@ -102,7 +102,7 @@ An automated rule runs on every listed route. A partly automated one runs only i
 
 | Rule | Label | Status | What it asks for | Limits |
 | --- | --- | --- | --- | --- |
-| [`structure/main`](rules.md#structuremain) | house rule | automated | The page has a main landmark with content | |
+| [`structure/main`](rules.md#structuremain) | house rule | automated | The page has a main landmark with content | It cannot be listed in the baseline, since the other checks need a main. |
 | [`structure/lang`](rules.md#structurelang) | WCAG | automated | The page says which language it is in, and it is the right one | Read as the page loads. |
 | [`structure/title-empty`](rules.md#structuretitle-empty) | WCAG | automated | The page has a title | |
 | [`structure/title-duplicate`](rules.md#structuretitle-duplicate) | house rule | automated | No two routes share a title | |
@@ -120,13 +120,13 @@ An automated rule runs on every listed route. A partly automated one runs only i
 | [`layout/zoom-200`](rules.md#layoutzoom-200) | warning | automated | No content is cut off at 640 by 360, the size of 1280 by 720 at 200 % zoom | The size of the page at that zoom, not real zoom. |
 | [`layout/text-overlap`](rules.md#layouttext-overlap) | warning | automated | No two pieces of text overlap | |
 | [`keyboard/focus-dropped`](rules.md#keyboardfocus-dropped) | house rule | automated | Focus never falls back to the page in the middle of the walk | Focus in a shadow root is one stop on its host. |
-| [`keyboard/trap`](rules.md#keyboardtrap) | WCAG | automated | Keyboard focus never gets stuck | Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found. |
+| [`keyboard/trap`](rules.md#keyboardtrap) | WCAG | automated | Keyboard focus never gets stuck | Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found. The walk ends at a trap, so the stops after it are not checked. |
 | [`keyboard/positive-tabindex`](rules.md#keyboardpositive-tabindex) | house rule | automated | No tab stop has a tabindex above 0 | Focus in a shadow root is one stop on its host. |
 | [`keyboard/invisible-stop`](rules.md#keyboardinvisible-stop) | house rule | automated | Every tab stop renders a box | Focus in a shadow root is one stop on its host. |
 | [`keyboard/hidden-attribute`](rules.md#keyboardhidden-attribute) | house rule | automated | No tab stop sits under a hidden attribute that a display rule overrides | Focus in a shadow root is one stop on its host. |
 | [`keyboard/order`](rules.md#keyboardorder) | warning | automated | Tab order follows the order on screen | Focus in a shadow root is one stop on its host. Fixed and sticky stops are left out. |
 | [`keyboard/skip-link`](rules.md#keyboardskip-link) | house rule | automated | The skip link lands on its target | Focus in a shadow root is one stop on its host. A page without a skip link gets no finding. |
-| [`focus/not-visible`](rules.md#focusnot-visible) | WCAG | automated | Every tab stop shows that it has focus | The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass. |
+| [`focus/not-visible`](rules.md#focusnot-visible) | WCAG | automated | Every tab stop shows that it has focus | The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass. So can an element beside a video or a canvas that repaints by itself. An element that CSS hides when it loses focus is not judged, and the log says so. |
 | [`focus/faint`](rules.md#focusfaint) | house rule | automated | The focus indicator is large enough and close to its element | The contrast of the ring is not measured. |
 | [`focus/caret-only`](rules.md#focuscaret-only) | house rule | automated | A text field shows more than the caret when it has focus | |
 | [`focus/forced-colors`](rules.md#focusforced-colors) | house rule | automated | Focus stays visible in forced colors | Chromium's emulation, not a real Windows contrast theme. |

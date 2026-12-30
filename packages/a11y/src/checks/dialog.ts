@@ -62,7 +62,7 @@ const spotOf = (page: Page, dialog: JSHandle<Element>): Promise<Spot> =>
 
 const isOpen = (page: Page, dialog: JSHandle<Element>): Promise<boolean> =>
   page.evaluate(
-    ([box, css]) => box.isConnected && box.matches(css) && globalThis.__wardA11y.rendered(box),
+    ([box, css]) => box.isConnected && box.matches(css) && globalThis.__wardA11y.shown(box),
     [dialog, DIALOGS] as const,
   );
 
@@ -127,7 +127,7 @@ async function openedDialog(
         const recorder = globalThis.__wardA11yRecorder;
         const fresh = recorder
           .find(css)
-          .filter((el) => !old.has(el) && globalThis.__wardA11y.rendered(el));
+          .filter((el) => !old.has(el) && globalThis.__wardA11y.shown(el));
         const focus = recorder.focus();
         return fresh.findLast((el) => recorder.holds(el, focus)) ?? fresh.at(-1) ?? null;
       },
@@ -156,7 +156,7 @@ export async function auditDialog(
   const before = await page.evaluateHandle(
     (css) =>
       new Set(
-        globalThis.__wardA11yRecorder.find(css).filter((el) => globalThis.__wardA11y.rendered(el)),
+        globalThis.__wardA11yRecorder.find(css).filter((el) => globalThis.__wardA11y.shown(el)),
       ),
     DIALOGS,
   );

@@ -433,7 +433,8 @@ async function walkFrom(
 }
 
 // Walks from the top of the page, or from the focused element when an open
-// modal holds focus at load. Puts back the scroll position it found and leaves
+// modal holds focus at load. Puts back the scroll it found, the page's and every
+// box's, and leaves
 // no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
 // does not settle: the keyboard group settles once after its last pass. The
 // guard runs before the hooks at every stop, and before every element a jump
@@ -444,11 +445,14 @@ export async function walkPage(
   hooks: StopHook[] = [],
   guard?: StopHook,
 ): Promise<{ walk: Walk; findings: Finding[] }> {
-  const { x, y, rtl } = await page.evaluate(() => ({
-    x: scrollX,
-    y: scrollY,
-    rtl: getComputedStyle(document.documentElement).direction === "rtl",
-  }));
+  const { x, y, rtl } = await page.evaluate(() => {
+    globalThis.__wardA11y.holdScroll();
+    return {
+      x: scrollX,
+      y: scrollY,
+      rtl: getComputedStyle(document.documentElement).direction === "rtl",
+    };
+  });
   const walk: Walk = {
     stops: [],
     events: [],
@@ -462,6 +466,8 @@ export async function walkPage(
       await page.evaluate(
         ({ left, top }) => {
           (document.activeElement as HTMLElement | null)?.blur();
+          // A page that loaded again has no helpers, and nothing to put back.
+          globalThis.__wardA11y?.putScroll();
           scrollTo(left, top);
         },
         { left: x, top: y },

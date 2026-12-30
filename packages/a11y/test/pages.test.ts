@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { pagesInBuild, unlistedPages } from "../src/pages.ts";
+import { addressOf, pagesInBuild, strayTests, unlistedPages } from "../src/pages.ts";
 import { normalizeRoute, sameWhere } from "../src/paths.ts";
 import { cleanup, packageRoot } from "./helpers.ts";
 
@@ -61,4 +61,44 @@ test("a page no language lists is unlisted, whatever form its route is listed in
     languages: { nb: { routes: ["/", "/about/"] }, en: { routes: ["/en/about.html"] } },
   };
   assert.deepEqual(unlistedPages(["/", "/404", "/about", "/en/about"], options), ["/404"]);
+});
+
+test("a page in a folder of its own is asked for with a trailing slash", () => {
+  // vite preview answers /about with the front page when only about/index.html is there.
+  const dir = build([
+    "index.html",
+    "about/index.html",
+    "en/about.html",
+    "both.html",
+    "both/index.html",
+    "s\u00f8k/index.html",
+  ]);
+  try {
+    assert.equal(addressOf("/about", dir), "/about/");
+    assert.equal(addressOf("/about?a=1", dir), "/about/?a=1");
+    assert.equal(addressOf("/s\u00f8k", dir), "/s\u00f8k/");
+    assert.equal(addressOf("/s%C3%B8k", dir), "/s%C3%B8k/");
+    for (const same of ["/", "/about/", "/about/index.html", "/en/about", "/both", "/none", "/%"]) {
+      assert.equal(addressOf(same, dir), same);
+    }
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("a test file the config never runs is named, and a helper file is not", () => {
+  const dir = build([
+    "suite.spec.ts",
+    "a.spec.mjs",
+    "b.test.ts",
+    "deep/c.spec.tsx",
+    "d.test.cjs",
+    "help.ts",
+  ]);
+  try {
+    assert.deepEqual(strayTests(dir), ["b.test.ts", "d.test.cjs", "deep/c.spec.tsx"]);
+    assert.deepEqual(strayTests(join(dir, "none")), []);
+  } finally {
+    cleanup(dir);
+  }
 });

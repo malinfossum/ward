@@ -371,7 +371,7 @@ for (const [name, path, target] of [
     expect(stops).toEqual([target, "#after"]);
     expect(lost).toBe(1);
     expect(lines).toEqual([
-      `ward-a11y: on /fixture, the page moved focus when ${target} was blurred, so its focus style was not read.`,
+      `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, so its focus style was not read.`,
     ]);
   });
 }
@@ -398,7 +398,7 @@ test("a dialog that takes focus back gets no finding, one log line per stop and 
   expect(lines).toEqual(
     stops.map(
       (target) =>
-        `ward-a11y: on /fixture, the page moved focus when ${target} was blurred, so its focus style was not read.`,
+        `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, so its focus style was not read.`,
     ),
   );
 });
@@ -822,5 +822,47 @@ for (const [name, path, target] of [
     expect(await comparedAndCovered(page, `/focus/obscured/${path}`)).toEqual([
       ["focus/obscured", target],
     ]);
+  });
+}
+
+for (const [hide, show] of [
+  ["display: none", "display: block"],
+  ["visibility: hidden", "visibility: visible"],
+]) {
+  test(`a submenu that is there only while focus is in it is walked to its end (${hide})`, async ({
+    page,
+  }) => {
+    await open(page, "/focus/not-visible/pass");
+    await page.evaluate(
+      ([off, on]) => {
+        const item = (id: string): string => `<li><a id="${id}" href="#${id}">${id}</a></li>`;
+        document
+          .querySelector("main")
+          ?.insertAdjacentHTML(
+            "beforeend",
+            `<style>#menu ul { ${off} } #menu:focus-within ul { ${on} } #menu ul a { outline: none }</style><div id="menu"><a id="top" href="#top">Meny</a><ul>${["s1", "s2", "s3"].map(item).join("")}</ul></div><a id="after" href="#after">Etter</a>`,
+          );
+      },
+      [hide, show] as const,
+    );
+    const lines: string[] = [];
+    let lost = 0;
+    const log = console.log;
+    console.log = (line: string) => lines.push(line);
+    try {
+      const { walk } = await walkPage(page, "/fixture", [compareHook("/fixture", () => lost++)]);
+      expect(walk.stops.map((stop) => stop.target).slice(-5)).toEqual([
+        "#top",
+        "#s1",
+        "#s2",
+        "#s3",
+        "#after",
+      ]);
+    } finally {
+      console.log = log;
+    }
+    // Its look without focus cannot be seen, so the run says so.
+    expect(lines.filter((line) => /#s[123] .*was not read/.test(line))).toHaveLength(3);
+    expect(lost).toBe(3);
   });
 }

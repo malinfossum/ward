@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { errors, type Page, type TestInfo } from "@playwright/test";
 import { AXE_RULES } from "./axeRules.ts";
 import { checkAxe } from "./checks/axe.ts";
@@ -12,6 +12,7 @@ import { attachReport, compareWithBaseline, emptyReport } from "./compare.ts";
 import { isGuarded, type RecordAt, registerRecord } from "./guard.ts";
 import { contextDestroyed, installPageHelpers, pageState, readPage, stopsNow } from "./inpage.ts";
 import { getRunOptions, metaOf, readyAdvice, readyFor, storageFor } from "./options.ts";
+import { addressOf } from "./pages.ts";
 import { isNotFoundPage, normalizeRoute, routeOfUrl } from "./paths.ts";
 import { updateRecord, writeRecord } from "./records.ts";
 import { failureMessage } from "./report.ts";
@@ -356,8 +357,9 @@ async function checkRoute(
   // The storage and the animation recorder above are init scripts, so they
   // run again on every load. The route test loads the route here, and again
   // before every keyboard walk and after a group that changed the page.
+  const address = addressOf(route, resolve(configDir, options.build));
   const load = async (): Promise<number> => {
-    const response = await page.goto(route);
+    const response = await page.goto(address);
     const status = response?.status();
     if (status !== 200 && !(notFoundPage && status === 404)) {
       throw new Error(

@@ -282,3 +282,14 @@ test("an annotation counts scenarios apart from routes", () => {
     /2 findings on 1 route and in 1 scenario\./,
   );
 });
+
+test("an entry ready to paste holds no runner command and still parses to its target", () => {
+  const target = 'img[alt="##[error]x"]';
+  const message = failureMessage(
+    report({ failing: [finding("structure/one-h1", "/", target, "x")] }),
+    [],
+  );
+  assert.ok(!message.includes("##["));
+  const json = message.slice(message.lastIndexOf("fill in reason, issue and expires:") + 34);
+  assert.ok(json.includes("#\\u0023["));
+});

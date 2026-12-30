@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
 import { type A11yOptions, getRunOptions } from "./options.ts";
-import { missingBuild, pagesInBuild, unlistedPages } from "./pages.ts";
+import { missingBuild, pagesInBuild, strayTests, unlistedPages } from "./pages.ts";
 import { clearRecords, markRefused, readBaselineText } from "./records.ts";
 import { annotate } from "./report.ts";
 import { oneLine } from "./rules.ts";
@@ -40,6 +40,10 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 function setUp(config: FullConfig, options: A11yOptions, configDir: string): void {
   const build = resolve(configDir, options.build);
   const problems = buildProblems(options, existsSync(build) ? pagesInBuild(build) : null);
+
+  for (const file of strayTests(resolve(configDir, "e2e/a11y"))) {
+    problems.push(`e2e/a11y/${oneLine(file)} never runs. Name it *.spec.ts (or .js, .mts, .mjs).`);
+  }
 
   // The route tests only read the baseline, so a file with errors stops here.
   const baseline = checkBaseline(readBaselineText(configDir), utcDay(new Date()));

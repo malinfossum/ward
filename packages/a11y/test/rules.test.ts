@@ -136,3 +136,27 @@ test("focus/obscured is WCAG 2.4.11 and focus/partly-obscured a house rule, both
   assert.equal(canBaseline("focus/obscured"), true);
   assert.equal(canBaseline("focus/partly-obscured"), true);
 });
+
+test("oneLine leaves no command the runner reads inside a line", () => {
+  // The runner finds ##[ anywhere in a line, not only at its start.
+  assert.equal(oneLine("a ##[warning]x"), "a # #[warning]x");
+  assert.equal(oneLine("###[error]x"), "## #[error]x");
+});
+
+test("oneLine drops control characters, so none hides a command or reaches the terminal", () => {
+  // .NET trims these before it looks for ::, and JavaScript's trim does not.
+  for (const code of [0x85, 0x1c, 0x1d, 0x1e, 0x1f]) {
+    assert.equal(oneLine(`${String.fromCharCode(code)}::error::x`), ": :error::x");
+  }
+  assert.equal(oneLine("a\u001b[2Jb\u0007"), "a [2Jb");
+});
+
+test("oneLine takes a long run of spaces in linear time", () => {
+  const started = performance.now();
+  oneLine(`${"\u00a0".repeat(300_000)}x`);
+  assert.ok(performance.now() - started < 1000);
+});
+
+test("a missing main cannot be listed, since the route's other checks do not run without one", () => {
+  assert.equal(canBaseline("structure/main"), false);
+});

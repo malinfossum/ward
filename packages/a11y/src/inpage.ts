@@ -115,6 +115,12 @@ export interface PageHelpers {
   takesText(el: Element): boolean;
   selector(el: Element): string;
   rendered(el: Element): boolean;
+  // Rendered and open to a person: not under inert or aria-hidden="true".
+  shown(el: Element): boolean;
+  // Remembers how far every box is scrolled, the page itself left out, and
+  // puts it back.
+  holdScroll(): void;
+  putScroll(): void;
   visuallyHidden(el: Element): boolean;
   hostOf(el: Element): Element;
   outOfSight(el: Element): boolean;
@@ -173,6 +179,31 @@ function pageHelpers(): PageHelpers {
 
   function rendered(el: Element): boolean {
     return el.checkVisibility({ visibilityProperty: true });
+  }
+
+  function shown(el: Element): boolean {
+    return rendered(el) && el.closest('[inert], [aria-hidden="true"]') === null;
+  }
+
+  // Every scrolled box, in shadow roots too.
+  function scrolled(from: Document | ShadowRoot = document): Element[] {
+    return [...from.querySelectorAll("*")].flatMap((el) => [
+      ...(el !== document.scrollingElement && (el.scrollLeft !== 0 || el.scrollTop !== 0)
+        ? [el]
+        : []),
+      ...(el.shadowRoot ? scrolled(el.shadowRoot) : []),
+    ]);
+  }
+
+  let scrolls = new Map<Element, [left: number, top: number]>();
+  function holdScroll(): void {
+    scrolls = new Map(scrolled().map((el) => [el, [el.scrollLeft, el.scrollTop]]));
+  }
+  function putScroll(): void {
+    for (const el of new Set([...scrolled(), ...scrolls.keys()])) {
+      const [left, top] = scrolls.get(el) ?? [0, 0];
+      el.scrollTo({ left, top, behavior: "instant" });
+    }
   }
 
   // The .sr-only pattern, on the element or an ancestor: a box of at most
@@ -1195,6 +1226,9 @@ function pageHelpers(): PageHelpers {
     takesText,
     selector,
     rendered,
+    shown,
+    holdScroll,
+    putScroll,
     visuallyHidden,
     hostOf,
     outOfSight,

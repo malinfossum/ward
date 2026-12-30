@@ -137,6 +137,8 @@ const HELD = "__wardA11yHeld";
 
 // What hold() keeps for release().
 interface Held {
+  // Set when the guarded blur took the element off the page.
+  hidden?: boolean;
   el: Element | null;
   range: [number, number, "forward" | "backward" | "none"] | null;
   text: Range | null;
@@ -221,18 +223,40 @@ async function takeBack(key: string): Promise<boolean> {
   return back;
 }
 
+// Whether the blur itself took the element off the page, as CSS does with a
+// submenu that shows only under :focus-within.
+function hiddenByBlur(key: string): boolean {
+  const held = Reflect.get(globalThis, key) as Held;
+  held.hidden = held.el instanceof Element && !globalThis.__wardA11y.rendered(held.el);
+  return held.hidden;
+}
+
 // Gives the element its focus back without scrolling, and its selection, with
-// the event guard on, and takes the guard off again. el.focus() after
+// the event guard on, and takes the guard off again. An element the blur hid
+// takes no focus until something near it has it: the nearest one that can is
+// focused first, which brings the submenu back. el.focus() after
 // keyboard use matches :focus-visible again, inside a shadow root too.
 function release(key: string): void {
   const held = Reflect.get(globalThis, key) as Held | undefined;
   Reflect.deleteProperty(globalThis, key);
   if (!held) return;
-  const { el, range, text, guard } = held;
+  const { el, range, text, guard, hidden } = held;
   // Adding a listener that is already there does nothing.
   guard(true);
   try {
-    if (el instanceof HTMLElement || el instanceof SVGElement) el.focus({ preventScroll: true });
+    if (el instanceof HTMLElement || el instanceof SVGElement) {
+      el.focus({ preventScroll: true });
+      const near = "a[href], button, input, select, textarea, summary, [tabindex]";
+      let up = hidden ? el.parentElement : null;
+      while (up && globalThis.__wardA11y.deepFocus() !== el) {
+        const helper = [...up.querySelectorAll<HTMLElement>(near)].find(
+          (one) => globalThis.__wardA11y.rendered(one) && !one.matches(":disabled"),
+        );
+        helper?.focus({ preventScroll: true });
+        el.focus({ preventScroll: true });
+        up = up.parentElement;
+      }
+    }
     if (range && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
       el.setSelectionRange(...range);
     }
@@ -249,7 +273,8 @@ function release(key: string): void {
 // Guarded, the pair is focused then blurred, and the page's handlers see none
 // of it. Unguarded, they run, and the blurred capture comes first, so what
 // they draw on blur is in both captures and counts as no focus style. Null
-// when an unguarded pair is no evidence because the page moved focus. The
+// when a guarded pair is no evidence because the blur hid the element, and when
+// an unguarded one is none because the page moved focus. The
 // element gets its focus and its selection back afterwards, also when a
 // capture threw.
 async function pairOf(
@@ -263,7 +288,9 @@ async function pairOf(
       if (guarded) {
         const focused = await capture(page, clip);
         await page.evaluate(blurHeld, HELD);
-        return { focused, blurred: await capture(page, clip), content };
+        const blurred = await capture(page, clip);
+        if (await page.evaluate(hiddenByBlur, HELD)) return null;
+        return { focused, blurred, content };
       }
       await page.evaluate(letThrough, HELD);
       const blurred = await capture(page, clip);
@@ -317,7 +344,8 @@ async function readStyle(
   box: Box,
   holes: readonly Hole[],
 ): Promise<{ count: number; margin: number } | null> {
-  const near = await changedPixels(page, box, MARGIN, holes);
+  const near = await countAround(page, true, box, MARGIN, holes);
+  if (near === null) return null;
   if (near >= CHANGED_MIN) return { count: near, margin: MARGIN };
   const count = await countAround(page, false, box, WIDE_MARGIN, holes);
   return count === null ? null : { count, margin: WIDE_MARGIN };
@@ -339,7 +367,7 @@ async function viewportChanged(page: Page): Promise<boolean | null> {
 function lost(where: string, target: string, onLost: () => void): Finding[] {
   console.log(
     oneLine(
-      `ward-a11y: on ${where}, the page moved focus when ${target} was blurred, so its focus style was not read.`,
+      `ward-a11y: on ${where}, the page moved focus or hid the element when ${target} was blurred, so its focus style was not read.`,
     ),
   );
   onLost();

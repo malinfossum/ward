@@ -74,7 +74,8 @@ export function failureMessage(report: RouteReport, multi: BaselineEntry[]): str
     lines.push(
       "",
       "To accept a finding for now, paste its entry into a11y-baseline.json and fill in reason, issue and expires:",
-      pasteReady(report.failing),
+      // ##[ is a runner command anywhere in a line, and \u0023 is # in JSON.
+      pasteReady(report.failing).replaceAll("##[", "#\\u0023["),
     );
   }
   return lines.join("\n");

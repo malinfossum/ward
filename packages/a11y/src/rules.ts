@@ -216,6 +216,9 @@ export function canBaseline(rule: string): boolean {
   if (!Object.hasOwn(RULES, rule)) return false;
   // Read through RuleDef, so the label is the wide type and not the union of
   // the labels RULES happens to hold.
+  // Without a main the route's other checks do not run, so an entry for it would
+  // hide every other defect on the route.
+  if (rule === "structure/main") return false;
   const def: RuleDef = RULES[rule as RuleId];
   return def.label !== "warning";
 }
@@ -224,9 +227,16 @@ export const plural = (count: number, word: string): string =>
   `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // Text from the page under test, or from a file a pull request controls, goes
-// to the terminal on one line: a line that starts with :: is a workflow command.
+// to the terminal on one line: a line that starts with :: is a workflow command,
+// and so is ##[ anywhere in one. Control characters go too: some are whitespace
+// to the runner and not to JavaScript, and an escape sequence drives a terminal.
+// Split and trimmed piece by piece, so a long run of spaces costs linear time.
 export function oneLine(text: string): string {
-  const flat = text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trimStart();
+  const pieces = text.split(/[\p{Cc}\u2028\u2029]+/u).map((piece) => piece.trim());
+  const flat = pieces
+    .filter((piece) => piece !== "")
+    .join(" ")
+    .replaceAll("##[", "# #[");
   // The runner trims leading whitespace before it looks for ::, so text that
   // starts with it is split here, whatever indent a caller adds.
   return flat.startsWith("::") ? `: :${flat.slice(2)}` : flat;
