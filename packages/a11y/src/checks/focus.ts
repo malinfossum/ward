@@ -240,15 +240,16 @@ function hiddenByBlur(key: string): boolean {
 }
 
 // Gives the element its focus back without scrolling, and its selection, with
-// the event guard on, and takes the guard off again. False when it did not
-// take focus. An element the blur hid takes none until its menu shows again,
+// the event guard on, and takes the guard off again. Says whether it took
+// focus: refused is an element that is as it was and takes none from a script,
+// such as the host of a closed shadow root. An element the blur hid takes none until its menu shows again,
 // so the menus open from the outermost one in, each by focus on the control
 // before it. el.focus() after keyboard use matches :focus-visible again,
 // inside a shadow root too.
-function release(key: string): boolean {
+function release(key: string): "back" | "refused" | "moved" {
   const held = Reflect.get(globalThis, key) as Held | undefined;
   Reflect.deleteProperty(globalThis, key);
-  if (!held) return true;
+  if (!held) return "back";
   const { rendered, flatParent, deepFocus, finishMotion } = globalThis.__wardA11y;
   const { el, range, text, guard, hidden } = held;
   const near = ":is(a[href], button, input, select, textarea, summary, [tabindex]):not(:disabled)";
@@ -294,12 +295,15 @@ function release(key: string): boolean {
   } finally {
     guard(false);
   }
-  return deepFocus() === el;
+  const now = deepFocus();
+  if (now === el) return "back";
+  const asItWas = el !== null && rendered(el) && !el.matches(":disabled");
+  return asItWas && (now === null || now === document.body) ? "refused" : "moved";
 }
 
 // Why a pair is no evidence. hidden: the blur hid the element, as CSS does
 // with a submenu, and the page is as it was. moved: the page moved focus, or
-// the element could not get it back.
+// changed the element so that it could not get it back.
 type Lost = "hidden" | "moved";
 
 // The focused capture and the blurred one, and the content box hold() found.
@@ -307,14 +311,14 @@ type Lost = "hidden" | "moved";
 // of it. Unguarded, they run, and the blurred capture comes first, so what
 // they draw on blur is in both captures and counts as no focus style. The
 // element gets its focus and its selection back afterwards, also when a
-// capture threw.
+// capture threw. A pair stays evidence when the element refuses its focus.
 async function pairOf(
   page: Page,
   guarded: boolean,
   clip?: Box,
 ): Promise<{ focused: Pixels; blurred: Pixels; content: Box | null } | Lost> {
   const content = await page.evaluate(hold, HELD);
-  let back = true;
+  let back: ReturnType<typeof release> = "back";
   const pair = await restoreAfter(
     async () => {
       if (guarded) {
@@ -333,7 +337,8 @@ async function pairOf(
       back = await page.evaluate(release, HELD);
     },
   );
-  return back ? pair : "moved";
+  if (back === "back" || (back === "refused" && typeof pair !== "string")) return pair;
+  return "moved";
 }
 
 // How many pixels differ around the focused element between a capture with
@@ -361,17 +366,22 @@ export async function countAround(
 // at MARGIN, and a count of CHANGED_MIN or more passes the stop with none of
 // the page's handlers run. Under it, the second read lets them run, so a ring
 // a script adds on focus and removes on blur is seen, and its count, at
-// WIDE_MARGIN, decides.
+// WIDE_MARGIN, decides. An element that refused its focus back has no second
+// read, so its first decides, and again is false.
 async function readStyle(
   page: Page,
   box: Box,
   holes: readonly Hole[],
-): Promise<{ count: number; margin: number } | Lost> {
+): Promise<{ count: number; margin: number; again: boolean } | Lost> {
   const near = await countAround(page, true, box, MARGIN, holes);
   if (typeof near === "string") return near;
-  if (near >= CHANGED_MIN) return { count: near, margin: MARGIN };
+  const again = await page.evaluate(() => {
+    const el = globalThis.__wardA11y.deepFocus();
+    return el !== null && el !== document.body;
+  });
+  if (near >= CHANGED_MIN || !again) return { count: near, margin: MARGIN, again };
   const count = await countAround(page, false, box, WIDE_MARGIN, holes);
-  return typeof count === "string" ? count : { count, margin: WIDE_MARGIN };
+  return typeof count === "string" ? count : { count, margin: WIDE_MARGIN, again };
 }
 
 // Whether any pixel of the viewport differs between a capture with focus and
@@ -389,7 +399,7 @@ function lost(where: string, target: string, why: Lost, onLost: () => void): Fin
   const what =
     why === "hidden"
       ? `${target} is hidden while focus is elsewhere`
-      : `the page moved focus or hid the element when ${target} was blurred`;
+      : `the page moved focus or hid the element when ${target} was blurred, or it could not take focus back`;
   console.log(oneLine(`ward-a11y: on ${where}, ${what}, so its focus style was not read.`));
   if (why === "moved") onLost();
   return [];
@@ -447,7 +457,7 @@ export function compareHook(where: string, onLost: () => void = () => {}): StopH
     if (at === null) return [];
     const read = await readStyle(page, at.box, at.holes);
     if (typeof read === "string") return lost(where, stop.target, read, onLost);
-    const { count, margin } = read;
+    const { count, margin, again } = read;
     if (count >= CHANGED_MIN) return [];
     const flagged = (rule: RuleId, message: string): Finding[] => [
       finding(rule, where, stop.target, message),
@@ -465,7 +475,7 @@ export function compareHook(where: string, onLost: () => void = () => {}): StopH
         `When this ${stop.role} takes focus, ${nearby(count, margin)} outside ${by}, which is fixed or sticky and covers part of it, so its focus indicator is too faint, too far away or under ${by}. Use an outline of at least 2 px in a color that stands out, close to the element, and keep ${by} clear of focus.`,
       );
     }
-    const changed = await viewportChanged(page);
+    const changed = again ? await viewportChanged(page) : count > 0;
     if (typeof changed === "string") return lost(where, stop.target, changed, onLost);
     if (changed) {
       return flagged(

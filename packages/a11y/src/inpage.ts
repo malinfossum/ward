@@ -1027,15 +1027,31 @@ function pageHelpers(): PageHelpers {
   // them too, and would show the link outside the clip around the old box.
   // One that never ends, is paused or follows the scroll is left alone. A
   // transition that shows or hides a box ends anywhere on the page, shadow
-  // roots included, and so does an animation whose box is hidden now: a submenu
-  // that fades in beside the focused link is not there for the next Tab before.
-  // An animation on a box that shows is left alone, since it may be a notice
-  // that goes away by itself.
+  // roots included, and so does a CSS animation whose box is hidden now and
+  // shows at its end: a submenu that fades in beside the focused link is not
+  // there for the next Tab before. Any other animation is left alone, since it
+  // may be a notice that goes away by itself or a toast that shows later.
   const SHOWS = ["visibility", "display", "content-visibility"];
   function showsBox(motion: Animation): boolean {
     if (motion instanceof CSSTransition) return SHOWS.includes(motion.transitionProperty);
-    const target = motion.effect instanceof KeyframeEffect ? motion.effect.target : null;
-    return motion instanceof CSSAnimation && target !== null && !rendered(target);
+    if (!(motion instanceof CSSAnimation && motion.effect instanceof KeyframeEffect)) return false;
+    const { target } = motion.effect;
+    return target !== null && !rendered(target) && endsShown(motion.effect);
+  }
+  // Read off the keyframes, since ending it to see would fire animationend. One
+  // that has not started and does not fill has its box hidden by its own style,
+  // which is back at the end. One that runs backwards is not judged.
+  function endsShown(effect: KeyframeEffect): boolean {
+    const { direction, fill, progress } = effect.getComputedTiming();
+    if (direction !== "normal") return false;
+    if (progress === null && fill !== "forwards") return false;
+    const last = effect.getKeyframes().filter((frame) => frame.computedOffset === 1);
+    return !last.some(
+      (frame) =>
+        frame.visibility === "hidden" ||
+        frame.visibility === "collapse" ||
+        frame.display === "none",
+    );
   }
   function endsByItself(motion: Animation): boolean {
     const end = Number(motion.effect?.getComputedTiming().endTime);
@@ -1213,7 +1229,8 @@ function pageHelpers(): PageHelpers {
   // finds (stress test B1). Content that ignores the pointer (pointer-events:
   // none) and content inside a closed shadow root are not seen: known limits.
   function coverOf(): Cover {
-    // The compare gave the element its focus back, so a slide starts again.
+    // A hook before this one may have taken focus and given it back, and then a
+    // slide starts again.
     finishMotion();
     const none: Cover = { covered: 0, opaque: false, by: "", areas: [] };
     const el = deepFocus();

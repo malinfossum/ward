@@ -46,9 +46,16 @@ export async function askPreview(
     .flatMap(({ routes }) => routes)
     .find((one) => !isNotFoundPage(one) && addressOf(one, build) !== one);
   if (route === undefined) return;
-  const url = new URL(addressOf(route, build), origin);
+  const address = addressOf(route, build);
   const signal = AbortSignal.timeout(patience);
-  const response = await fetch(url, { signal }).catch(() => undefined);
+  const response = await fetch(new URL(address, origin), { signal }).catch(() => undefined);
+  if (!response && signal.aborted) {
+    console.log(
+      oneLine(
+        `ward-a11y: the preview did not answer ${address} within ${patience / 1000} s. If it serves pages without a trailing slash only, the routes in a folder will fail with 404.`,
+      ),
+    );
+  }
   await response?.body?.cancel();
   if (response?.status === 404) process.env[AS_WRITTEN] = "true";
 }

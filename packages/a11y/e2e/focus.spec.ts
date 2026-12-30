@@ -375,7 +375,7 @@ for (const [name, path, target] of [
     expect(stops).toEqual([target, "#after"]);
     expect(lost).toBe(1);
     expect(lines).toEqual([
-      `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, so its focus style was not read.`,
+      `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, or it could not take focus back, so its focus style was not read.`,
     ]);
   });
 }
@@ -402,7 +402,7 @@ test("a dialog that takes focus back gets no finding, one log line per stop and 
   expect(lines).toEqual(
     stops.map(
       (target) =>
-        `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, so its focus style was not read.`,
+        `ward-a11y: on /fixture, the page moved focus or hid the element when ${target} was blurred, or it could not take focus back, so its focus style was not read.`,
     ),
   );
 });
@@ -974,6 +974,64 @@ test("a notice that goes away by itself is still there for the walk", async ({ p
   const { walk } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
   expect(walk.stops.at(-1)?.target).toBe("#undo");
 });
+
+// Ended early, it would be over before it ever shows.
+for (const [name, css] of [
+  [
+    "ends hidden",
+    "@keyframes toast { 0%, 100% { visibility: hidden } 5%, 95% { visibility: visible } } #toast { animation: toast 20s 0.2s both }",
+  ],
+  [
+    "is hidden but for its animation",
+    "@keyframes toast { from, to { visibility: visible } } #toast { visibility: hidden; animation: toast 20s 1s }",
+  ],
+] as const) {
+  test(`a toast that shows later and ${name} is still there for the walk`, async ({ page }) => {
+    await open(page, "/focus/not-visible/pass");
+    await addToMain(page, `<style>${css}</style><p id="toast">${link("undo")}</p>`);
+    const { walk } = await walkPage(page, "/fixture", [
+      async (_, stop) => {
+        // Focus inside it ends its animation, so only the stops before it wait.
+        if (stop.target !== "#undo") {
+          await page.locator("#undo").waitFor({ state: "visible", timeout: 5_000 });
+        }
+        return [];
+      },
+      obscuredHook("/fixture"),
+    ]);
+    expect(walk.stops.at(-1)?.target).toBe("#undo");
+  });
+}
+
+// Its host cannot take focus back from a script. The first read has both
+// captures by then, and the page is as it was.
+for (const [name, style, rules] of [
+  ["no focus style", "outline: none", ["focus/not-visible #closed"]],
+  ["a ring", "", []],
+] as const) {
+  test(`a component with a closed shadow root and ${name} is judged by the first read`, async ({
+    page,
+  }) => {
+    await open(page, "/focus/not-visible/pass");
+    await addToMain(page, `<my-closed id="closed"></my-closed>${link("after")}`);
+    await page.evaluate((css) => {
+      const root = document.querySelector("#closed")?.attachShadow({ mode: "closed" });
+      if (root) root.innerHTML = `<button type="button" style="${css}">Lagre</button>`;
+    }, style);
+    const found: string[] = [];
+    let lost = 0;
+    const lines = await logged(async () => {
+      const { walk, findings } = await walkPage(page, "/fixture", [
+        compareHook("/fixture", () => lost++),
+      ]);
+      expect(walk.stops.map((stop) => stop.target).slice(-2)).toEqual(["#closed", "#after"]);
+      found.push(...findings.map((one) => `${one.rule} ${one.target}`));
+    });
+    expect(found).toEqual(rules);
+    expect(lines).toEqual([]);
+    expect(lost).toBe(0);
+  });
+}
 
 test("a button the page disables on blur gets a log line and a changed page, not a pass", async ({
   page,

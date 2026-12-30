@@ -135,15 +135,24 @@ test("a preview that answers 404 to a trailing slash is asked for routes as they
   }
 });
 
-test("a preview that never answers does not hold up the setup", async () => {
+test("a preview that never answers does not hold up the setup, and the log says so", async (t) => {
   const dir = build(["index.html", "about/index.html"]);
   const options = { build: dir, themes: ["dark"], languages: { nb: { routes: ["/about"] } } };
   const server = createServer(() => {});
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
+    const log = t.mock.method(console, "log", () => {});
     await askPreview(options, dir, origin, 50);
     assert.equal(addressOf("/about", dir), "/about/");
+    assert.deepEqual(
+      log.mock.calls.map((call) => call.arguments),
+      [
+        [
+          "ward-a11y: the preview did not answer /about/ within 0.05 s. If it serves pages without a trailing slash only, the routes in a folder will fail with 404.",
+        ],
+      ],
+    );
   } finally {
     server.closeAllConnections();
     server.close();
