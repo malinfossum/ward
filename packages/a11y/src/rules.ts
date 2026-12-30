@@ -214,11 +214,11 @@ export function canBaseline(rule: string): boolean {
   // neither can.
   if (rule.startsWith("axe/")) return AXE_RULES.includes(rule.slice("axe/".length));
   if (!Object.hasOwn(RULES, rule)) return false;
-  // Read through RuleDef, so the label is the wide type and not the union of
-  // the labels RULES happens to hold.
   // Without a main the route's other checks do not run, so an entry for it would
   // hide every other defect on the route.
   if (rule === "structure/main") return false;
+  // Read through RuleDef, so the label is the wide type and not the union of
+  // the labels RULES happens to hold.
   const def: RuleDef = RULES[rule as RuleId];
   return def.label !== "warning";
 }

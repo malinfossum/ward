@@ -122,18 +122,12 @@ function startedAnimations(instant: number): Started[] {
 // reduced-motion reset (every duration 0.01ms) an animation or a transition
 // that is still in its delay already plays, and it will only jump.
 function runningAnimations({ limit, instant }: { limit: number; instant: number }): Running[] {
-  const { selector, outOfSight, hostOf } = globalThis.__wardA11y;
+  const { selector, outOfSight, hostOf, rootsIn } = globalThis.__wardA11y;
   // document.getAnimations() leaves out every shadow root, so each open root
   // is asked on its own. Closed roots are not seen.
-  const roots: (Document | ShadowRoot)[] = [document];
-  for (let index = 0; index < roots.length; index++) {
-    for (const el of roots[index]?.querySelectorAll("*") ?? []) {
-      if (el.shadowRoot) roots.push(el.shadowRoot);
-    }
-  }
   const seen = new Set<Animation>();
   const out: Running[] = [];
-  for (const root of roots) {
+  for (const root of rootsIn()) {
     for (const animation of root.getAnimations()) {
       if (seen.has(animation) || animation.playState !== "running") continue;
       seen.add(animation);

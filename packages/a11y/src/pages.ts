@@ -42,13 +42,13 @@ export async function askPreview(
   patience = 10_000,
 ): Promise<void> {
   delete process.env[AS_WRITTEN];
-  const address = Object.values(options.languages)
+  const route = Object.values(options.languages)
     .flatMap(({ routes }) => routes)
-    .filter((route) => !isNotFoundPage(route) && addressOf(route, build) !== route)
-    .map((route) => addressOf(route, build))[0];
-  if (address === undefined) return;
+    .find((one) => !isNotFoundPage(one) && addressOf(one, build) !== one);
+  if (route === undefined) return;
+  const url = new URL(addressOf(route, build), origin);
   const signal = AbortSignal.timeout(patience);
-  const response = await fetch(new URL(address, origin), { signal }).catch(() => undefined);
+  const response = await fetch(url, { signal }).catch(() => undefined);
   await response?.body?.cancel();
   if (response?.status === 404) process.env[AS_WRITTEN] = "true";
 }

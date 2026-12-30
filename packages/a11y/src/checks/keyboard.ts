@@ -434,11 +434,10 @@ async function walkFrom(
 
 // Walks from the top of the page, or from the focused element when an open
 // modal holds focus at load. Puts back the scroll it found, the page's and every
-// box's, and leaves
-// no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
-// does not settle: the keyboard group settles once after its last pass. The
-// guard runs before the hooks at every stop, and before every element a jump
-// tries.
+// box's, and leaves no element focused. Throws suite/walk-limit after WALK_LIMIT
+// presses. It does not settle: the keyboard group settles once after its last
+// pass. The guard runs before the hooks at every stop, and before every element
+// a jump tries.
 export async function walkPage(
   page: Page,
   where: string,

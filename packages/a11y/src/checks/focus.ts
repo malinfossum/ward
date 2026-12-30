@@ -251,7 +251,7 @@ function release(key: string): boolean {
   if (!held) return true;
   const { rendered, flatParent, deepFocus, finishMotion } = globalThis.__wardA11y;
   const { el, range, text, guard, hidden } = held;
-  const near = "a[href], button, input, select, textarea, summary, [tabindex]";
+  const near = ":is(a[href], button, input, select, textarea, summary, [tabindex]):not(:disabled)";
   const focus = (one: Element | undefined): void => {
     if (one instanceof HTMLElement || one instanceof SVGElement) one.focus({ preventScroll: true });
     // What shows by a transition is not there to focus before it ends.
@@ -275,8 +275,7 @@ function release(key: string): boolean {
       tried.add(box);
       for (let up = flatParent(box); up && !rendered(box); up = flatParent(up)) {
         const beside = [up, ...up.querySelectorAll(near)].filter(
-          (one) =>
-            one.matches(near) && !box?.contains(one) && rendered(one) && !one.matches(":disabled"),
+          (one) => one.matches(near) && !box?.contains(one) && rendered(one),
         );
         const before = (one: Element): boolean =>
           (one.compareDocumentPosition(box as Element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
@@ -407,7 +406,7 @@ function nearby(count: number, margin: number): string {
 export const SAMPLES = 9;
 
 // What fixed or sticky content covers of the stop now. Null when it no longer
-// has focus: a hook before this one could not give it back.
+// has focus: the page moved it, or a hook before this one could not give it back.
 export async function coverNow(page: Page, stop: Stop): Promise<Cover | null> {
   return page.evaluate((id) => {
     const { byId, coverOf } = globalThis.__wardA11y;

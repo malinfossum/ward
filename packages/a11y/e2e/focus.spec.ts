@@ -41,16 +41,20 @@ async function compared(page: Page): Promise<string[]> {
   return findings.map((found: Finding) => `${found.rule} ${found.target}`);
 }
 
+// Adds markup at the end of main.
+const addToMain = (page: Page, html: string): Promise<void> =>
+  page.evaluate((markup) => {
+    document.querySelector("main")?.insertAdjacentHTML("beforeend", markup);
+  }, html);
+
+const link = (id: string): string => `<a id="${id}" href="#${id}">${id}</a>`;
+
 // A textarea and a contenteditable with no focus style, at the end of main.
 async function addTextAreas(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
-      );
-  });
+  await addToMain(
+    page,
+    '<p><textarea id="note" aria-label="Notat" style="outline: none">Tekst</textarea></p><div id="draft" contenteditable="true" role="textbox" aria-label="Utkast" style="outline: none">Utkast</div>',
+  );
 }
 
 const RULES_HERE = [
@@ -833,23 +837,13 @@ for (const [hide, show] of [
     page,
   }) => {
     await open(page, "/focus/not-visible/pass");
-    await page.evaluate(
-      ([off, on]) => {
-        const item = (id: string): string => `<li><a id="${id}" href="#${id}">${id}</a></li>`;
-        document
-          .querySelector("main")
-          ?.insertAdjacentHTML(
-            "beforeend",
-            `<style>#menu ul { ${off} } #menu:focus-within ul { ${on} } #menu ul a { outline: none }</style><div id="menu"><a id="top" href="#top">Meny</a><ul>${["s1", "s2", "s3"].map(item).join("")}</ul></div><a id="after" href="#after">Etter</a>`,
-          );
-      },
-      [hide, show] as const,
+    const items = ["s1", "s2", "s3"].map((id) => `<li>${link(id)}</li>`).join("");
+    await addToMain(
+      page,
+      `<style>#menu ul { ${hide} } #menu:focus-within ul { ${show} } #menu ul a { outline: none }</style><div id="menu">${link("top")}<ul>${items}</ul></div>${link("after")}`,
     );
-    const lines: string[] = [];
     let lost = 0;
-    const log = console.log;
-    console.log = (line: string) => lines.push(line);
-    try {
+    const lines = await logged(async () => {
       const { walk } = await walkPage(page, "/fixture", [compareHook("/fixture", () => lost++)]);
       expect(walk.stops.map((stop) => stop.target).slice(-5)).toEqual([
         "#top",
@@ -858,9 +852,7 @@ for (const [hide, show] of [
         "#s3",
         "#after",
       ]);
-    } finally {
-      console.log = log;
-    }
+    });
     // Its look without focus cannot be seen, so the run says so. The page is as it was.
     expect(lines.filter((line) => /#s[123] is hidden .*was not read/.test(line))).toHaveLength(3);
     expect(lost).toBe(0);
@@ -877,15 +869,10 @@ for (const [name, css] of [
 ] as const) {
   test(`a menu in a menu is walked to its end (${name})`, async ({ page }) => {
     await open(page, "/focus/not-visible/pass");
-    await page.evaluate((style) => {
-      const link = (id: string): string => `<a id="${id}" href="#${id}">${id}</a>`;
-      document
-        .querySelector("main")
-        ?.insertAdjacentHTML(
-          "beforeend",
-          `<style>${style}</style><ul><li>${link("top1")}<ul class="sub"><li>${link("s1")}<ul class="sub"><li>${link("n1")}</li><li>${link("n2")}</li></ul></li><li>${link("s2")}</li></ul></li><li>${link("top2")}</li></ul>`,
-        );
-    }, css);
+    await addToMain(
+      page,
+      `<style>${css}</style><ul><li>${link("top1")}<ul class="sub"><li>${link("s1")}<ul class="sub"><li>${link("n1")}</li><li>${link("n2")}</li></ul></li><li>${link("s2")}</li></ul></li><li>${link("top2")}</li></ul>`,
+    );
     const targets: string[] = [];
     await logged(async () => {
       const { walk } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
@@ -899,14 +886,10 @@ for (const [name, css] of [
 // An area renders no box of its own, with focus or without.
 test("a link in an image map is compared and not taken for hidden", async ({ page }) => {
   await open(page, "/focus/not-visible/pass");
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<style>area { outline: none }</style><img alt="Kart" usemap="#kart" width="200" height="100" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><map name="kart"><area id="north" alt="Nord" href="#north" shape="rect" coords="0,0,100,50"></map>',
-      );
-  });
+  await addToMain(
+    page,
+    '<style>area { outline: none }</style><img alt="Kart" usemap="#kart" width="200" height="100" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><map name="kart"><area id="north" alt="Nord" href="#north" shape="rect" coords="0,0,100,50"></map>',
+  );
   const found: string[] = [];
   const lines = await logged(async () => {
     const { findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
@@ -919,10 +902,8 @@ test("a link in an image map is compared and not taken for hidden", async ({ pag
 // Menus whose links take focus only once the menu shows, with the ids Tab
 // reaches in each. The delays keep the links hidden until the motion is ended.
 const MENU = ["top1", "s1", "s2", "s3", "top2"];
-const menuOf = (style: string, bar = ""): string => {
-  const link = (id: string): string => `<a id="${id}" href="#${id}">${id}</a>`;
-  return `<style>${style}</style><div class="wrap"><ul class="${bar}"><li>${link("top1")}<ul class="sub">${["s1", "s2", "s3"].map((id) => `<li>${link(id)}</li>`).join("")}</ul></li><li>${link("top2")}</li></ul></div>`;
-};
+const menuOf = (style: string, bar = ""): string =>
+  `<style>${style}</style><div class="wrap"><ul class="${bar}"><li>${link("top1")}<ul class="sub">${["s1", "s2", "s3"].map((id) => `<li>${link(id)}</li>`).join("")}</ul></li><li>${link("top2")}</li></ul></div>`;
 for (const [name, html] of [
   [
     "in a wrapper that never shows itself",
@@ -950,10 +931,7 @@ for (const [name, html] of [
   ] as const) {
     test(`a submenu ${name} is walked to its end with ${how}`, async ({ page }) => {
       await open(page, "/focus/not-visible/pass");
-      await page.evaluate(
-        (menu) => document.querySelector("main")?.insertAdjacentHTML("beforeend", menu),
-        html,
-      );
+      await addToMain(page, html);
       const targets: string[] = [];
       const lines = await logged(async () => {
         const { walk } = await walkPage(page, "/fixture", [...hooks]);
@@ -989,14 +967,10 @@ test("links slotted into a menu that fades in from inside a shadow root are walk
 // Only an animation that keeps its box hidden is ended early.
 test("a notice that goes away by itself is still there for the walk", async ({ page }) => {
   await open(page, "/focus/not-visible/pass");
-  await page.evaluate(() => {
-    document
-      .querySelector("main")
-      ?.insertAdjacentHTML(
-        "beforeend",
-        '<style>@keyframes go { 99% { visibility: visible } to { visibility: hidden } } #notice { animation: go 60s forwards }</style><p id="notice"><a id="undo" href="#undo">Angre</a></p>',
-      );
-  });
+  await addToMain(
+    page,
+    '<style>@keyframes go { 99% { visibility: visible } to { visibility: hidden } } #notice { animation: go 60s forwards }</style><p id="notice"><a id="undo" href="#undo">Angre</a></p>',
+  );
   const { walk } = await walkPage(page, "/fixture", [obscuredHook("/fixture")]);
   expect(walk.stops.at(-1)?.target).toBe("#undo");
 });

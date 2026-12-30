@@ -117,6 +117,8 @@ export interface PageHelpers {
   takesText(el: Element): boolean;
   selector(el: Element): string;
   rendered(el: Element): boolean;
+  // The document and every open shadow root in it.
+  rootsIn(): (Document | ShadowRoot)[];
   // Rendered and open to a person: not under inert or aria-hidden="true".
   shown(el: Element): boolean;
   // Remembers how far every box is scrolled, the page itself left out, and
@@ -1261,6 +1263,7 @@ function pageHelpers(): PageHelpers {
     selector,
     rendered,
     shown,
+    rootsIn,
     holdScroll,
     putScroll,
     visuallyHidden,
