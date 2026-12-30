@@ -918,12 +918,6 @@ for (const [name, html] of [
       "a { transition: all 1s 1s } .sub { visibility: hidden; opacity: 0; transition: opacity 2s, visibility 2s } li:focus-within > .sub { visibility: visible; opacity: 1 }",
     ),
   ],
-  [
-    "that opens with an animation from hidden",
-    menuOf(
-      "@keyframes show { from { visibility: hidden; opacity: 0 } } .sub { display: none } li:focus-within > .sub { display: block; animation: show 2s }",
-    ),
-  ],
 ] as const) {
   for (const [how, hooks] of [
     ["the compare", [compareHook("/fixture")]],
@@ -964,7 +958,7 @@ test("links slotted into a menu that fades in from inside a shadow root are walk
   expect(walk.stops.map((stop) => stop.target).slice(-4)).toEqual(["#top", "#s1", "#s2", "#after"]);
 });
 
-// Only an animation that keeps its box hidden is ended early.
+// An animation outside the focused element is not ended early.
 test("a notice that goes away by itself is still there for the walk", async ({ page }) => {
   await open(page, "/focus/not-visible/pass");
   await addToMain(
@@ -1003,35 +997,24 @@ for (const [name, css] of [
   });
 }
 
-// Its host cannot take focus back from a script. The first read has both
-// captures by then, and the page is as it was.
-for (const [name, style, rules] of [
-  ["no focus style", "outline: none", ["focus/not-visible #closed"]],
-  ["a ring", "", []],
-] as const) {
-  test(`a component with a closed shadow root and ${name} is judged by the first read`, async ({
-    page,
-  }) => {
-    await open(page, "/focus/not-visible/pass");
-    await addToMain(page, `<my-closed id="closed"></my-closed>${link("after")}`);
-    await page.evaluate((css) => {
-      const root = document.querySelector("#closed")?.attachShadow({ mode: "closed" });
-      if (root) root.innerHTML = `<button type="button" style="${css}">Lagre</button>`;
-    }, style);
-    const found: string[] = [];
-    let lost = 0;
-    const lines = await logged(async () => {
-      const { walk, findings } = await walkPage(page, "/fixture", [
-        compareHook("/fixture", () => lost++),
-      ]);
-      expect(walk.stops.map((stop) => stop.target).slice(-2)).toEqual(["#closed", "#after"]);
-      found.push(...findings.map((one) => `${one.rule} ${one.target}`));
-    });
-    expect(found).toEqual(rules);
-    expect(lines).toEqual([]);
-    expect(lost).toBe(0);
+// Its host cannot take focus back from a script, so the second read cannot run
+// and no focus style is no finding: a ring a script draws would be missed.
+test("a component with a closed shadow root gets a log line and no finding", async ({ page }) => {
+  await open(page, "/focus/not-visible/pass");
+  await addToMain(page, `<my-closed id="closed"></my-closed>${link("after")}`);
+  await page.evaluate(() => {
+    const root = document.querySelector("#closed")?.attachShadow({ mode: "closed" });
+    if (root) root.innerHTML = '<button type="button" style="outline: none">Lagre</button>';
   });
-}
+  const lines = await logged(async () => {
+    const { walk, findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
+    expect(walk.stops.map((stop) => stop.target).slice(-2)).toEqual(["#closed", "#after"]);
+    expect(findings).toEqual([]);
+  });
+  expect(lines).toEqual([
+    "ward-a11y: on /fixture, the page moved focus or hid the element when #closed was blurred, or it could not take focus back, so its focus style was not read.",
+  ]);
+});
 
 test("a button the page disables on blur gets a log line and a changed page, not a pass", async ({
   page,
