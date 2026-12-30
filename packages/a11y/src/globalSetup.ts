@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { FullConfig } from "@playwright/test";
 import { checkBaseline, utcDay } from "./baseline.ts";
+import { PREVIEW_URL } from "./config.ts";
 import { type A11yOptions, getRunOptions } from "./options.ts";
-import { missingBuild, pagesInBuild, strayTests, unlistedPages } from "./pages.ts";
+import { askPreview, missingBuild, pagesInBuild, strayTests, unlistedPages } from "./pages.ts";
 import { clearRecords, markRefused, readBaselineText } from "./records.ts";
 import { annotate } from "./report.ts";
 import { oneLine } from "./rules.ts";
@@ -29,6 +30,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   clearRecords(configDir);
   try {
     setUp(config, options, configDir);
+    await askPreview(options, resolve(configDir, options.build), PREVIEW_URL);
   } catch (error) {
     // Playwright runs the teardown after a failed setup, and a run that never
     // began is not an incomplete one, whatever made the setup fail.

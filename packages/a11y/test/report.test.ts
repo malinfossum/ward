@@ -284,12 +284,17 @@ test("an annotation counts scenarios apart from routes", () => {
 });
 
 test("an entry ready to paste holds no runner command and still parses to its target", () => {
-  const target = 'img[alt="##[error]x"]';
+  const target = `img[alt="##[error]\u009b\u2028x"]`;
   const message = failureMessage(
     report({ failing: [finding("structure/one-h1", "/", target, "x")] }),
     [],
   );
-  assert.ok(!message.includes("##["));
+  assert.doesNotMatch(message, /##\[|[\u007f-\u009f\u2028]/);
   const json = message.slice(message.lastIndexOf("fill in reason, issue and expires:") + 34);
-  assert.ok(json.includes("#\\u0023["));
+  assert.equal(JSON.parse(json)[0].target, target);
+});
+
+test("a missing main gets no entry to paste, since the setup would refuse it", () => {
+  const main = finding("structure/main", "/", "body", "x");
+  assert.doesNotMatch(failureMessage(report({ failing: [main] }), []), /To accept a finding/);
 });

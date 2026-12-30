@@ -383,7 +383,7 @@ async function checkRoute(
     const theme = await readPage(page, () => document.documentElement.dataset.theme ?? null);
     if (theme !== meta.theme) {
       throw new Error(
-        `ward-a11y: <html data-theme> is ${JSON.stringify(theme)} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
+        `ward-a11y: <html data-theme> is ${theme === null ? "missing" : `"${oneLine(theme)}"`} on ${shown}, after localStorage "theme" was set to "${meta.theme}" before load. The package only knows that way of choosing a theme.`,
       );
     }
     if (!notFoundPage && options.notFound && (await showsNotFound(page, options.notFound))) {

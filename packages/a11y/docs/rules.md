@@ -2,7 +2,7 @@
 
 Every finding links to its heading here. The heading is the rule's id, and it never changes within a major version, because baseline entries name it.
 
-**WCAG** and **house rule** findings fail the run unless `a11y-baseline.json` lists them. A **warning** never fails it. A **run error** means the page could not be checked, and it cannot be listed.
+**WCAG** and **house rule** findings fail the run unless `a11y-baseline.json` lists them. `structure/main` cannot be listed. A **warning** never fails it. A **run error** means the page could not be checked, and it cannot be listed.
 
 Findings that start with `axe/` come from [axe-core](https://github.com/dequelabs/axe-core) and link to axe's own page for the rule.
 

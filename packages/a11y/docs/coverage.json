@@ -402,7 +402,7 @@
     "keyboard/hidden-attribute": "Focus in a shadow root is one stop on its host.",
     "keyboard/order": "Focus in a shadow root is one stop on its host. Fixed and sticky stops are left out.",
     "keyboard/skip-link": "Focus in a shadow root is one stop on its host. A page without a skip link gets no finding.",
-    "focus/not-visible": "The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass. So can an element beside a video or a canvas that repaints by itself. An element that CSS hides when it loses focus is not judged, and the log says so.",
+    "focus/not-visible": "The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass. So can an element beside a video or a canvas that repaints by itself. An element that `display` or `visibility` hides when it loses focus is not judged, and the log says so. One hidden by opacity or moved off screen passes.",
     "focus/faint": "The contrast of the ring is not measured.",
     "focus/forced-colors": "Chromium's emulation, not a real Windows contrast theme.",
     "focus/obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",

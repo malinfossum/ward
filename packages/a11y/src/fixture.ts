@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { test as base } from "@playwright/test";
 import { enterGuard, guardError, leaveGuard } from "./guard.ts";
 import { getRunOptions, metaOf, storageFor } from "./options.ts";
@@ -49,7 +50,10 @@ export const test = base.extend<{ a11y: A11y; wardA11yGuard: Scenario }>({
   ],
   a11y: async ({ page, wardA11yGuard }, use, testInfo) => {
     const meta = metaOf(testInfo.project);
-    await use(scenarioHelpers(page, wardA11yGuard, getRunOptions(), meta, testInfo.title));
+    const configDir = dirname(testInfo.config.configFile ?? "");
+    await use(
+      scenarioHelpers(page, wardA11yGuard, getRunOptions(), meta, testInfo.title, configDir),
+    );
   },
 });
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addressOf, pagesInBuild, strayTests, unlistedPages } from "../src/pages.ts";
+import { addressOf, askPreview, pagesInBuild, strayTests, unlistedPages } from "../src/pages.ts";
 import { normalizeRoute, sameWhere } from "../src/paths.ts";
 import { cleanup, packageRoot } from "./helpers.ts";
 
@@ -99,6 +101,36 @@ test("a test file the config never runs is named, and a helper file is not", () 
     assert.deepEqual(strayTests(dir), ["b.test.ts", "d.test.cjs", "deep/c.spec.tsx"]);
     assert.deepEqual(strayTests(join(dir, "none")), []);
   } finally {
+    cleanup(dir);
+  }
+});
+
+test("a preview that answers 404 to a trailing slash is asked for routes as they are written", async () => {
+  // Astro's preview does with trailingSlash: "never".
+  const dir = build(["index.html", "about/index.html", "404/index.html"]);
+  const options = {
+    build: dir,
+    themes: ["dark"],
+    languages: { nb: { routes: ["/404", "/about"] } },
+  };
+  const asked: string[] = [];
+  let status = 404;
+  const server = createServer((request, response) => {
+    asked.push(request.url ?? "");
+    response.writeHead(status).end();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    await askPreview(options, dir, origin);
+    assert.equal(addressOf("/about", dir), "/about");
+    status = 200;
+    await askPreview(options, dir, origin);
+    assert.equal(addressOf("/about", dir), "/about/");
+    assert.deepEqual(asked, ["/about/", "/about/"]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
     cleanup(dir);
   }
 });

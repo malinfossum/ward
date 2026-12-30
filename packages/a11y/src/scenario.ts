@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import {
   type AnnouncementOptions,
@@ -13,6 +13,7 @@ import type { CheckContext, WaitOptions } from "./checks/types.ts";
 import { attachReport, compareWithBaseline, emptyReport } from "./compare.ts";
 import type { RecordAt } from "./guard.ts";
 import { type A11yOptions, isRouteTitle, type ProjectMeta, perLanguage } from "./options.ts";
+import { addressOf } from "./pages.ts";
 import { isRoute } from "./paths.ts";
 import { updateRecord, writeRecord } from "./records.ts";
 import { failureMessage, type RouteReport } from "./report.ts";
@@ -26,7 +27,8 @@ export interface A11y {
   // The language and the theme of the project this test runs in.
   readonly lang: string;
   readonly theme: string;
-  // Picks this language's route from one value per language.
+  // Picks this language's route from one value per language, written as the
+  // preview serves it: /about/ for a page built as about/index.html.
   route(perLanguage: PerLanguage): string;
   // axe and the 44 px targets on the page as it is now, or on one element of it.
   audit(scope?: string | Locator): Promise<void>;
@@ -174,6 +176,7 @@ export function scenarioHelpers(
   options: A11yOptions,
   meta: ProjectMeta,
   where: string,
+  configDir: string,
 ): A11y {
   const { lang, theme } = meta;
   const ctx: CheckContext = { where, lang, theme, primary: true };
@@ -182,7 +185,7 @@ export function scenarioHelpers(
   return {
     lang,
     theme,
-    route: (value) => mine(value, "a11y.route()"),
+    route: (value) => addressOf(mine(value, "a11y.route()"), resolve(configDir, options.build)),
     audit: (scope) => scenario.run("audit", () => audit(page, ctx, scope)),
     auditDialog: (open, wait) =>
       scenario.run("auditDialog", () => auditDialog(page, ctx, open, wait)),

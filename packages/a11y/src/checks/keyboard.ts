@@ -605,8 +605,8 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
 export function obscuredHook(where: string): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
-    const cover = await coverNow(page);
-    if (cover.covered === 0) return [];
+    const cover = await coverNow(page, stop);
+    if (cover === null || cover.covered === 0) return [];
     const { by } = cover;
     const flagged = (rule: RuleId, message: string): Finding[] => [
       finding(rule, where, stop.target, message),

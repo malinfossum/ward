@@ -111,6 +111,8 @@ export interface PageHelpers {
   idOf(el: Element): number;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
+  finishMotion(): void;
+  flatParent(el: Element): Element | null;
   collapseSelection(): void;
   takesText(el: Element): boolean;
   selector(el: Element): string;
@@ -182,7 +184,14 @@ function pageHelpers(): PageHelpers {
   }
 
   function shown(el: Element): boolean {
-    return rendered(el) && el.closest('[inert], [aria-hidden="true"]') === null;
+    if (!rendered(el)) return false;
+    // A dialog opened with showModal() is out of an ancestor's inert.
+    let modal = false;
+    for (let up: Element | null = el; up; up = flatParent(up)) {
+      if (up.matches('[aria-hidden="true"]') || (!modal && up.matches("[inert]"))) return false;
+      modal ||= up.matches("dialog:modal");
+    }
+    return true;
   }
 
   // Every scrolled box, in shadow roots too.
@@ -1009,15 +1018,20 @@ function pageHelpers(): PageHelpers {
   // all it sits in, so its box is read where it ends up: a skip link that
   // slides in is still off screen when the key's read runs. A capture ends
   // them too, and would show the link outside the clip around the old box.
-  // One that never ends, is paused or follows the scroll is left alone.
+  // One that never ends, is paused or follows the scroll is left alone. A
+  // transition that shows or hides a box ends anywhere on the page: a submenu
+  // that fades in beside the focused link is not there for the next Tab before.
+  const SHOWS = ["visibility", "display", "content-visibility"];
   function finishMotion(): void {
-    for (let up = deepFocus(); up; up = flatParent(up)) {
-      for (const motion of up.getAnimations()) {
-        const end = Number(motion.effect?.getComputedTiming().endTime);
-        if (motion.playState !== "running" || motion.playbackRate === 0) continue;
-        if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
-        motion.finish();
-      }
+    const motions = document
+      .getAnimations()
+      .filter((one) => one instanceof CSSTransition && SHOWS.includes(one.transitionProperty));
+    for (let up = deepFocus(); up; up = flatParent(up)) motions.push(...up.getAnimations());
+    for (const motion of motions) {
+      const end = Number(motion.effect?.getComputedTiming().endTime);
+      if (motion.playState !== "running" || motion.playbackRate === 0) continue;
+      if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
+      motion.finish();
     }
   }
 
@@ -1222,6 +1236,8 @@ function pageHelpers(): PageHelpers {
     idOf,
     byId,
     deepFocus,
+    finishMotion,
+    flatParent,
     collapseSelection,
     takesText,
     selector,

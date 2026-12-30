@@ -91,7 +91,9 @@ export function checkBaseline(text: string | null, today: string): BaselineCheck
 
     if (!canBaseline(entry.rule)) {
       errors.push(
-        `${label}: "${oneLine(entry.rule)}" cannot be listed. Only WCAG and house-rule findings can; run errors (suite/...) and warnings cannot.`,
+        entry.rule === "structure/main"
+          ? `${label}: "structure/main" cannot be listed. Without a main, the route's other checks do not run.`
+          : `${label}: "${oneLine(entry.rule)}" cannot be listed. Only WCAG and house-rule findings can; run errors (suite/...) and warnings cannot.`,
       );
     }
     if (entry.reason.trim() === "") errors.push(`${label}: reason is empty.`);
@@ -163,5 +165,12 @@ export function pasteReady(findings: Finding[]): string {
       expires: "",
     });
   }
-  return JSON.stringify([...byKey.values()], null, 2);
+  // It goes to the log as it is. ##[ is a runner command anywhere in a line,
+  // and JSON leaves some control characters as they are.
+  return JSON.stringify([...byKey.values()], null, 2)
+    .replaceAll("##[", "#\\u0023[")
+    .replace(
+      /[\u007f-\u009f\u2028\u2029]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
 }

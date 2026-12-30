@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   CHANGED_MIN,
-  changedPixels,
   compareHook,
+  countAround,
   forcedColorsHeld,
   forcedColorsHook,
   insideBand,
@@ -115,7 +115,7 @@ test("a ring on the label of a hidden checkbox is seen past the 8 px margin", as
   // was once kept for.
   await page.locator("#news").focus();
   const box = await page.locator("#news").boundingBox();
-  const near = await changedPixels(page, box as NonNullable<typeof box>, MARGIN);
+  const near = await countAround(page, true, box as NonNullable<typeof box>, MARGIN);
   expect(near).toBeGreaterThan(0);
   expect(near).toBeLessThan(CHANGED_MIN);
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
@@ -500,7 +500,7 @@ test("a tall fullPage screenshot drops forced colors, and the next capture puts 
     expect(await page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
     expect(await forcedColorsHeld(page)).toBe(false);
     await page.keyboard.press("Tab");
-    await changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
+    await countAround(page, true, { x: 0, y: 0, width: 100, height: 40 }, 8);
     expect(await forcedColorsHeld(page)).toBe(true);
   });
 });
@@ -539,7 +539,7 @@ test("Chromium's own ring on a button lies on its border band, so an element tha
     });
     // The button's border is 2 px wide on every side.
     const band = { outer: box, inner: insideBand(box, [2, 2, 2, 2]) };
-    return [await changedPixels(page, box, 8), await changedPixels(page, box, 8, [band])];
+    return [await countAround(page, true, box, 8), await countAround(page, true, box, 8, [band])];
   });
   expect(counts[0]).toBeGreaterThanOrEqual(30);
   expect(counts[1]).toBe(0);
@@ -623,7 +623,7 @@ test("a capture in forced colors throws when the sentinel shows they did not hol
         ?.style.setProperty("forced-color-adjust", "none"),
     );
     await page.keyboard.press("Tab");
-    return changedPixels(page, { x: 0, y: 0, width: 100, height: 40 }, 8);
+    return countAround(page, true, { x: 0, y: 0, width: 100, height: 40 }, 8);
   }).catch((error: Error) => error.message);
   expect(failure).toMatch(/forced colors did not hold for a capture/);
 });
@@ -861,8 +861,57 @@ for (const [hide, show] of [
     } finally {
       console.log = log;
     }
-    // Its look without focus cannot be seen, so the run says so.
-    expect(lines.filter((line) => /#s[123] .*was not read/.test(line))).toHaveLength(3);
-    expect(lost).toBe(3);
+    // Its look without focus cannot be seen, so the run says so. The page is as it was.
+    expect(lines.filter((line) => /#s[123] is hidden .*was not read/.test(line))).toHaveLength(3);
+    expect(lost).toBe(0);
   });
 }
+
+for (const [name, css] of [
+  ["display", ".sub { display: none } li:focus-within > .sub { display: block }"],
+  ["visibility", ".sub { visibility: hidden } li:focus-within > .sub { visibility: visible }"],
+  [
+    "a visibility transition",
+    ".sub { visibility: hidden; opacity: 0; transition: opacity .2s, visibility .2s } li:focus-within > .sub { visibility: visible; opacity: 1 }",
+  ],
+] as const) {
+  test(`a menu in a menu is walked to its end (${name})`, async ({ page }) => {
+    await open(page, "/focus/not-visible/pass");
+    await page.evaluate((style) => {
+      const link = (id: string): string => `<a id="${id}" href="#${id}">${id}</a>`;
+      document
+        .querySelector("main")
+        ?.insertAdjacentHTML(
+          "beforeend",
+          `<style>${style}</style><ul><li>${link("top1")}<ul class="sub"><li>${link("s1")}<ul class="sub"><li>${link("n1")}</li><li>${link("n2")}</li></ul></li><li>${link("s2")}</li></ul></li><li>${link("top2")}</li></ul>`,
+        );
+    }, css);
+    const targets: string[] = [];
+    await logged(async () => {
+      const { walk } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
+      expect(walk.events).toEqual([]);
+      targets.push(...walk.stops.map((stop) => stop.target));
+    });
+    expect(targets.slice(-6)).toEqual(["#top1", "#s1", "#n1", "#n2", "#s2", "#top2"]);
+  });
+}
+
+// An area renders no box of its own, with focus or without.
+test("a link in an image map is compared and not taken for hidden", async ({ page }) => {
+  await open(page, "/focus/not-visible/pass");
+  await page.evaluate(() => {
+    document
+      .querySelector("main")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<style>area { outline: none }</style><img alt="Kart" usemap="#kart" width="200" height="100" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="><map name="kart"><area id="north" alt="Nord" href="#north" shape="rect" coords="0,0,100,50"></map>',
+      );
+  });
+  const found: string[] = [];
+  const lines = await logged(async () => {
+    const { findings } = await walkPage(page, "/fixture", [compareHook("/fixture")]);
+    found.push(...findings.map((one) => `${one.rule} ${one.target}`));
+  });
+  expect(lines).toEqual([]);
+  expect(found).toEqual(["focus/not-visible #north"]);
+});

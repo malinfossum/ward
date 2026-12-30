@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { A11yOptions } from "./options.ts";
-import { normalizeRoute } from "./paths.ts";
+import { isNotFoundPage, normalizeRoute } from "./paths.ts";
 import { oneLine } from "./rules.ts";
 
 // The refusal for a build folder that is not there. The global setup and the
@@ -28,12 +28,35 @@ export function unlistedPages(pages: string[], options: A11yOptions): string[] {
   return pages.filter((page) => !listed.has(page));
 }
 
+// Set by the global setup, before the workers start, when the preview answers
+// 404 to a route with a trailing slash.
+const AS_WRITTEN = "WARD_A11Y_ROUTES_AS_WRITTEN";
+
+// Asks the preview once for a page in a folder. Astro's answers 404 to every
+// trailing slash with trailingSlash: "never", and serves /about as it is
+// written. A preview that does not answer at all fails each route by itself.
+export async function askPreview(
+  options: A11yOptions,
+  build: string,
+  origin: string,
+): Promise<void> {
+  delete process.env[AS_WRITTEN];
+  const address = Object.values(options.languages)
+    .flatMap(({ routes }) => routes)
+    .filter((route) => !isNotFoundPage(route) && addressOf(route, build) !== route)
+    .map((route) => addressOf(route, build))[0];
+  if (address === undefined) return;
+  const response = await fetch(new URL(address, origin)).catch(() => undefined);
+  await response?.body?.cancel();
+  if (response?.status === 404) process.env[AS_WRITTEN] = "true";
+}
+
 // The address to ask the preview for. A page built as about/index.html is
 // served at /about/, and vite preview answers /about with the front page, so a
 // route written without the slash would check the wrong page.
 export function addressOf(route: string, build: string): string {
   const [, path = "", rest = ""] = /^([^?#]*)(.*)$/s.exec(route) ?? [];
-  if (path.endsWith("/") || path.endsWith(".html")) return route;
+  if (process.env[AS_WRITTEN] || path.endsWith("/") || path.endsWith(".html")) return route;
   let page: string;
   try {
     page = join(build, decodeURIComponent(path));

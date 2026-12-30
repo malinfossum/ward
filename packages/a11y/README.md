@@ -97,7 +97,7 @@ test("saving a filter announces the result", async ({ page, a11y }) => {
 | `expectRouteChange(action)` | The URL changes, and focus lands on the new page's `h1` |
 | `expectFormErrors(submit)` | Each field with an error is marked and tied to a text, and focus lands on a summary that links to it |
 
-`a11y.lang` and `a11y.theme` are the ones the test runs in, and `a11y.route()` picks the route for the language. All but `audit()` and `expectNoAnnouncement()` take `{ timeout }` as the last argument, 5 s by default.
+`a11y.lang` and `a11y.theme` are the ones the test runs in, and `a11y.route()` picks the route for the language, as the preview serves it (`/about/` for `about/index.html`). All but `audit()` and `expectNoAnnouncement()` take `{ timeout }` as the last argument, 5 s by default.
 
 - **A slow save:** wait for the answer inside `expectNoAnnouncement()`, for example with `page.waitForResponse()`. One that comes more than 500 ms after the action is not seen.
 - **Test data only:** a report can hold page text and screenshots, and anyone signed in to GitHub can download the artifacts of a public repo.
@@ -144,7 +144,7 @@ The [manual checklist](https://github.com/malinfossum/ward/blob/main/packages/a1
 - **Behind a trap:** the keyboard walk ends at a `keyboard/trap`, so the tab stops after it are not checked until it is fixed, also when the trap is in the baseline.
 - **A skipped scenario:** one declared with `test.skip()` passes in CI.
 - **Keyboard and pointer:** controls that work only with a pointer, whether the focus order makes sense, focus moved by a handler that waits longer than `setTimeout(0)`, drag without another way, and single-key shortcuts.
-- **What is seen:** non-text contrast, the focus ring's included, color as the only signal, a canvas, and animation run by a script. A field that draws an error when it loses focus can pass the focus check, and so can an element beside a video or a canvas that repaints by itself. An element that CSS hides when it loses focus, as in a submenu, is not judged, and the log says so. Content that ignores the pointer can cover a focused element unseen.
+- **What is seen:** non-text contrast, the focus ring's included, color as the only signal, a canvas, and animation run by a script. A field that draws an error when it loses focus can pass the focus check, and so can an element beside a video or a canvas that repaints by itself. An element that `display` or `visibility` hides when it loses focus, as in a submenu, is not judged, and the log says so. One hidden by opacity or moved off screen passes, since it shows up when it takes focus. Content that ignores the pointer can cover a focused element unseen.
 - **Meaning:** whether an alt text, a title or an error message says the right thing, asking for the same information twice, time limits, and the language switch on an open page.
 - **What a screen reader says:** the helpers check what the page hands to it. Order, interruption and wording need NVDA and a person.
 - **WCAG 4.1.1 Parsing:** WCAG 2.2 removed it, and WCAG 2.1 now says it is [always satisfied](https://www.w3.org/TR/WCAG21/#parsing) for HTML. The Norwegian regulation [still lists it](https://www.uutilsynet.no/wcag-standarden/411-parsing-oppdeling-niva/120), and the authority says to [meet it until further notice](https://www.uutilsynet.no/fremtidig-regelverk/status-nyere-versjoner-av-wcag/1868) (all read 28.12.2026).
