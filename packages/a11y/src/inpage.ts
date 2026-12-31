@@ -111,10 +111,20 @@ export interface PageHelpers {
   idOf(el: Element): number;
   byId(id: number): Element | null;
   deepFocus(): Element | null;
+  finishMotion(): void;
+  flatParent(el: Element): Element | null;
   collapseSelection(): void;
   takesText(el: Element): boolean;
   selector(el: Element): string;
   rendered(el: Element): boolean;
+  // The document and every open shadow root in it.
+  rootsIn(): (Document | ShadowRoot)[];
+  // Rendered and open to a person: not under inert or aria-hidden="true".
+  shown(el: Element): boolean;
+  // Remembers how far every box is scrolled, the page itself left out, and
+  // puts it back.
+  holdScroll(): void;
+  putScroll(): void;
   visuallyHidden(el: Element): boolean;
   hostOf(el: Element): Element;
   outOfSight(el: Element): boolean;
@@ -173,6 +183,43 @@ function pageHelpers(): PageHelpers {
 
   function rendered(el: Element): boolean {
     return el.checkVisibility({ visibilityProperty: true });
+  }
+
+  function shown(el: Element): boolean {
+    if (!rendered(el)) return false;
+    // A dialog opened with showModal() is out of an ancestor's inert.
+    let modal = false;
+    for (let up: Element | null = el; up; up = flatParent(up)) {
+      if (up.matches('[aria-hidden="true"]') || (!modal && up.matches("[inert]"))) return false;
+      modal ||= up.matches("dialog:modal");
+    }
+    return true;
+  }
+
+  // The document or root given and every open shadow root in it.
+  function rootsIn(from: Document | ShadowRoot = document): (Document | ShadowRoot)[] {
+    const inner = [...from.querySelectorAll("*")].flatMap((el) => el.shadowRoot ?? []);
+    return [from, ...inner.flatMap(rootsIn)];
+  }
+
+  // Every scrolled box, in shadow roots too.
+  function scrolled(): Element[] {
+    return rootsIn()
+      .flatMap((root) => [...root.querySelectorAll("*")])
+      .filter(
+        (el) => el !== document.scrollingElement && (el.scrollLeft !== 0 || el.scrollTop !== 0),
+      );
+  }
+
+  let scrolls = new Map<Element, [left: number, top: number]>();
+  function holdScroll(): void {
+    scrolls = new Map(scrolled().map((el) => [el, [el.scrollLeft, el.scrollTop]]));
+  }
+  function putScroll(): void {
+    for (const el of new Set([...scrolled(), ...scrolls.keys()])) {
+      const [left, top] = scrolls.get(el) ?? [0, 0];
+      el.scrollTo({ left, top, behavior: "instant" });
+    }
   }
 
   // The .sr-only pattern, on the element or an ancestor: a box of at most
@@ -978,15 +1025,30 @@ function pageHelpers(): PageHelpers {
   // all it sits in, so its box is read where it ends up: a skip link that
   // slides in is still off screen when the key's read runs. A capture ends
   // them too, and would show the link outside the clip around the old box.
-  // One that never ends, is paused or follows the scroll is left alone.
+  // One that never ends, is paused or follows the scroll is left alone. A
+  // transition that shows or hides a box ends anywhere on the page, shadow
+  // roots included: a submenu that fades in beside the focused link is not
+  // there for the next Tab before. A CSS animation there is left alone, since
+  // it may be a toast that shows later, so a submenu that opens with one can be
+  // missed: a known limit.
+  const SHOWS = ["visibility", "display", "content-visibility"];
+  const showsBox = (motion: Animation): boolean =>
+    motion instanceof CSSTransition && SHOWS.includes(motion.transitionProperty);
+  function endsByItself(motion: Animation): boolean {
+    const end = Number(motion.effect?.getComputedTiming().endTime);
+    if (motion.playState !== "running" || motion.playbackRate === 0) return false;
+    return motion.timeline === document.timeline && Number.isFinite(end);
+  }
   function finishMotion(): void {
-    for (let up = deepFocus(); up; up = flatParent(up)) {
-      for (const motion of up.getAnimations()) {
-        const end = Number(motion.effect?.getComputedTiming().endTime);
-        if (motion.playState !== "running" || motion.playbackRate === 0) continue;
-        if (motion.timeline !== document.timeline || !Number.isFinite(end)) continue;
-        motion.finish();
-      }
+    const roots = rootsIn();
+    // A menu that has faded in starts the transitions its links inherit, so
+    // it goes on until nothing runs. The cap is for motion that starts itself.
+    for (let round = 0; round < 10; round++) {
+      const motions = roots.flatMap((root) => root.getAnimations()).filter(showsBox);
+      for (let up = deepFocus(); up; up = flatParent(up)) motions.push(...up.getAnimations());
+      const running = motions.filter(endsByItself);
+      if (running.length === 0) return;
+      for (const motion of running) motion.finish();
     }
   }
 
@@ -1148,7 +1210,8 @@ function pageHelpers(): PageHelpers {
   // finds (stress test B1). Content that ignores the pointer (pointer-events:
   // none) and content inside a closed shadow root are not seen: known limits.
   function coverOf(): Cover {
-    // The compare gave the element its focus back, so a slide starts again.
+    // A hook before this one may have taken focus and given it back, and then a
+    // slide starts again.
     finishMotion();
     const none: Cover = { covered: 0, opaque: false, by: "", areas: [] };
     const el = deepFocus();
@@ -1191,10 +1254,16 @@ function pageHelpers(): PageHelpers {
     idOf,
     byId,
     deepFocus,
+    finishMotion,
+    flatParent,
     collapseSelection,
     takesText,
     selector,
     rendered,
+    shown,
+    rootsIn,
+    holdScroll,
+    putScroll,
     visuallyHidden,
     hostOf,
     outOfSight,

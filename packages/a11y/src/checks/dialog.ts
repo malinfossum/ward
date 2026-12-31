@@ -62,7 +62,7 @@ const spotOf = (page: Page, dialog: JSHandle<Element>): Promise<Spot> =>
 
 const isOpen = (page: Page, dialog: JSHandle<Element>): Promise<boolean> =>
   page.evaluate(
-    ([box, css]) => box.isConnected && box.matches(css) && globalThis.__wardA11y.rendered(box),
+    ([box, css]) => box.isConnected && box.matches(css) && globalThis.__wardA11y.shown(box),
     [dialog, DIALOGS] as const,
   );
 
@@ -118,7 +118,7 @@ interface Opened {
 // holds focus when there are more, or else the last in the document.
 async function openedDialog(
   page: Page,
-  before: JSHandle<Set<Element>>,
+  before: JSHandle<Map<Element, boolean>>,
   timeout: number,
 ): Promise<Opened | null> {
   return poll(timeout, async () => {
@@ -127,7 +127,7 @@ async function openedDialog(
         const recorder = globalThis.__wardA11yRecorder;
         const fresh = recorder
           .find(css)
-          .filter((el) => !old.has(el) && globalThis.__wardA11y.rendered(el));
+          .filter((el) => old.get(el) !== true && globalThis.__wardA11y.shown(el));
         const focus = recorder.focus();
         return fresh.findLast((el) => recorder.holds(el, focus)) ?? fresh.at(-1) ?? null;
       },
@@ -153,10 +153,14 @@ export async function auditDialog(
   { timeout = PATIENCE_MS }: WaitOptions = {},
 ): Promise<Finding[]> {
   const mark = await setMark(page);
+  // The dialogs on the page, and whether each is open to a person.
   const before = await page.evaluateHandle(
     (css) =>
-      new Set(
-        globalThis.__wardA11yRecorder.find(css).filter((el) => globalThis.__wardA11y.rendered(el)),
+      new Map(
+        globalThis.__wardA11yRecorder
+          .find(css)
+          .filter((el) => globalThis.__wardA11y.rendered(el))
+          .map((el) => [el, globalThis.__wardA11y.shown(el)]),
       ),
     DIALOGS,
   );
@@ -168,8 +172,26 @@ export async function auditDialog(
   }
   const opened = await openedDialog(page, before, timeout);
   if (opened === null) {
+    // One that opened where a screen reader cannot get to it. With the
+    // attribute on itself it is a dialog that is there and still closed.
+    const muted = await page.evaluate(
+      ([old, css]) => {
+        const { rendered, shown, selector, hostOf } = globalThis.__wardA11y;
+        const el = globalThis.__wardA11yRecorder
+          .find(css)
+          .filter((one) => !old.has(one) && rendered(one) && !shown(one))
+          .findLast((one) => !one.matches('[inert], [aria-hidden="true"]'));
+        return el ? selector(hostOf(el)) : null;
+      },
+      [before, DIALOGS] as const,
+    );
+    if (muted !== null) {
+      throw new Error(
+        `ward-a11y: the dialog ${oneLine(muted)} opened inside an element with aria-hidden="true" or inert, so a screen reader cannot reach it. Take the attribute off, or render the dialog outside that element.`,
+      );
+    }
     throw new Error(
-      `ward-a11y: a11y.auditDialog() waited ${timeout / 1000} s and no dialog opened: no new <dialog open>, role="dialog" or role="alertdialog" on the page.`,
+      `ward-a11y: a11y.auditDialog() waited ${timeout / 1000} s and no dialog opened: no new <dialog open>, role="dialog" or role="alertdialog" outside inert and aria-hidden="true".`,
     );
   }
   const { dialog, target } = opened;

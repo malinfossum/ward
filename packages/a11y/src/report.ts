@@ -1,6 +1,6 @@
 import { type BaselineEntry, entryKey, pasteReady } from "./baseline.ts";
 import { isRoute } from "./paths.ts";
-import { type Finding, oneLine, plural } from "./rules.ts";
+import { canBaseline, type Finding, oneLine, plural } from "./rules.ts";
 
 export { plural };
 
@@ -70,11 +70,12 @@ export function failureMessage(report: RouteReport, multi: BaselineEntry[]): str
       `  The baseline entry ${describeEntry(entry)} matches more than one finding here. One entry covers one element.`,
     );
   }
-  if (report.failing.length > 0) {
+  const listable = report.failing.filter((found) => canBaseline(found.rule));
+  if (listable.length > 0) {
     lines.push(
       "",
       "To accept a finding for now, paste its entry into a11y-baseline.json and fill in reason, issue and expires:",
-      pasteReady(report.failing),
+      pasteReady(listable),
     );
   }
   return lines.join("\n");

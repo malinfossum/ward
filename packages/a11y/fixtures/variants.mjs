@@ -539,7 +539,7 @@ export const VARIANTS = [
     name: "theme-ignored",
     files: { "site/index.html": page({ title: "Forside", head: "" }) },
     exit: 1,
-    output: [/<html data-theme> is null/, /localStorage/],
+    output: [/<html data-theme> is missing/, /localStorage/],
   }),
   {
     name: "not-found",

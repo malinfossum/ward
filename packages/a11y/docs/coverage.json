@@ -49,7 +49,13 @@
       "status": "partly",
       "note": "Lists, table headers and ARIA parents and children. Text that only looks like a heading, a list or a table is not found."
     },
-    { "id": "1.3.2", "name": "Meaningful Sequence", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "1.3.2",
+      "name": "Meaningful Sequence",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "1.3.3",
       "name": "Sensory Characteristics",
@@ -57,7 +63,13 @@
       "status": "manual",
       "note": ""
     },
-    { "id": "1.3.4", "name": "Orientation", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "1.3.4",
+      "name": "Orientation",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "1.3.5",
       "name": "Identify Input Purpose",
@@ -93,7 +105,13 @@
       "status": "partly",
       "note": "That the viewport tag allows zoom. `layout/zoom-200` warns about content cut off at the size of 200 % zoom, which is not real zoom."
     },
-    { "id": "1.4.5", "name": "Images of Text", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "1.4.5",
+      "name": "Images of Text",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "1.4.10",
       "name": "Reflow",
@@ -192,8 +210,20 @@
       "status": "partly",
       "note": "That a link has a name, not that the name says where it goes."
     },
-    { "id": "2.4.5", "name": "Multiple Ways", "level": "AA", "status": "manual", "note": "" },
-    { "id": "2.4.6", "name": "Headings and Labels", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "2.4.5",
+      "name": "Multiple Ways",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "2.4.6",
+      "name": "Headings and Labels",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "2.4.7",
       "name": "Focus Visible",
@@ -208,8 +238,20 @@
       "status": "partly",
       "note": "Fixed and sticky content only, and none that ignores the pointer."
     },
-    { "id": "2.5.1", "name": "Pointer Gestures", "level": "A", "status": "manual", "note": "" },
-    { "id": "2.5.2", "name": "Pointer Cancellation", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "2.5.1",
+      "name": "Pointer Gestures",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
+    {
+      "id": "2.5.2",
+      "name": "Pointer Cancellation",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "2.5.3",
       "name": "Label in Name",
@@ -224,7 +266,13 @@
       "status": "not tested",
       "note": "The checklist assumes a site that does not react to the device being moved."
     },
-    { "id": "2.5.7", "name": "Dragging Movements", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "2.5.7",
+      "name": "Dragging Movements",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "2.5.8",
       "name": "Target Size (Minimum)",
@@ -253,7 +301,13 @@
       "status": "manual",
       "note": "The keyboard walk stops with an error when focus alone leaves the page."
     },
-    { "id": "3.2.2", "name": "On Input", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.2.2",
+      "name": "On Input",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "3.2.3",
       "name": "Consistent Navigation",
@@ -268,7 +322,13 @@
       "status": "manual",
       "note": ""
     },
-    { "id": "3.2.6", "name": "Consistent Help", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.2.6",
+      "name": "Consistent Help",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "3.3.1",
       "name": "Error Identification",
@@ -283,7 +343,13 @@
       "status": "partly",
       "note": "Only warns, about a field with more than one label. A field with no label at all fails under 4.1.2."
     },
-    { "id": "3.3.3", "name": "Error Suggestion", "level": "AA", "status": "manual", "note": "" },
+    {
+      "id": "3.3.3",
+      "name": "Error Suggestion",
+      "level": "AA",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "3.3.4",
       "name": "Error Prevention (Legal, Financial, Data)",
@@ -291,7 +357,13 @@
       "status": "manual",
       "note": ""
     },
-    { "id": "3.3.7", "name": "Redundant Entry", "level": "A", "status": "manual", "note": "" },
+    {
+      "id": "3.3.7",
+      "name": "Redundant Entry",
+      "level": "A",
+      "status": "manual",
+      "note": ""
+    },
     {
       "id": "3.3.8",
       "name": "Accessible Authentication (Minimum)",
@@ -324,17 +396,19 @@
     "layout/text-spacing": "Text that overlaps with the spacing on is not found.",
     "layout/zoom-200": "The size of the page at that zoom, not real zoom.",
     "keyboard/focus-dropped": "Focus in a shadow root is one stop on its host.",
-    "keyboard/trap": "Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found.",
+    "keyboard/trap": "Focus in a shadow root is one stop on its host. A trap that only forced colors make is not found. The walk ends at a trap, so the stops after it are not checked.",
     "keyboard/positive-tabindex": "Focus in a shadow root is one stop on its host.",
     "keyboard/invisible-stop": "Focus in a shadow root is one stop on its host.",
     "keyboard/hidden-attribute": "Focus in a shadow root is one stop on its host.",
     "keyboard/order": "Focus in a shadow root is one stop on its host. Fixed and sticky stops are left out.",
     "keyboard/skip-link": "Focus in a shadow root is one stop on its host. A page without a skip link gets no finding.",
-    "focus/not-visible": "The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass.",
-    "focus/faint": "The contrast of the ring is not measured.",
-    "focus/forced-colors": "Chromium's emulation, not a real Windows contrast theme.",
+    "focus/not-visible": "Links that a CSS animation shows or hides can be missed, for every rule the keyboard walk feeds. The contrast of the ring is not measured, and a field that draws an error when it loses focus can pass. So can an element beside a video or a canvas that repaints by itself. An element that `display` or `visibility` hides when it loses focus is not judged, and neither is a component whose closed shadow root takes no focus from a script. The log says so for both. An element hidden by opacity or moved off screen passes.",
+    "focus/caret-only": "What `focus/not-visible` does not judge is not judged here either.",
+    "focus/faint": "The contrast of the ring is not measured. What `focus/not-visible` does not judge is not judged here either.",
+    "focus/forced-colors": "Chromium's emulation, not a real Windows contrast theme. What `focus/not-visible` does not judge is not judged here either.",
     "focus/obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
     "focus/partly-obscured": "Content that ignores the pointer, or sits in a closed shadow root, is not seen.",
-    "forms/error-unlinked": "A field tied to its hint alone passes."
+    "forms/error-unlinked": "A field tied to its hint alone passes.",
+    "structure/main": "It cannot be listed in the baseline, since the other checks need a main."
   }
 }

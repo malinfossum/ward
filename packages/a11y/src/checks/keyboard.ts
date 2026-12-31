@@ -433,22 +433,25 @@ async function walkFrom(
 }
 
 // Walks from the top of the page, or from the focused element when an open
-// modal holds focus at load. Puts back the scroll position it found and leaves
-// no element focused. Throws suite/walk-limit after WALK_LIMIT presses. It
-// does not settle: the keyboard group settles once after its last pass. The
-// guard runs before the hooks at every stop, and before every element a jump
-// tries.
+// modal holds focus at load. Puts back the scroll it found, the page's and every
+// box's, and leaves no element focused. Throws suite/walk-limit after WALK_LIMIT
+// presses. It does not settle: the keyboard group settles once after its last
+// pass. The guard runs before the hooks at every stop, and before every element
+// a jump tries.
 export async function walkPage(
   page: Page,
   where: string,
   hooks: StopHook[] = [],
   guard?: StopHook,
 ): Promise<{ walk: Walk; findings: Finding[] }> {
-  const { x, y, rtl } = await page.evaluate(() => ({
-    x: scrollX,
-    y: scrollY,
-    rtl: getComputedStyle(document.documentElement).direction === "rtl",
-  }));
+  const { x, y, rtl } = await page.evaluate(() => {
+    globalThis.__wardA11y.holdScroll();
+    return {
+      x: scrollX,
+      y: scrollY,
+      rtl: getComputedStyle(document.documentElement).direction === "rtl",
+    };
+  });
   const walk: Walk = {
     stops: [],
     events: [],
@@ -462,6 +465,8 @@ export async function walkPage(
       await page.evaluate(
         ({ left, top }) => {
           (document.activeElement as HTMLElement | null)?.blur();
+          // A page that loaded again has no helpers, and nothing to put back.
+          globalThis.__wardA11y?.putScroll();
           scrollTo(left, top);
         },
         { left: x, top: y },
@@ -599,8 +604,8 @@ export function walkFindings(walk: Walk, where: string): Finding[] {
 export function obscuredHook(where: string): StopHook {
   return async (page, stop) => {
     if (stop.kind !== "element" || stop.box === null) return [];
-    const cover = await coverNow(page);
-    if (cover.covered === 0) return [];
+    const cover = await coverNow(page, stop);
+    if (cover === null || cover.covered === 0) return [];
     const { by } = cover;
     const flagged = (rule: RuleId, message: string): Finding[] => [
       finding(rule, where, stop.target, message),
@@ -1072,11 +1077,12 @@ export async function checkKeyboard(page: Page, ctx: CheckContext): Promise<Find
     proven = true;
   };
   await fresh();
-  // first.before is the number of tab stops the group started with.
+  // first.before is the number of tab stops the group started with. The
+  // obscured read goes first: the compare may not get focus back to the stop.
   const first = await countedWalk(
     page,
     ctx.where,
-    [compareHook(ctx.where, changed), obscuredHook(ctx.where)],
+    [obscuredHook(ctx.where), compareHook(ctx.where, changed)],
     guard,
   );
   const { walk, findings } = first;

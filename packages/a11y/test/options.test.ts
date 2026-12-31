@@ -96,6 +96,7 @@ test("options that cannot work are refused with the reason", () => {
     [{ languages: {} }, /at least one language/],
     [{ languages: { nb: { routes: [] } } }, /"nb" has no routes/],
     [{ languages: { nb: { routes: ["about"] } } }, /"about" must start with \//],
+    [{ languages: { nb: { routes: ["/", "/#/about"] } } }, /what follows \? or # is not part/],
     [
       { languages: { nb: { routes: ["/about", "/about/"] } } },
       /"\/about\/" is listed twice under "nb"/,

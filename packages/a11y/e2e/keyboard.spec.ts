@@ -1096,3 +1096,26 @@ test("fixed content that covers a stop at 320 px only is a finding that names th
   expect(await checkKeyboard(page, { ...ctx(), primary: false })).toEqual([]);
   expect(page.viewportSize()).toEqual({ width: 1280, height: 720 });
 });
+
+test("the walk puts back the scroll of every box it scrolled, in a shadow root too", async ({
+  page,
+}) => {
+  await open(page, "/keyboard/order/pass");
+  await page.evaluate(() => {
+    const links = Array.from({ length: 30 }, (_, i) => `<a href="#k${i}">Kategori ${i}</a>`);
+    const row = (id: string): string =>
+      `<nav id="${id}" aria-label="${id}" style="overflow-x: auto; white-space: nowrap; width: 300px">${links.join(" ")}</nav>`;
+    const main = document.querySelector("main");
+    main?.insertAdjacentHTML("beforeend", `${row("moved")}${row("still")}<div id="host"></div>`);
+    const root = document.querySelector("#host")?.attachShadow({ mode: "open" });
+    if (root) root.innerHTML = row("inner");
+    document.querySelector("#moved")?.scrollTo(40, 0);
+  });
+  await walkPage(page, "/fixture");
+  const left = await page.evaluate(() => [
+    document.querySelector("#moved")?.scrollLeft,
+    document.querySelector("#still")?.scrollLeft,
+    document.querySelector("#host")?.shadowRoot?.querySelector("#inner")?.scrollLeft,
+  ]);
+  expect(left).toEqual([40, 0, 0]);
+});

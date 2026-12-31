@@ -716,7 +716,7 @@ test("the suppression table redacts email addresses from the public reason", () 
     repo: "malinfossum/x",
     file: "Directory.Build.props",
     advisory: "https://github.com/advisories/GHSA-1",
-    reason: "2026-09-30 mail m.fossum@proton.me",
+    reason: "2026-09-30 mail private@example.com",
   });
   assert.ok(!row.includes("@"));
   assert.ok(row.includes("[redacted]"));

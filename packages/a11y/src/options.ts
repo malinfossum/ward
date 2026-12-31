@@ -83,7 +83,12 @@ export function validateOptions(options: A11yOptions): void {
     for (const route of routes) {
       if (!route.startsWith("/")) stop(`the route "${route}" must start with /.`);
       const normal = normalizeRoute(route);
-      if (seen.has(normal)) stop(`the route "${route}" is listed twice under "${lang}".`);
+      if (seen.has(normal)) {
+        const part = /[?#]/.test(route)
+          ? " A route is a page of the build, and what follows ? or # is not part of it."
+          : "";
+        stop(`the route "${route}" is listed twice under "${lang}".${part}`);
+      }
       seen.add(normal);
       listed.add(normal);
     }
