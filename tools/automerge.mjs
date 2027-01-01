@@ -222,6 +222,7 @@ export const readText = (command, args) =>
 // the new commit, so finding one is not a failure. Auto-merge still goes off
 // first: GitHub doesn't promise the order of queued runs, so this one can have
 // canceled the newer run, and nothing would be left to refuse the new commit.
+// When the newer run has finished, nothing turns it on again, hence the warning.
 export function autoMerge(env, gh, log = console.log) {
   const json = (...args) => JSON.parse(gh.read(...args));
   const view = (fields) => json("pr", "view", env.PR_URL, "--json", fields);
@@ -237,9 +238,14 @@ export function autoMerge(env, gh, log = console.log) {
     return false;
   };
   const leaveToNewerRun = (head) => {
-    const off = disableAutoMerge();
-    log(`::notice::The PR has moved on to ${escapeData(head.slice(0, 7))}; its newer run decides.`);
-    return off;
+    if (!disableAutoMerge()) return false;
+    const next = `The PR has moved on to ${head.slice(0, 7)}, and its newer run decides. If that run has finished or was canceled, re-run it.`;
+    log(
+      autoMergeOn
+        ? `::warning::${escapeData(`Auto-merge is off. ${next}`)}`
+        : `::notice::${escapeData(next)}`,
+    );
+    return true;
   };
 
   try {
@@ -271,8 +277,11 @@ export function autoMerge(env, gh, log = console.log) {
     }
     const coAuthor = (env.CO_AUTHOR ?? "").trim();
     if (!gh.run(...mergeArgs(env.PR_URL, commits, coAuthor, env.HEAD_SHA))) {
-      const head = view("headRefOid").headRefOid;
-      if (head !== env.HEAD_SHA) return leaveToNewerRun(head);
+      // GitHub can have taken the call although its answer was lost.
+      autoMergeOn = true;
+      const now = view("headRefOid,autoMergeRequest");
+      autoMergeOn = now.autoMergeRequest != null;
+      if (now.headRefOid !== env.HEAD_SHA) return leaveToNewerRun(now.headRefOid);
       throw new Error("gh pr merge failed");
     }
     log(oneLine(`Auto-merge enabled: ${result.reason}`));

@@ -233,8 +233,9 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
   the next run refuses, and every refusal also turns off auto-merge that an earlier run enabled, so the
   PR becomes mine to merge;
 - the PR's head is still the commit the run was started for, and the merge call names that commit
-  (`--match-head-commit`). When a push has moved the head, the run changes nothing and ends green,
-  because the push started a run of its own;
+  (`--match-head-commit`). When a push has moved the head, the run turns off auto-merge an earlier run
+  enabled, because GitHub doesn't promise the order of queued runs, and leaves the decision to the run
+  that push started. It warns when it turned something off, and ends red only when that fails;
 - `update-type` is `version-update:semver-patch` or `version-update:semver-minor`, or it is
   `version-update:semver-major` and `dependency-type` is `direct:development`. fetch-metadata reports
   the most production-like type among the PR's dependencies, so that means every one is a development

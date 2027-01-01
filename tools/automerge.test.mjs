@@ -430,11 +430,13 @@ test("Ward's identity check accepts the auto-merged squash commit", () => {
 
 // What GitHub answers during one run. heads holds the PR's head at each read,
 // the last one repeated; an Error instead of a head is a read that failed.
+// lands is a merge call GitHub took although gh reported a failure.
 function fakeGh({
   heads = [HEAD],
   on = false,
   author = DEPENDABOT,
   merges = true,
+  lands = false,
   disables = true,
 }) {
   const calls = [];
@@ -456,6 +458,7 @@ function fakeGh({
       const disable = args.includes("--disable-auto");
       calls.push(disable ? "disable" : "merge");
       if (!disable) assert.equal(args[args.indexOf("--match-head-commit") + 1], HEAD);
+      if (!disable && lands) on = true;
       return disable ? disables : merges;
     },
   };
@@ -500,7 +503,9 @@ test("a push before the run read the PR turns auto-merge off for the newer run t
     const { ok, calls, log } = runAutoMerge({ heads: [NEWER], on });
     assert.equal(ok, true);
     assert.deepEqual(calls, on ? ["disable"] : []);
-    assert.match(log, /^::notice::.*2222222.*newer run/);
+    // Turned off after the newer run finished, nothing turns it on again, so I have to see it.
+    assert.match(log, on ? /^::warning::Auto-merge is off.*2222222/ : /^::notice::.*2222222/);
+    assert.match(log, /newer run decides.*re-run it/);
   }
 });
 
@@ -514,13 +519,25 @@ test("a push between the decision and the merge call is no failure", () => {
   const { ok, calls, log } = runAutoMerge({ heads: [HEAD, NEWER], on: true, merges: false });
   assert.equal(ok, true);
   assert.deepEqual(calls, ["merge", "disable"]);
-  assert.match(log, /^::notice::.*newer run/);
+  assert.match(log, /^::warning::.*newer run/);
 });
 
 test("a merge call that fails on the judged commit turns auto-merge off and fails", () => {
   const gh = fakeGh({ on: true, merges: false });
   assert.throws(() => autoMerge(EVENT, gh, () => {}), /gh pr merge failed/);
   assert.deepEqual(gh.calls, ["merge", "disable"]);
+});
+
+test("a merge call GitHub took although it reported a failure is turned off again", () => {
+  const gh = fakeGh({ merges: false, lands: true });
+  assert.throws(() => autoMerge(EVENT, gh, () => {}), /gh pr merge failed/);
+  assert.deepEqual(gh.calls, ["merge", "disable"]);
+  const moved = runAutoMerge({ heads: [HEAD, NEWER], merges: false, lands: true });
+  assert.deepEqual(moved.calls, ["merge", "disable"]);
+  // With no answer after the call, it counts as on.
+  const unread = fakeGh({ heads: [HEAD, new Error("HTTP 502")], merges: false });
+  assert.throws(() => autoMerge(EVENT, unread, () => {}), /HTTP 502/);
+  assert.deepEqual(unread.calls, ["merge", "disable"]);
 });
 
 test("a merge call that fails with no answer about the head still turns auto-merge off", () => {
@@ -544,11 +561,17 @@ test("a refusal turns off auto-merge an earlier run enabled, and only then", () 
   assert.deepEqual(runAutoMerge({ author }).calls, []);
 });
 
-test("a dependency name cannot break out of the refusal notice", () => {
-  const lines = [];
-  const event = { ...EVENT, ECOSYSTEM: "pip%0A::error::forged" };
-  autoMerge(event, fakeGh({}), (line) => lines.push(line));
-  assert.match(lines.join("\n"), /pip%250A::error::forged/);
+test("an ecosystem or a dependency name cannot break out of the refusal notice", () => {
+  const forged = [
+    { ECOSYSTEM: "pip%0A::error::forged" },
+    { ECOSYSTEM: "nuget", DEPENDENCIES: "Microsoft.AspNetCore.X%0A::error::forged" },
+    { ECOSYSTEM: "github_actions", DEPENDENCIES: "someone/action%0A::error::forged" },
+  ];
+  for (const event of forged) {
+    const lines = [];
+    autoMerge({ ...EVENT, ...event }, fakeGh({}), (line) => lines.push(line));
+    assert.match(lines.join("\n"), /^::notice::.*%250A::error::forged/);
+  }
 });
 
 test("a refusal that cannot turn auto-merge off fails the job", () => {
