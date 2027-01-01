@@ -1197,18 +1197,14 @@ function mergeParameters(mine, theirs) {
 
 // The branches both guard. The repo's excludes stay, so ~ALL does not start
 // guarding the branches Dependabot pushes to; one that hits the default branch
-// goes, because that branch would be left without the gate. The default branch
-// is added unless the repo names it or ~ALL: adding it then changes nothing and
-// would read as an update. Another pattern is not trusted to match it.
+// goes, because that branch would be left without the gate.
 function mergeRefs(mine, theirs, branch) {
-  const own = theirs?.include ?? [];
-  const named = ["~DEFAULT_BRANCH", "~ALL", `refs/heads/${branch}`].some((r) => own.includes(r));
   const hitsDefault = (pattern) =>
     ["~DEFAULT_BRANCH", "~ALL"].includes(pattern) ||
     !branch ||
     posix.matchesGlob(`refs/heads/${branch}`, pattern);
   return {
-    include: named ? own : [...new Set([...mine.include, ...own])],
+    include: [...new Set([...mine.include, ...(theirs?.include ?? [])])],
     exclude: (theirs?.exclude ?? []).filter((pattern) => !hitsDefault(pattern)),
   };
 }
@@ -1289,6 +1285,14 @@ function contains(want, have) {
 export function sameRuleset(existing, body) {
   const { enforcement, conditions, bypass_actors, rules } = body;
   return contains({ enforcement, conditions, bypass_actors, rules }, existing);
+}
+
+// The default branch is new in the list of guarded branches, and nothing else
+// that the ruleset does differs.
+function onlyAddsBranch(existing, body) {
+  const { include } = body.conditions.ref_name;
+  const ref_name = { ...existing.conditions.ref_name, include };
+  return sameRuleset({ ...existing, conditions: { ref_name } }, body);
 }
 
 // One line per difference the update makes, with the old and the new value.
@@ -1379,9 +1383,10 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
   });
   const action = !state.existing ? "create" : sameRuleset(state.existing, body) ? "keep" : "update";
   // An update would change the rules on the other branches too, and a new rule
-  // there can refuse every direct push, Dependabot's included.
+  // there can refuse every direct push, Dependabot's included. Adding the
+  // default branch to the list changes nothing for them.
   const others = otherBranches(state.existing, state.branch);
-  if (action === "update" && others.length) {
+  if (action === "update" && others.length && !onlyAddsBranch(state.existing, body)) {
     const stop = `The ruleset "${state.existing.name}" also covers ${others.join(", ")}, and an update would change the rules there too; limit it to ${state.branch} by hand, then rerun. The other branches lose its rules, and a second branch ruleset for them is a stop as well.`;
     return { stops: [stop], wait: "", action: "", body: null };
   }
@@ -1396,7 +1401,8 @@ async function rulesetCommand(state, argv, token, template) {
   if (plan.stops.length) return { lines: plan.stops.map((s) => say("stop", s)), exitCode: 1 };
   if (plan.wait) return { lines: [say("wait", plan.wait)], exitCode: 1 };
   const bypass = plan.body.bypass_actors.length ? " (repository admin bypass)" : "";
-  const what = `ruleset "${plan.body.name}" with ${plan.body.rules.map((r) => r.type).join(", ")}${bypass}`;
+  const { name } = plan.action === "keep" ? state.existing : plan.body;
+  const what = `ruleset "${name}" with ${plan.body.rules.map((r) => r.type).join(", ")}${bypass}`;
   const lines = [say(plan.action, what)];
   if (plan.action === "update") {
     for (const change of rulesetChanges(state.existing, plan.body)) {

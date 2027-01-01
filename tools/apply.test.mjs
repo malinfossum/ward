@@ -2071,7 +2071,7 @@ test("mergeRuleset keeps the stricter code scanning threshold and the repo's own
   );
 });
 
-test("mergeRuleset adds the default branch only where the repo's ruleset does not name it yet", () => {
+test("mergeRuleset adds the default branch to the branches a repo guards", () => {
   const ref = (include, exclude) => ({ conditions: { ref_name: { include, exclude } } });
   const merged = (include, exclude) =>
     mergeRuleset(RULESET, ownRuleset({}, ref(include, exclude)), { branch: "main" }).conditions
@@ -2080,15 +2080,11 @@ test("mergeRuleset adds the default branch only where the repo's ruleset does no
     include: ["~DEFAULT_BRANCH", "refs/heads/release/*"],
     exclude: [],
   });
-  for (const named of ["~DEFAULT_BRANCH", "~ALL", "refs/heads/main"]) {
-    const include = ["refs/heads/release/*", named];
-    assert.deepEqual(merged(include, []).include, include, named);
-  }
-  // A pattern is not trusted to match: read wrong, it would leave main without the gate.
-  assert.ok(merged(["refs/heads/m*"], []).include.includes("~DEFAULT_BRANCH"));
+  // A branch guarded by name stays behind when the default branch changes.
+  assert.deepEqual(merged(["refs/heads/main"], []).include, ["~DEFAULT_BRANCH", "refs/heads/main"]);
   // ~ALL without its exclude would lock the branches Dependabot pushes to.
   assert.deepEqual(merged(["~ALL"], ["refs/heads/dependabot/**/*"]), {
-    include: ["~ALL"],
+    include: ["~DEFAULT_BRANCH", "~ALL"],
     exclude: ["refs/heads/dependabot/**/*"],
   });
   // An exclude that hits the default branch would leave it without the gate.
@@ -2177,7 +2173,7 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   assert.ok(!types(skipped.body).includes("code_scanning"));
 });
 
-test("planRuleset: a ruleset that also covers other branches is never updated", () => {
+test("planRuleset: a ruleset that also covers other branches only ever gets the default branch added", () => {
   const plan = (include, rules, { exclude = [], ...over } = {}) => {
     const conditions = { ref_name: { include, exclude } };
     const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions, rules, ...over };
@@ -2197,13 +2193,21 @@ test("planRuleset: a ruleset that also covers other branches is never updated", 
   // This exclude hits main, so it would go, and maintenance would be locked with it.
   assert.equal(plan(["~ALL"], RULESET.rules, { exclude: ["refs/heads/m*"] }).stops.length, 1);
   // Nothing to change, or only ever on the default branch.
+  // The other branches would lose the bypass their direct pushes may depend on.
+  assert.equal(plan(["~ALL"], RULESET.rules, { bypass_actors: ADMIN }).stops.length, 1);
+  const exclude = ["refs/heads/dependabot/**"];
   for (const include of [
     ["~ALL"],
-    ["~DEFAULT_BRANCH", "~ALL"],
     ["refs/heads/main", "refs/heads/dev"],
+    ["refs/heads/**/*"],
+    ["refs/heads/release/*"],
   ]) {
-    const kept = plan(include, RULESET.rules, { exclude: ["refs/heads/dependabot/**"] });
-    assert.deepEqual([kept.action, kept.stops], ["keep", []], include.join());
+    const added = plan(include, RULESET.rules, { exclude });
+    assert.deepEqual([added.action, added.stops], ["update", []], include.join());
+    const ref = { include: ["~DEFAULT_BRANCH", ...include], exclude };
+    assert.deepEqual(added.body.conditions.ref_name, ref);
+    assert.deepEqual(added.body.rules, RULESET.rules);
+    assert.equal(plan(ref.include, RULESET.rules, { exclude }).action, "keep", include.join());
   }
   assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).action, "update");
 });
@@ -2269,18 +2273,21 @@ test("ruleset command: POST when none, PUT by id when one, nothing without --app
         ],
         "GET",
       ],
-      [/\/rulesets\/42$/, 200, asExisting(body), "GET"],
+      [/\/rulesets\/42$/, 200, { ...asExisting(body), name: "protect" }, "GET"],
       [/\/rulesets\/42$/, 200, { id: 42 }, "PUT"],
     ]),
   );
   try {
     const kept = await runApply(["ruleset", "malinfossum/x", "--apply"], ENV);
-    assert.ok(kept.lines[0].startsWith("keep    ruleset"));
+    assert.ok(kept.lines[0].startsWith('keep    ruleset "protect"'));
     assert.deepEqual(one.writes(), []);
     assert.equal(kept.lines.length, 1);
     const shown = await runApply(["ruleset", "malinfossum/x", "--no-codeql"], ENV);
     assert.ok(shown.lines[0].startsWith("update  ruleset"));
-    assert.deepEqual(shown.lines.slice(1), ["change  rule code_scanning: removed"]);
+    assert.deepEqual(shown.lines.slice(1), [
+      'change  name: "protect" -> "main"',
+      "change  rule code_scanning: removed",
+    ]);
     assert.deepEqual(one.writes(), []);
     const updated = await runApply(["ruleset", "malinfossum/x", "--apply", "--no-codeql"], ENV);
     assert.deepEqual(one.writes(), [["PUT", "/repos/malinfossum/x/rulesets/42"]]);
