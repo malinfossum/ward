@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
 import { languagesFor, trackedFiles } from "./codeql-languages.mjs";
@@ -293,13 +293,14 @@ function gitFiles(dir) {
   });
 }
 
-// Every file under dir as a repo-relative path with forward slashes, minus
+// Every file under dir as a repo-relative path with forward slashes (on Linux a
+// backslash is part of a name, so only the platform's separator turns), minus
 // the prefixes stack detection ignores (node_modules, bin, obj, .git).
 export function listTree(dir, stacks) {
   const walked = () =>
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
-      .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+      .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll(sep, "/"));
   return (gitFiles(dir) ?? walked()).filter((path) => !ignored(path, stacks.ignore)).sort();
 }
 
