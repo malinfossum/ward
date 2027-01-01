@@ -232,6 +232,9 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
 - every commit on the PR is authored by Dependabot. When I push a commit of my own onto a Dependabot PR,
   the next run refuses, and every refusal also turns off auto-merge that an earlier run enabled, so the
   PR becomes mine to merge;
+- the PR's head is still the commit the run was started for, and the merge call names that commit
+  (`--match-head-commit`). When a push has moved the head, the run changes nothing and ends green,
+  because the push started a run of its own;
 - `update-type` is `version-update:semver-patch` or `version-update:semver-minor`, or it is
   `version-update:semver-major` and `dependency-type` is `direct:development`. fetch-metadata reports
   the most production-like type among the PR's dependencies, so that means every one is a development

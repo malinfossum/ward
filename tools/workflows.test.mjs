@@ -93,6 +93,13 @@ test("dependabot-automerge.yml runs the decision even when fetch-metadata fails"
   assert.match(step[1], /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
 });
 
+// The event's head, not the live one: it is the commit this run was started for.
+test("dependabot-automerge.yml tells the decision which commit the run is for", () => {
+  const text = readFileSync(".github/workflows/dependabot-automerge.yml", "utf8");
+  const step = text.match(/- name: Merge when safe\r?\n((?: {8}.*\r?\n?)+)/);
+  assert.match(step[1], /^ {10}HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
+});
+
 // An auto-merge starts no workflow, so identity first reads the squash commit
 // on my next push to main. Its co-author must be an address identity allows.
 test("the default auto-merge co-author is an address ci.yml allows by default", () => {
