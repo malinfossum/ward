@@ -90,8 +90,9 @@ test("a guarded file in a folder git would quote is found", () => {
   assert.deepEqual(changedChecks(dir, ...shas), ["blåbær/biome.json"]);
 });
 
+const pkg = (scripts, version) => JSON.stringify({ scripts, devDependencies: { a: version } });
+
 test("a package.json counts when its scripts change, and not for a dependency bump", () => {
-  const pkg = (scripts, version) => JSON.stringify({ scripts, devDependencies: { a: version } });
   const { dir, shas } = repoOf(
     {
       "package.json": pkg({ test: "x" }, "1.0.0"),
@@ -106,7 +107,6 @@ test("a package.json counts when its scripts change, and not for a dependency bu
 });
 
 test("scripts main changed after the branch was cut are not the pull request's change", () => {
-  const pkg = (scripts, version) => JSON.stringify({ scripts, devDependencies: { a: version } });
   const { dir, shas, commit } = repoOf(
     { "package.json": pkg({ test: "x" }, "1.0.0") },
     { "package.json": pkg({ test: "x" }, "1.1.0") },

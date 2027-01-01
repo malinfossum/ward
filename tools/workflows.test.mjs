@@ -526,9 +526,14 @@ function runStep(name, cwd, env = {}, before = "") {
   });
 }
 
-const tarballDir = (t, files) => {
+const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ward-publish-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const tarballDir = (t, files) => {
+  const dir = tempDir(t);
   mkdirSync(join(dir, "tarball"));
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, "tarball", name), content);
@@ -578,8 +583,7 @@ test("the stage job compares before it stages, with the pack job's own output", 
 test("the pack job hands over one tarball's checksum, and stops on two", (t) => {
   const name = "Pack, and print the checksums to compare on npmjs.com";
   const pack = (files) => {
-    const dir = mkdtempSync(join(tmpdir(), "ward-pack-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = tempDir(t);
     const env = {
       RUNNER_TEMP: dir.replaceAll("\\", "/"),
       GITHUB_OUTPUT: join(dir, "output").replaceAll("\\", "/"),
