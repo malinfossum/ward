@@ -168,8 +168,8 @@ test("wardTargets reads the Ward SHAs a diff adds, not the ones it removes", () 
   assert.deepEqual(wardTargets(diff), [MAIN_ONLY, RELEASE]);
 });
 
-// GitHub's compare answer carries every commit and file since the release, so
-// it grows with main. It was 1.5 MB for v1.12.0.
+// GitHub's compare answer carries commits and file patches, and can pass 1 MiB.
+// It was 1.5 MB for v1.12.0.
 test("wardPinsOf reads only the status of a compare, however much main has moved", () => {
   const sha = "1f34f3f7681c391c46298a5c519d0e972fea5fd3";
   const comparison = { status: "ahead", files: [{ patch: "x".repeat(1_500_000) }] };
@@ -193,8 +193,25 @@ test("wardPinsOf reads only the status of a compare, however much main has moved
   ]);
   assert.ok(compareBytes < 100, `read ${compareBytes} characters of the compare answer`);
 
+  // A bump judged before main moves past the release.
+  comparison.status = "identical";
+  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText)[0].onMain, true);
   comparison.status = "diverged";
   assert.equal(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText)[0].onMain, false);
+});
+
+test("wardPinsOf reports a SHA with no release tag without comparing it", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const ghText = (...args) => {
+    if (args[1] === "diff")
+      return `+    uses: malinfossum/ward/.github/workflows/codeql.yml@${sha}\n`;
+    assert.ok(args.at(-1).includes("/tags"), args.join(" "));
+    return "[[]]";
+  };
+  const gh = (...args) => JSON.parse(ghText(...args));
+  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText), [
+    { sha, release: null, onMain: false },
+  ]);
 });
 
 test("readText takes an answer larger than Node's 1 MiB default", () => {
@@ -352,8 +369,16 @@ const dependabotBody = [
   "Signed-off-by: dependabot[bot] <support@github.com>",
 ].join("\n");
 
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+
+test("the merge call is tied to the commit that was judged", () => {
+  const args = mergeArgs(URL, [], "", HEAD);
+  assert.equal(args[args.indexOf("--match-head-commit") + 1], HEAD);
+  assert.throws(() => mergeArgs(URL, [], "", undefined), /head commit/);
+});
+
 test("the merge call carries my co-author trailer in the squash body", () => {
-  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], ME);
+  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], ME, HEAD);
   assert.deepEqual(args.slice(0, 4), ["pr", "merge", "--auto", "--squash"]);
   assert.equal(args.at(-1), URL);
   const body = args[args.indexOf("--body") + 1];
@@ -378,14 +403,14 @@ test("an empty commit body leaves only the trailer", () => {
 });
 
 test("no co-author leaves GitHub's default squash body", () => {
-  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], "");
-  assert.deepEqual(args, ["pr", "merge", "--auto", "--squash", URL]);
+  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], "", HEAD);
+  assert.ok(!args.includes("--body"));
 });
 
 test("a co-author that is not Name <address> is refused", () => {
   const bad = ["malinfossum.dev@proton.me", "Malin <nope>", "Malin <a@b>\nCo-authored-by: X <x@y>"];
   for (const value of bad) {
-    assert.throws(() => mergeArgs(URL, [], value), /Name <address>/, value);
+    assert.throws(() => mergeArgs(URL, [], value, HEAD), /Name <address>/, value);
   }
 });
 

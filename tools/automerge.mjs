@@ -164,9 +164,11 @@ export function squashBody(commits, coAuthor) {
   return `${body}${last.every((line) => TRAILER.test(line)) ? "\n" : "\n\n"}${trailer}`;
 }
 
-// Without a co-author, GitHub writes its default squash body.
-export function mergeArgs(prUrl, commits, coAuthor) {
-  const args = ["pr", "merge", "--auto", "--squash"];
+// Tied to the commit that was judged, so a push in between is refused instead
+// of armed. Without a co-author, GitHub writes its default squash body.
+export function mergeArgs(prUrl, commits, coAuthor, head) {
+  if (!head) throw new Error("no head commit to tie the merge to");
+  const args = ["pr", "merge", "--auto", "--squash", "--match-head-commit", head];
   if (coAuthor) {
     if (!CO_AUTHOR.test(coAuthor)) throw new Error("co-author must read Name <address>");
     args.push("--body", squashBody(commits, coAuthor));
@@ -190,8 +192,8 @@ export function wardPinsOf(prUrl, gh, ghText) {
   return shas.map((sha) => {
     const release = releases.get(sha) ?? null;
     if (!release) return { sha, release, onMain: false };
-    // The status alone: the full answer holds every commit and file since the
-    // release, and grows with main.
+    // The status alone: the full answer carries commits and file patches, and
+    // can pass 1 MiB.
     const compare = `repos/${WARD_REPO}/compare/${sha}...main`;
     const status = ghText("api", compare, "--jq", ".status").trim();
     return { sha, release, onMain: status === "ahead" || status === "identical" };
@@ -209,12 +211,12 @@ function main() {
 
   // Fetched first, outside the try/catch below, so that a failure further
   // down still knows whether auto-merge is currently on.
-  const { commits, autoMergeRequest } = gh(
+  const { commits, autoMergeRequest, headRefOid } = gh(
     "pr",
     "view",
     env.PR_URL,
     "--json",
-    "commits,autoMergeRequest",
+    "commits,autoMergeRequest,headRefOid",
   );
 
   // Every refusal, and every failure below, turns off auto-merge that an
@@ -256,7 +258,7 @@ function main() {
       console.log(`::notice::Leaving this PR for review: ${result.reason}`);
       return;
     }
-    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim());
+    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim(), headRefOid);
     execFileSync("gh", args, { stdio: "inherit" });
     console.log(`Auto-merge enabled: ${result.reason}`);
   } catch (error) {
