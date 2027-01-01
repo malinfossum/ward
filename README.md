@@ -23,6 +23,28 @@ For the whole standard, [`tools/apply.mjs`](tools/apply.mjs) detects the stacks,
 
 ---
 
+## Calling Ward from your own account
+
+The defaults are mine, so two inputs need your own address. Without them the identity check rejects your commits, and every Dependabot bump that merges on its own credits me as a co-author.
+
+```yaml
+jobs:
+  ward:
+    uses: malinfossum/ward/.github/workflows/ci.yml@v1
+    with:
+      allowed-emails: you@example.com
+
+  automerge:
+    # keep the if, permissions and uses lines from the template
+    with:
+      co-author: Your Name <you@example.com>   # or "" for no co-author
+```
+
+- **My releases reach you without a review.** `@v1` moves with every release, and the `automerge` job merges bumps of Ward's pinned workflows by itself when they point at a release tag. To review them first, pin `ci.yml` to a commit SHA and leave the `automerge` job out.
+- **github.com only.** The tools call `api.github.com`, so Ward does not run on GitHub Enterprise Server.
+
+---
+
 ## Modules
 
 | Module | What it checks | Input |
