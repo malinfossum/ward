@@ -263,9 +263,9 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
   workflow reads the rules of the PR's base branch through the API and refuses if `ward / gate` is
   missing.
 
-The merge itself waits for `ward / gate` and CodeQL. Majors, runtime-bound packages, ecosystems no
-module tests, third-party actions and Ward's own bumps stay as open PRs for me. Squash is the method
-because a Dependabot PR is one commit.
+The merge itself waits for `ward / gate` and CodeQL. Production and indirect majors, runtime-bound
+packages, ecosystems no module tests, third-party actions and Ward bumps to an untagged commit stay as
+open PRs for me. Squash is the method because a Dependabot PR is one commit.
 
 **Each squash merge names me as a co-author.** The squash commit is Dependabot's, so without a trailer no
 auto-merge counts on my contributions graph. The workflow passes `--body` with GitHub's default squash body
@@ -292,9 +292,9 @@ Every repo runs Ward's code, so Ward is the most trusted repo I own and gets the
   read-only token and no secrets, so a bad module can at worst report a false green. The auto-merge job
   holds `contents: write` and `pull-requests: write`, so it is the one that matters.
 - **Pinning:** callers use `@v1` for the read-only CI entry point, so improvements propagate. The
-  `automerge` job is pinned to a full commit SHA with a version comment; Dependabot proposes each bump as
-  a PR I read, so the write-holding code never changes under a repo silently, and auto-merge never
-  merges that bump.
+  `automerge` job is pinned to a full commit SHA with a version comment, and Dependabot proposes each bump
+  as a PR. Auto-merge takes that bump only to a release tag on Ward's main, which is my review of the
+  write-holding code; any other target waits for me.
 - **Ward's own auto-merge job** calls `dependabot-automerge.yml` at a released SHA, never by `./` path:
   a `./` reference runs the PR head's version of the workflow, with write access, before I have
   reviewed it. Ward gets the job at a released commit (`v1.1.0` today, Plan 5), and a test bans `./` references to

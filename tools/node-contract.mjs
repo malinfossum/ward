@@ -175,7 +175,9 @@ function main() {
 
   let failed = 0;
   for (const script of missing) {
-    console.log(`::error::package.json has no "${script}" script, which this repo needs`);
+    console.log(
+      `::error::${escapeData(`package.json has no "${script}" script, which this repo needs`)}`,
+    );
     failed++;
   }
   for (const step of steps) {

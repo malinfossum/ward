@@ -7,7 +7,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DEPENDABOT } from "./identity.mjs";
-import { escapeData } from "./log.mjs";
+import { escapeData, oneLine } from "./log.mjs";
 
 export const RUNTIME_BOUND = [
   /^Microsoft\.AspNetCore\./i,
@@ -218,32 +218,34 @@ export const readText = (command, args) =>
 // whether the call worked. The answer is false when auto-merge should be off
 // and could not be turned off.
 //
-// A push while this runs starts a run of its own, queued behind this one, and
-// that run decides about the new commit. So this one only ever acts on the
-// commit it was started for, and finding a newer one is not a failure.
+// A push while this runs starts a run of its own, and that run decides about
+// the new commit, so finding one is not a failure. Auto-merge still goes off
+// first: GitHub doesn't promise the order of queued runs, so this one can have
+// canceled the newer run, and nothing would be left to refuse the new commit.
 export function autoMerge(env, gh, log = console.log) {
   const json = (...args) => JSON.parse(gh.read(...args));
   const view = (fields) => json("pr", "view", env.PR_URL, "--json", fields);
-  const leaveToNewerRun = (head) => {
-    log(`::notice::The PR has moved on to ${escapeData(head.slice(0, 7))}; its newer run decides.`);
-    return true;
-  };
 
-  // Every refusal, and every failure below, turns off auto-merge that an
+  // Every refusal, failure and moved PR below turns off auto-merge that an
   // earlier run enabled, for example before I pushed a commit of my own onto
   // the PR. It counts as on until GitHub has said it is off.
   let autoMergeOn = true;
   const disableAutoMerge = () => {
     if (!autoMergeOn) return true;
     if (gh.run("pr", "merge", "--disable-auto", env.PR_URL)) return true;
-    log(`::error::Failed to disable auto-merge on ${env.PR_URL}`);
+    log(`::error::${escapeData(`Failed to disable auto-merge on ${env.PR_URL}`)}`);
     return false;
+  };
+  const leaveToNewerRun = (head) => {
+    const off = disableAutoMerge();
+    log(`::notice::The PR has moved on to ${escapeData(head.slice(0, 7))}; its newer run decides.`);
+    return off;
   };
 
   try {
     const { headRefOid, commits, autoMergeRequest } = view("headRefOid,commits,autoMergeRequest");
-    if (headRefOid !== env.HEAD_SHA) return leaveToNewerRun(headRefOid);
     autoMergeOn = autoMergeRequest != null;
+    if (headRefOid !== env.HEAD_SHA) return leaveToNewerRun(headRefOid);
     const rules = rulesOrNone(() => json("api", `repos/${env.REPO}/rules/branches/${env.BRANCH}`));
     const dependencies = (env.DEPENDENCIES ?? "")
       .split(",")
@@ -264,7 +266,7 @@ export function autoMerge(env, gh, log = console.log) {
     });
     if (!result.merge) {
       const off = disableAutoMerge();
-      log(`::notice::Leaving this PR for review: ${result.reason}`);
+      log(`::notice::${escapeData(`Leaving this PR for review: ${result.reason}`)}`);
       return off;
     }
     const coAuthor = (env.CO_AUTHOR ?? "").trim();
@@ -273,7 +275,7 @@ export function autoMerge(env, gh, log = console.log) {
       if (head !== env.HEAD_SHA) return leaveToNewerRun(head);
       throw new Error("gh pr merge failed");
     }
-    log(`Auto-merge enabled: ${result.reason}`);
+    log(oneLine(`Auto-merge enabled: ${result.reason}`));
     return true;
   } catch (error) {
     disableAutoMerge();

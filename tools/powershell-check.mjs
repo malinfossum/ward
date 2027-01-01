@@ -26,7 +26,7 @@ export function testFiles(path) {
 }
 
 const NO_TESTS = (path) =>
-  `::error::No Pester tests found under ${path}. A repo with PowerShell tests needs at least one *.Tests.ps1.`;
+  `::error::${escapeData(`No Pester tests found under ${path}. A repo with PowerShell tests needs at least one *.Tests.ps1.`)}`;
 
 // The error lines for one run; none means it passed. counts is what pester.ps1
 // wrote, null when pwsh stopped before it got that far.
@@ -35,7 +35,7 @@ export function verdict(counts, path) {
   const { total, failed, failedBlocks, failedContainers } = counts;
   if (counts.result === "Failed" || failed > 0 || failedBlocks > 0 || failedContainers > 0) {
     return [
-      `::error::Pester failed: ${failed} of ${total} tests, ${failedBlocks} blocks and ${failedContainers} test files.`,
+      `::error::${escapeData(`Pester failed: ${failed} of ${total} tests, ${failedBlocks} blocks and ${failedContainers} test files.`)}`,
     ];
   }
   return total === 0 ? [NO_TESTS(path)] : [];

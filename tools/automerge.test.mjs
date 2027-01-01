@@ -494,19 +494,26 @@ test("a safe bump turns auto-merge on for the commit that was judged", () => {
   assert.match(log, /^Auto-merge enabled: /);
 });
 
-test("a push before the run read the PR leaves auto-merge to the newer run", () => {
+// The newer run can have been canceled by this one, so nothing stays armed for it.
+test("a push before the run read the PR turns auto-merge off for the newer run to decide", () => {
   for (const on of [true, false]) {
     const { ok, calls, log } = runAutoMerge({ heads: [NEWER], on });
     assert.equal(ok, true);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls, on ? ["disable"] : []);
     assert.match(log, /^::notice::.*2222222.*newer run/);
   }
+});
+
+test("a moved PR whose auto-merge cannot be turned off fails the job", () => {
+  const { ok, log } = runAutoMerge({ heads: [NEWER], on: true, disables: false });
+  assert.equal(ok, false);
+  assert.match(log, /::error::Failed to disable auto-merge/);
 });
 
 test("a push between the decision and the merge call is no failure", () => {
   const { ok, calls, log } = runAutoMerge({ heads: [HEAD, NEWER], on: true, merges: false });
   assert.equal(ok, true);
-  assert.deepEqual(calls, ["merge"]);
+  assert.deepEqual(calls, ["merge", "disable"]);
   assert.match(log, /^::notice::.*newer run/);
 });
 
@@ -535,6 +542,13 @@ test("a refusal turns off auto-merge an earlier run enabled, and only then", () 
   assert.deepEqual(on.calls, ["disable"]);
   assert.match(on.log, /^::notice::Leaving this PR for review: /);
   assert.deepEqual(runAutoMerge({ author }).calls, []);
+});
+
+test("a dependency name cannot break out of the refusal notice", () => {
+  const lines = [];
+  const event = { ...EVENT, ECOSYSTEM: "pip%0A::error::forged" };
+  autoMerge(event, fakeGh({}), (line) => lines.push(line));
+  assert.match(lines.join("\n"), /pip%250A::error::forged/);
 });
 
 test("a refusal that cannot turn auto-merge off fails the job", () => {

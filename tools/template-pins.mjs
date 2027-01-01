@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { git } from "./git.mjs";
+import { escapeData } from "./log.mjs";
 
 export const WARD_PINS =
   /(?<![\w.-])malinfossum\/ward\/\.github\/workflows\/([\w.-]+\.yml)@([0-9a-f]{40})(?:[ \t]+#[ \t]*(\S+))?/g;
@@ -77,7 +78,9 @@ function main() {
   const problems = pinProblems(template, tags);
   if (pins !== 2)
     problems.push(`templates/ward.yml has ${pins} Ward pins, expected codeql and automerge`);
-  for (const problem of problems) console.log(`::error file=templates/ward.yml::${problem}`);
+  for (const problem of problems) {
+    console.log(`::error file=templates/ward.yml::${escapeData(problem)}`);
+  }
   if (problems.length > 0) process.exitCode = 1;
   else
     console.log(`templates/ward.yml: both Ward pins sit on release tags (${tags.size} tags read).`);

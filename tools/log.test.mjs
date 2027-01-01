@@ -28,7 +28,7 @@ test("escapeMarkdown leaves no markup, link or table cell in a step summary", ()
 });
 
 test("every workflow command a tool prints escapes the text it is given", () => {
-  const raw = /`::(?:error|warning|notice|\$\{\w+\})::\$\{(?!escapeData\()/;
+  const raw = /`::(?:error|warning|notice|\$\{\w+\})(?: [^`]*)?::[^`]*\$\{(?!escapeData\()/;
   for (const file of readdirSync("tools").filter((name) => /(?<!\.test)\.mjs$/.test(name))) {
     const lines = readFileSync(`tools/${file}`, "utf8").split("\n");
     assert.deepEqual(
