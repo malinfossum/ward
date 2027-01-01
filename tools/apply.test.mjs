@@ -2071,22 +2071,6 @@ test("mergeRuleset keeps the stricter code scanning threshold and the repo's own
   );
 });
 
-test("mergeRuleset guards the default branch alone, whatever it is called", () => {
-  const merged = (include, exclude) =>
-    mergeRuleset(RULESET, ownRuleset({}, { conditions: { ref_name: { include, exclude } } }), {
-      branch: "main",
-    }).conditions.ref_name;
-  // A branch guarded by name stays behind when the default branch changes.
-  for (const include of [["refs/heads/main"], ["~DEFAULT_BRANCH", "refs/heads/main"]]) {
-    assert.deepEqual(merged(include, []).include, ["~DEFAULT_BRANCH"], include.join());
-  }
-  // An exclude that hits the default branch would leave it without the gate.
-  const other = "refs/heads/dependabot/**/*";
-  for (const hit of ["~DEFAULT_BRANCH", "~ALL", "refs/heads/main", "refs/heads/ma*"]) {
-    assert.deepEqual(merged(["~DEFAULT_BRANCH"], [hit, other]).exclude, [other], hit);
-  }
-});
-
 test("rulesetChanges names each difference with its old and new value, and nothing else", () => {
   const own = ownRuleset(
     { required_status_checks: { required_status_checks: [{ context: "api-tests" }] } },
@@ -2194,14 +2178,43 @@ test("planRuleset: a ruleset that covers any branch but the default one stops, w
   }
   const { stops } = plan(["~DEFAULT_BRANCH", "refs/heads/dev", "refs/heads/release/*"]);
   assert.match(stops[0], /covers refs\/heads\/dev, refs\/heads\/release\/\*, /);
-  // Rules written for release branches could block every merge to main.
-  const [release] = plan(["refs/heads/release/*"]).stops;
-  assert.match(release, /delete it, or limit it to main only if all its rules fit there/);
+  // No one piece of advice fits: deleting loses main's own stricter rules, and
+  // limiting moves rules written for other branches onto main.
+  assert.match(
+    stops[0],
+    /for main alone, so I change nothing\..*docs\/apply\.md has both cases\.$/,
+  );
+  assert.doesNotMatch(stops[0], /delete|limit/);
   // Waiting for CodeQL first would only put the stop off.
   const early = plan(["~ALL"], { analyzed: false });
   assert.deepEqual([early.stops.length, early.wait], [1, ""]);
   assert.equal(plan(["~DEFAULT_BRANCH"]).action, "keep");
   assert.equal(plan(["refs/heads/main"]).action, "update");
+  assert.equal(plan(["refs/heads/trunk"], { branch: "trunk" }).action, "update");
+  assert.match(
+    plan(["refs/heads/main"], { branch: "trunk" }).stops[0],
+    /covers refs\/heads\/main,/,
+  );
+});
+
+test("planRuleset: the branch list is the template's, whatever the repo's own says", () => {
+  const ref = { include: ["~DEFAULT_BRANCH"], exclude: [] };
+  // A branch named in either list stays there when the default branch changes:
+  // the gate would stay behind, or be off on the new default branch.
+  for (const ref_name of [
+    { include: ["refs/heads/trunk"], exclude: [] },
+    { include: ["~DEFAULT_BRANCH", "refs/heads/trunk"], exclude: [] },
+    { include: ["~DEFAULT_BRANCH"], exclude: ["refs/heads/dev"] },
+  ]) {
+    const existing = ownRuleset({}, { conditions: { ref_name } });
+    const own = state({ branch: "trunk", rulesets: [{ id: 42 }], existing });
+    const { action, body } = planRuleset(own, RULESET);
+    assert.deepEqual(
+      [action, body?.conditions.ref_name],
+      ["update", ref],
+      JSON.stringify(ref_name),
+    );
+  }
 });
 
 test("planRuleset: two rules of one type the template has stop, so neither one's values are lost", () => {

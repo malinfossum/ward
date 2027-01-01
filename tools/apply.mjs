@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, posix, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
 import { languagesFor, trackedFiles } from "./codeql-languages.mjs";
@@ -1195,21 +1195,6 @@ function mergeParameters(mine, theirs) {
   return merged;
 }
 
-// The default branch alone, by the name that follows a rename: planRuleset stops
-// on a ruleset that covers any other. The repo's excludes stay, but one that
-// hits the default branch goes, because it would leave that branch without the
-// gate.
-function mergeRefs(mine, theirs, branch) {
-  const hitsDefault = (pattern) =>
-    ["~DEFAULT_BRANCH", "~ALL"].includes(pattern) ||
-    !branch ||
-    posix.matchesGlob(`refs/heads/${branch}`, pattern);
-  return {
-    include: mine.include,
-    exclude: (theirs?.exclude ?? []).filter((pattern) => !hitsDefault(pattern)),
-  };
-}
-
 // What a ruleset guards beside the default branch.
 function otherBranches(existing, branch) {
   const own = ["~DEFAULT_BRANCH", `refs/heads/${branch}`];
@@ -1221,12 +1206,9 @@ function otherBranches(existing, branch) {
 // value of each parameter, and the repo's own required checks stay beside
 // ward / gate (workbench's test jobs, varde's api-tests). Bypass actors come
 // from the template alone: one that goes makes the ruleset stricter. The
-// template is never mutated.
-export function mergeRuleset(
-  template,
-  existing,
-  { bypassAdmin = false, noCodeql = false, branch = "" } = {},
-) {
+// branch list is the template's too, a name that follows a rename: planRuleset
+// stops on a ruleset that covers any other branch. The template is never mutated.
+export function mergeRuleset(template, existing, { bypassAdmin = false, noCodeql = false } = {}) {
   const body = structuredClone(template);
   const rules = existing?.rules ?? [];
   if (noCodeql) body.rules = body.rules.filter((rule) => rule.type !== "code_scanning");
@@ -1240,11 +1222,6 @@ export function mergeRuleset(
     const kept = noCodeql ? withoutCodeql(rule) : rule;
     if (kept) body.rules.push(kept);
   }
-  body.conditions.ref_name = mergeRefs(
-    body.conditions.ref_name,
-    existing?.conditions?.ref_name,
-    branch,
-  );
   if (bypassAdmin) {
     body.bypass_actors = [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }];
   }
@@ -1366,7 +1343,7 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
   const others = otherBranches(state.existing, state.branch);
   if (others.length) {
     stops.push(
-      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward's ruleset is for the default branch alone, so I leave it as it is. To use Ward's, delete it, or limit it to ${state.branch} only if all its rules fit there, then rerun. Either way the other branches lose any rules it enforces, and a second branch ruleset for them is a stop as well.`,
+      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward works only with one branch ruleset, for ${state.branch} alone, so I change nothing. What becomes of its rules is a choice to make by hand; docs/apply.md has both cases.`,
     );
   }
   if (stops.length) return { stops, wait: "", action: "", body: null };
@@ -1378,11 +1355,7 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
       : `CodeQL has not analyzed ${state.branch} yet, and a code-scanning rule before that blocks every merge; rerun in a few minutes (up to an hour on a first run).`;
     return { stops, wait, action: "", body: null };
   }
-  const body = mergeRuleset(template, state.existing, {
-    bypassAdmin,
-    noCodeql,
-    branch: state.branch,
-  });
+  const body = mergeRuleset(template, state.existing, { bypassAdmin, noCodeql });
   const action = !state.existing ? "create" : sameRuleset(state.existing, body) ? "keep" : "update";
   return { stops, wait: "", action, body };
 }
