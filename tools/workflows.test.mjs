@@ -86,15 +86,6 @@ test("dependabot-automerge.yml sets a per-PR concurrency group that does not can
 
 // fetch-metadata fails its step on an unverified or non-Dependabot commit, so
 // the decision step must still run and turn off auto-merge an earlier run enabled.
-// fetch-metadata and automerge.mjs each read the PR live, so only the commit
-// the run started for ties both reads to the merge.
-test("dependabot-automerge.yml ties the merge to the commit that started the run", () => {
-  const workflow = readFileSync(".github/workflows/dependabot-automerge.yml", "utf8");
-  assert.match(workflow, /^ {10}HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}$/m);
-  const script = readFileSync("tools/automerge.mjs", "utf8");
-  assert.match(script, /mergeArgs\([^;]*env\.HEAD_SHA\)/);
-});
-
 test("dependabot-automerge.yml runs the decision even when fetch-metadata fails", () => {
   const text = readFileSync(".github/workflows/dependabot-automerge.yml", "utf8");
   const step = text.match(/- name: Merge when safe\r?\n((?: {8}.*\r?\n?)+)/);

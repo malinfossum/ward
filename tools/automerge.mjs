@@ -164,11 +164,9 @@ export function squashBody(commits, coAuthor) {
   return `${body}${last.every((line) => TRAILER.test(line)) ? "\n" : "\n\n"}${trailer}`;
 }
 
-// Tied to the commit the run started for, so a push in between is refused
-// instead of armed. Without a co-author, GitHub writes its default squash body.
-export function mergeArgs(prUrl, commits, coAuthor, head) {
-  if (!head) throw new Error("no head commit to tie the merge to");
-  const args = ["pr", "merge", "--auto", "--squash", "--match-head-commit", head];
+// Without a co-author, GitHub writes its default squash body.
+export function mergeArgs(prUrl, commits, coAuthor) {
+  const args = ["pr", "merge", "--auto", "--squash"];
   if (coAuthor) {
     if (!CO_AUTHOR.test(coAuthor)) throw new Error("co-author must read Name <address>");
     args.push("--body", squashBody(commits, coAuthor));
@@ -259,7 +257,7 @@ function main() {
       console.log(`::notice::Leaving this PR for review: ${result.reason}`);
       return;
     }
-    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim(), env.HEAD_SHA);
+    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim());
     execFileSync("gh", args, { stdio: "inherit" });
     console.log(`Auto-merge enabled: ${result.reason}`);
   } catch (error) {

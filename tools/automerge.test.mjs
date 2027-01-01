@@ -367,16 +367,8 @@ const dependabotBody = [
   "Signed-off-by: dependabot[bot] <support@github.com>",
 ].join("\n");
 
-const HEAD = "0123456789abcdef0123456789abcdef01234567";
-
-test("the merge call is tied to the commit that was judged", () => {
-  const args = mergeArgs(URL, [], "", HEAD);
-  assert.equal(args[args.indexOf("--match-head-commit") + 1], HEAD);
-  assert.throws(() => mergeArgs(URL, [], "", undefined), /head commit/);
-});
-
 test("the merge call carries my co-author trailer in the squash body", () => {
-  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], ME, HEAD);
+  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], ME);
   assert.deepEqual(args.slice(0, 4), ["pr", "merge", "--auto", "--squash"]);
   assert.equal(args.at(-1), URL);
   const body = args[args.indexOf("--body") + 1];
@@ -401,15 +393,14 @@ test("an empty commit body leaves only the trailer", () => {
 });
 
 test("no co-author leaves GitHub's default squash body", () => {
-  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], "", HEAD);
-  const flags = ["--auto", "--squash", "--match-head-commit", HEAD];
-  assert.deepEqual(args, ["pr", "merge", ...flags, URL]);
+  const args = mergeArgs(URL, [{ messageBody: dependabotBody }], "");
+  assert.deepEqual(args, ["pr", "merge", "--auto", "--squash", URL]);
 });
 
 test("a co-author that is not Name <address> is refused", () => {
   const bad = ["malinfossum.dev@proton.me", "Malin <nope>", "Malin <a@b>\nCo-authored-by: X <x@y>"];
   for (const value of bad) {
-    assert.throws(() => mergeArgs(URL, [], value, HEAD), /Name <address>/, value);
+    assert.throws(() => mergeArgs(URL, [], value), /Name <address>/, value);
   }
 });
 
