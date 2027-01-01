@@ -65,16 +65,16 @@ function repoOf(...trees) {
     if (!blobs.has(content)) blobs.set(content, run(["hash-object", "-w", "--stdin"], content));
     return blobs.get(content);
   };
-  let parent = [];
-  const shas = trees.map((tree) => {
+  const commit = (tree, parent) => {
     const entries = Object.entries(tree).map(([path, text]) => `100644 ${blobOf(text)}\t${path}\0`);
     run(["read-tree", "--empty"]);
     run(["update-index", "-z", "--index-info"], entries.join(""));
-    const sha = run(["commit-tree", run(["write-tree"]), ...parent, "-m", "x"]);
-    parent = ["-p", sha];
-    return sha;
-  });
-  return { dir, shas };
+    const parents = parent ? ["-p", parent] : [];
+    return run(["commit-tree", run(["write-tree"]), ...parents, "-m", "x"]);
+  };
+  const shas = [];
+  for (const tree of trees) shas.push(commit(tree, shas.at(-1)));
+  return { dir, shas, commit };
 }
 
 test("a guarded file renamed away is a change to the checks", () => {
@@ -103,6 +103,16 @@ test("a package.json counts when its scripts change, and not for a dependency bu
     },
   );
   assert.deepEqual(changedChecks(dir, ...shas), ["web/package.json"]);
+});
+
+test("scripts main changed after the branch was cut are not the pull request's change", () => {
+  const pkg = (scripts, version) => JSON.stringify({ scripts, devDependencies: { a: version } });
+  const { dir, shas, commit } = repoOf(
+    { "package.json": pkg({ test: "x" }, "1.0.0") },
+    { "package.json": pkg({ test: "x" }, "1.1.0") },
+  );
+  const moved = commit({ "package.json": pkg({ test: "y" }, "1.0.0") }, shas[0]);
+  assert.deepEqual(changedChecks(dir, moved, shas[1]), []);
 });
 
 test("a list of changed files past Node's 1 MiB default is read whole", () => {

@@ -284,8 +284,20 @@ test("checkLinks gives up on a host that never answers", { timeout: 5000 }, asyn
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const findings = await checkLinks(`[x](${url})`, () => true, fetch, 50);
+  const findings = await checkLinks(`[x](${url})`, () => true, fetch, [20, 50]);
   assert.deepEqual(findings, [["links", `Broken link: ${url} → no answer in 0.05 seconds`]]);
+});
+
+// A demo on a free tier sleeps, and the first request is what wakes it.
+test("checkLinks gives a slow host a second, longer try", async () => {
+  const limits = [];
+  const waking = async (_url, { signal }) => {
+    limits.push(signal);
+    if (limits.length === 1) throw new DOMException("timed out", "TimeoutError");
+    return { ok: true, status: 200 };
+  };
+  assert.deepEqual(await checkLinks("[x](https://slow.test)", () => true, waking), []);
+  assert.equal(limits.length, 2);
 });
 
 test("checkLinks calls a refused connection unreachable, not slow", async () => {

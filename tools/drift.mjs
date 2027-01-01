@@ -58,9 +58,12 @@ export function changedChecks(dir, base, head) {
     const listed = read(dir, ["ls-tree", "-z", "--full-tree", ref, "--", `:(literal)${file}`]);
     return listed ? read(dir, ["show", `${ref}:${file}`]) : "";
   };
+  // The list above is the change since the branch was cut, so the old scripts
+  // are read there too: main's own later edits are not this pull request's.
+  const cut = read(dir, ["merge-base", base, head]).trim();
   const scriptEdits = files.filter(
     (file) =>
-      /(^|\/)package\.json$/.test(file) && scriptsChanged(show(base, file), show(head, file)),
+      /(^|\/)package\.json$/.test(file) && scriptsChanged(show(cut, file), show(head, file)),
   );
   return [...guardedChanges(files), ...scriptEdits];
 }

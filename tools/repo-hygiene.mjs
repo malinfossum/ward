@@ -291,9 +291,11 @@ function contextOf(md, index) {
 }
 
 // A host that never answers would otherwise hold the job until its own limit.
-const LINK_TIMEOUT_MS = 10_000;
+// One that sleeps, like a demo on a free tier, is woken by the first try and
+// gets a longer second one.
+const LINK_TIMEOUTS_MS = [10_000, 30_000];
 
-export async function checkLinks(md, exists, fetchImpl = fetch, timeoutMs = LINK_TIMEOUT_MS) {
+export async function checkLinks(md, exists, fetchImpl = fetch, timeouts = LINK_TIMEOUTS_MS) {
   const findings = [];
   for (const path of extractLocalRefs(md)) {
     if (!exists(path)) findings.push(["links", `Dead relative link: ${path}`]);
@@ -301,19 +303,21 @@ export async function checkLinks(md, exists, fetchImpl = fetch, timeoutMs = LINK
   const urls = extractLinks(md);
   const results = await Promise.all(
     urls.map(async (url) => {
-      try {
-        const res = await fetchImpl(url, {
-          method: "GET",
-          redirect: "follow",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        // 403 and 429 are the host throttling a bot, not a broken link.
-        return res.ok || res.status === 403 || res.status === 429 ? null : `${url} → ${res.status}`;
-      } catch (error) {
-        return error.name === "TimeoutError"
-          ? `${url} → no answer in ${timeoutMs / 1000} seconds`
-          : `${url} → unreachable`;
+      for (const timeoutMs of timeouts) {
+        try {
+          const res = await fetchImpl(url, {
+            method: "GET",
+            redirect: "follow",
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          // 403 and 429 are the host throttling a bot, not a broken link.
+          const fine = res.ok || res.status === 403 || res.status === 429;
+          return fine ? null : `${url} → ${res.status}`;
+        } catch (error) {
+          if (error.name !== "TimeoutError") return `${url} → unreachable`;
+        }
       }
+      return `${url} → no answer in ${timeouts.at(-1) / 1000} seconds`;
     }),
   );
   for (const bad of results.filter(Boolean)) findings.push(["links", `Broken link: ${bad}`]);

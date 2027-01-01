@@ -51,6 +51,7 @@ export const indentOf = (line) => line.match(/^\s*/)[0].length;
 // JSON's escapes are the ones I write; any other stays as it is.
 export function unquote(value) {
   const text = value.trim();
+  if (text.startsWith("#")) return "";
   const double = text.match(/^"((?:[^"\\]|\\.)*)"(?:\s+#.*)?$/);
   if (double) {
     try {

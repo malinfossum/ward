@@ -1463,4 +1463,5 @@ test("parseCaller reads a quoted input as YAML does", () => {
   assert.equal(read("'it''s #1' # comment"), "it's #1");
   assert.equal(read('"src\\App"'), "src\\App", "not a JSON escape: kept as written");
   assert.equal(read("web # comment"), "web");
+  assert.equal(read("  # off"), "", "a comment alone is an empty value");
 });
