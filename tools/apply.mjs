@@ -1209,6 +1209,17 @@ function mergeRefs(mine, theirs, branch) {
   };
 }
 
+// The branches beside the default one that the gate's rules would newly lock. A
+// repo can guard ~ALL or gh-pages against deletion alone, and a pull-request or
+// status-check rule there refuses every direct push, Dependabot's included.
+function newlyLocked(existing, branch) {
+  const active = existing?.enforcement === "active";
+  const has = (type) => active && existing.rules?.some((rule) => rule.type === type);
+  if (!existing || (has("pull_request") && has("required_status_checks"))) return [];
+  const own = ["~DEFAULT_BRANCH", `refs/heads/${branch}`];
+  return (existing.conditions?.ref_name?.include ?? []).filter((ref) => !own.includes(ref));
+}
+
 // The template joined with what the repo has, never looser than either: a rule
 // type the template does not know stays, a rule both have keeps the stricter
 // value of each parameter, and the repo's own required checks stay beside
@@ -1296,6 +1307,8 @@ export function rulesetChanges(existing, body) {
   }
   const rules = existing.rules ?? [];
   for (const rule of body.rules) {
+    // A rule kept as it is: a ruleset can hold two of one type.
+    if (rules.some((r) => contains(rule, r))) continue;
     const own = rules.find((r) => r.type === rule.type);
     if (!own) changes.push(`rule ${rule.type}: added`);
     else {
@@ -1333,6 +1346,12 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
   if (state.empty) {
     stops.push(
       `${state.repo} has no commits yet, and the ruleset's pull-request rule would refuse the first push to ${state.branch}; push it first, then rerun.`,
+    );
+  }
+  const locked = newlyLocked(state.existing, state.branch);
+  if (locked.length) {
+    stops.push(
+      `The ruleset "${state.existing.name}" also covers ${locked.join(", ")}, and the pull-request and status-check rules would lock those branches too; limit it to ${state.branch} by hand, then rerun.`,
     );
   }
   if (stops.length) return { stops, wait: "", action: "", body: null };
@@ -1384,6 +1403,15 @@ async function rulesetCommand(state, argv, token, template) {
 export function planAutomerge(state) {
   if (!requiredChecksFrom(state.baseline.rules ?? []).includes(REQUIRED_CHECK)) {
     const stop = `${state.branch} does not require "${REQUIRED_CHECK}", so auto-merge now would merge every Dependabot PR at once; run ruleset first.`;
+    return { stops: [stop], enable: false, rebase: [] };
+  }
+  // Ward merges with a squash, and GitHub refuses a method the rules leave out.
+  const methods = (state.baseline.rules ?? [])
+    .filter((rule) => rule.type === "pull_request")
+    .map((rule) => rule.parameters?.allowed_merge_methods)
+    .find((allowed) => allowed && !allowed.includes("squash"));
+  if (methods) {
+    const stop = `The ruleset on ${state.branch} allows only ${methods.join(", ")}, and auto-merge uses squash; allow squash there first, then rerun.`;
     return { stops: [stop], enable: false, rebase: [] };
   }
   // The rebase nudge is for PRs that stalled before auto-merge existed; once it

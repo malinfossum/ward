@@ -2109,6 +2109,16 @@ test("rulesetChanges names each difference with its old and new value, and nothi
   assert.deepEqual(rulesetChanges(asExisting(body), mergeRuleset(RULESET, asExisting(body))), []);
 });
 
+test("rulesetChanges stays quiet about a kept rule that shares its type with another", () => {
+  const named = (pattern) => ({
+    type: "commit_message_pattern",
+    parameters: { operator: "regex", pattern },
+  });
+  const own = ownRuleset({}, { name: "protect" });
+  own.rules.push(named("A"), named("B"));
+  assert.deepEqual(rulesetChanges(own, mergeRuleset(RULESET, own)), ['name: "protect" -> "main"']);
+});
+
 test("sameRuleset ignores what the API adds and notices what I would change", () => {
   const body = mergeRuleset(RULESET, null);
   assert.equal(sameRuleset(asExisting(body), body), true);
@@ -2159,6 +2169,25 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   const skipped = planRuleset(state({ analyzed: false }), RULESET, { noCodeql: true });
   assert.equal(skipped.action, "create");
   assert.ok(!types(skipped.body).includes("code_scanning"));
+});
+
+test("planRuleset: a ruleset on other branches stops when the gate's rules would be new there", () => {
+  const plan = (include, rules, over = {}) => {
+    const conditions = { ref_name: { include, exclude: [] } };
+    const existing = { ...ownRuleset({}, { conditions }), rules, ...over };
+    return planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
+  };
+  const loose = [{ type: "deletion" }, { type: "non_fast_forward" }];
+  const { stops, body } = plan(["~ALL", "refs/heads/gh-pages"], loose);
+  assert.match(stops[0], /also covers ~ALL, refs\/heads\/gh-pages.*limit it to main/);
+  assert.equal(body, null);
+  // One of the two rules is not enough, and a ruleset that is off locks nothing yet.
+  const noChecks = RULESET.rules.filter((rule) => rule.type !== "required_status_checks");
+  assert.equal(plan(["~ALL"], noChecks).stops.length, 1);
+  assert.equal(plan(["~ALL"], RULESET.rules, { enforcement: "disabled" }).stops.length, 1);
+  // Already locked there, or only ever on the default branch: nothing new to lock.
+  assert.deepEqual(plan(["~ALL"], RULESET.rules).stops, []);
+  assert.deepEqual(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).stops, []);
 });
 
 test("planRuleset: create when none, keep when equal, update when it differs", () => {
@@ -2276,6 +2305,19 @@ test("planAutomerge refuses until main requires ward / gate, then enables and re
     state({ baseline: { rules: [GATE] }, meta: { allow_auto_merge: true }, dependabotPulls: [3] }),
   );
   assert.deepEqual(on, { stops: [], enable: false, rebase: [] });
+});
+
+test("planAutomerge stops on a pull-request rule that does not allow a squash", () => {
+  const rule = (methods) => ({
+    type: "pull_request",
+    parameters: { allowed_merge_methods: methods },
+  });
+  const stopsFor = (...rules) =>
+    planAutomerge(state({ baseline: { rules: [GATE, ...rules] } })).stops;
+  assert.match(stopsFor(rule(["merge", "rebase"]))[0], /only merge, rebase.*squash/);
+  // Two rulesets can each hold the rule, and GitHub applies both.
+  assert.equal(stopsFor(rule(["squash"]), rule(["merge"])).length, 1);
+  assert.deepEqual(stopsFor(rule(["merge", "squash"]), { type: "pull_request" }), []);
 });
 
 test("automerge command: PATCH allow_auto_merge and one rebase comment per Dependabot PR, only with --apply", async () => {
