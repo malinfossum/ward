@@ -179,11 +179,12 @@ export function mergeArgs(prUrl, commits, coAuthor, head) {
 // Each Ward SHA the PR moves to, with the release tag that names it and
 // whether Ward's main contains it. GitHub's tag list gives each tag's commit,
 // annotated tags already peeled.
-export function wardPinsOf(prUrl, gh, ghText) {
+export function wardPinsOf(prUrl, ghText) {
   const shas = wardTargets(ghText("pr", "diff", prUrl));
   if (shas.length === 0) return [];
   const releases = new Map();
-  const pages = gh("api", "--paginate", "--slurp", `repos/${WARD_REPO}/tags?per_page=100`);
+  const tags = `repos/${WARD_REPO}/tags?per_page=100`;
+  const pages = JSON.parse(ghText("api", "--paginate", "--slurp", tags));
   for (const tag of pages.flat()) {
     if (isReleaseTag(tag.name) && !releases.has(tag.commit.sha)) {
       releases.set(tag.commit.sha, tag.name);
@@ -241,7 +242,7 @@ function main() {
       .map((d) => d.trim())
       .filter(Boolean);
     const wardPins = dependencies.some((name) => WARD.test(name))
-      ? wardPinsOf(env.PR_URL, gh, ghText)
+      ? wardPinsOf(env.PR_URL, ghText)
       : [];
     const result = decide({
       authors: commits.flatMap((commit) => commit.authors.map((author) => author.email ?? "")),

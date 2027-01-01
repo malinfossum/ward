@@ -187,17 +187,16 @@ test("wardPinsOf reads only the status of a compare, however much main has moved
     compareBytes = text.length;
     return text;
   };
-  const gh = (...args) => JSON.parse(ghText(...args));
-  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText), [
+  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", ghText), [
     { sha, release: "v1.12.0", onMain: true },
   ]);
   assert.ok(compareBytes < 100, `read ${compareBytes} characters of the compare answer`);
 
   // A bump judged before main moves past the release.
   comparison.status = "identical";
-  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText)[0].onMain, true);
+  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", ghText)[0].onMain, true);
   comparison.status = "diverged";
-  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText)[0].onMain, false);
+  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", ghText)[0].onMain, false);
 });
 
 test("wardPinsOf reports a SHA with no release tag without comparing it", () => {
@@ -208,8 +207,7 @@ test("wardPinsOf reports a SHA with no release tag without comparing it", () => 
     assert.ok(args.at(-1).includes("/tags"), args.join(" "));
     return "[[]]";
   };
-  const gh = (...args) => JSON.parse(ghText(...args));
-  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText), [
+  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", ghText), [
     { sha, release: null, onMain: false },
   ]);
 });
