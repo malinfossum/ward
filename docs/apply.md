@@ -64,17 +64,20 @@ has admin on my repos and on both orgs. The token is never printed.
 
 ### A ruleset on other branches
 
-Ward works with one branch ruleset, for the default branch alone. One that also covers `~ALL`,
-`dev` or `release/*` is a `stop`, and nothing is written. What fits depends on whether it covers
-the default branch today:
+Ward works with one branch ruleset, for the default branch alone. One that covers any other branch
+(`~ALL`, `dev`, `release/*`) is a `stop`, and nothing is written. The stop names only those other
+branches, so I read the ruleset on GitHub first: is it active, and do its include and exclude lists
+cover the default branch?
 
-- **It does:** I limit it to the default branch and rerun. Its rules already apply there, and the
-  update keeps the ones stricter than Ward's. Deleting it would lose those.
-- **It doesn't:** limiting it would move rules written for other branches to the default branch,
-  where a check that never runs blocks every merge. I delete it and rerun, or leave the repo without
-  Ward's ruleset.
+- **Active on the default branch:** I limit it to the default branch and rerun. Its rules already
+  apply there, and the update keeps the ones stricter than Ward's. Deleting it would lose those.
+- **Not active, or not on the default branch:** limiting it would start rules there that don't apply
+  today, and a check that never runs blocks every merge. I delete it and rerun, or I leave it as it
+  is and go without Ward's ruleset. `automerge` then refuses, and the repo needs a dated `ruleset`
+  exception in `stacks.json`.
 
-Both ways the other branches lose its rules, and a second branch ruleset for them is a `stop` too.
+Limiting or deleting it takes its rules off the other branches, and a second branch ruleset for them
+is a `stop` too.
 
 ## Output
 
