@@ -22,6 +22,7 @@ import {
   releaseCommit,
   renderCaller,
   renderDependabot,
+  rulesetChanges,
   runApply,
   sameRuleset,
   statusLine,
@@ -1976,7 +1977,8 @@ test("mergeRuleset keeps a repo's own required checks and foreign rule types bes
   assert.equal(
     body.rules.find((r) => r.type === "required_status_checks").parameters
       .strict_required_status_checks_policy,
-    false,
+    true,
+    "the repo's own strict policy was switched off",
   );
   assert.deepEqual(body.bypass_actors, []);
   assert.deepEqual(
@@ -1985,6 +1987,104 @@ test("mergeRuleset keeps a repo's own required checks and foreign rule types bes
   );
   assert.deepEqual(mergeRuleset(RULESET, null, { bypassAdmin: true }).bypass_actors, ADMIN);
   assert.deepEqual(RULESET.bypass_actors, [], "the template was mutated");
+});
+
+const params = (body, type) => body.rules.find((rule) => rule.type === type).parameters;
+// A ruleset as the API returns it, with these parameters over the template's.
+const ownRuleset = (over = {}, rest = {}) => ({
+  ...asExisting(RULESET),
+  rules: RULESET.rules.map((rule) =>
+    over[rule.type] ? { ...rule, parameters: { ...rule.parameters, ...over[rule.type] } } : rule,
+  ),
+  ...rest,
+});
+
+test("mergeRuleset keeps the stricter value of each pull request parameter", () => {
+  const own = ownRuleset({
+    pull_request: {
+      required_approving_review_count: 2,
+      require_code_owner_review: true,
+      allowed_merge_methods: ["squash"],
+    },
+  });
+  assert.deepEqual(params(mergeRuleset(RULESET, own), "pull_request"), {
+    ...params(RULESET, "pull_request"),
+    required_approving_review_count: 2,
+    require_code_owner_review: true,
+    allowed_merge_methods: ["squash"],
+  });
+  const strict = structuredClone(RULESET);
+  Object.assign(params(strict, "pull_request"), {
+    required_approving_review_count: 1,
+    require_last_push_approval: true,
+  });
+  const merged = params(mergeRuleset(strict, ownRuleset()), "pull_request");
+  assert.equal(merged.required_approving_review_count, 1);
+  assert.equal(merged.require_last_push_approval, true);
+});
+
+test("mergeRuleset keeps the app a repo ties ward / gate to", () => {
+  const own = ownRuleset({
+    required_status_checks: {
+      required_status_checks: [{ context: "ward / gate", integration_id: 15368 }],
+    },
+  });
+  assert.deepEqual(checks(mergeRuleset(RULESET, own)), [
+    { context: "ward / gate", integration_id: 15368 },
+  ]);
+});
+
+test("mergeRuleset keeps the stricter code scanning threshold and the repo's own tools", () => {
+  const codeql = { tool: "CodeQL", security_alerts_threshold: "all", alerts_threshold: "none" };
+  const zizmor = { tool: "zizmor", security_alerts_threshold: "critical", alerts_threshold: "all" };
+  const own = ownRuleset({ code_scanning: { code_scanning_tools: [zizmor, codeql] } });
+  assert.deepEqual(params(mergeRuleset(RULESET, own), "code_scanning").code_scanning_tools, [
+    { tool: "CodeQL", security_alerts_threshold: "all", alerts_threshold: "errors" },
+    zizmor,
+  ]);
+  assert.deepEqual(
+    params(mergeRuleset(RULESET, own, { noCodeql: true }), "code_scanning").code_scanning_tools,
+    [zizmor],
+    "--no-codeql is about CodeQL, not about another tool",
+  );
+});
+
+test("mergeRuleset adds the default branch to the branches a repo guards", () => {
+  const ref = (include, exclude) => ({ conditions: { ref_name: { include, exclude } } });
+  const merged = (include, exclude) =>
+    mergeRuleset(RULESET, ownRuleset({}, ref(include, exclude)), { branch: "main" }).conditions
+      .ref_name;
+  assert.deepEqual(merged(["refs/heads/release/*", "~DEFAULT_BRANCH"], []), {
+    include: ["~DEFAULT_BRANCH", "refs/heads/release/*"],
+    exclude: [],
+  });
+  // ~ALL without its exclude would lock the branches Dependabot pushes to.
+  assert.deepEqual(merged(["~ALL"], ["refs/heads/dependabot/**/*"]), {
+    include: ["~DEFAULT_BRANCH", "~ALL"],
+    exclude: ["refs/heads/dependabot/**/*"],
+  });
+  // An exclude that hits the default branch would leave it without the gate.
+  for (const hit of ["~DEFAULT_BRANCH", "~ALL", "refs/heads/main", "refs/heads/ma*"]) {
+    assert.deepEqual(merged(["~ALL"], [hit]).exclude, [], hit);
+  }
+});
+
+test("rulesetChanges names each difference with its old and new value, and nothing else", () => {
+  const own = ownRuleset(
+    { required_status_checks: { required_status_checks: [{ context: "api-tests" }] } },
+    { name: "protect", enforcement: "evaluate", bypass_actors: ADMIN },
+  );
+  own.rules = own.rules.filter((rule) => rule.type !== "deletion");
+  assert.deepEqual(rulesetChanges(own, mergeRuleset(RULESET, own, { noCodeql: true })), [
+    'name: "protect" -> "main"',
+    'enforcement: "evaluate" -> "active"',
+    `bypass_actors: ${JSON.stringify(ADMIN)} -> []`,
+    "rule deletion: added",
+    'required_status_checks.required_status_checks: [{"context":"api-tests"}] -> [{"context":"ward / gate"},{"context":"api-tests"}]',
+    "rule code_scanning: removed",
+  ]);
+  const body = mergeRuleset(RULESET, null);
+  assert.deepEqual(rulesetChanges(asExisting(body), mergeRuleset(RULESET, asExisting(body))), []);
 });
 
 test("sameRuleset ignores what the API adds and notices what I would change", () => {
@@ -2091,8 +2191,14 @@ test("ruleset command: POST when none, PUT by id when one, nothing without --app
     const kept = await runApply(["ruleset", "malinfossum/x", "--apply"], ENV);
     assert.ok(kept.lines[0].startsWith("keep    ruleset"));
     assert.deepEqual(one.writes(), []);
-    await runApply(["ruleset", "malinfossum/x", "--apply", "--no-codeql"], ENV);
+    assert.equal(kept.lines.length, 1);
+    const shown = await runApply(["ruleset", "malinfossum/x", "--no-codeql"], ENV);
+    assert.ok(shown.lines[0].startsWith("update  ruleset"));
+    assert.deepEqual(shown.lines.slice(1), ["change  rule code_scanning: removed"]);
+    assert.deepEqual(one.writes(), []);
+    const updated = await runApply(["ruleset", "malinfossum/x", "--apply", "--no-codeql"], ENV);
     assert.deepEqual(one.writes(), [["PUT", "/repos/malinfossum/x/rulesets/42"]]);
+    assert.deepEqual(updated.lines, [...shown.lines, "done    ruleset updated"]);
   } finally {
     one.restore();
   }

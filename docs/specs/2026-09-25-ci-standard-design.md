@@ -211,7 +211,8 @@ reviewer); require status check `ward / gate` without the strict up-to-date rule
 scanning results (CodeQL, errors only); block force pushes and deletion; no bypass actors. Strict mode
 is off because Dependabot does not rebase a PR that is only behind `main`, so every auto-merge would
 stall. The backstop is the caller's weekly scheduled run, which checks `main` as it stands after the
-week's merges.
+week's merges. `apply ruleset` never loosens what a repo already has: a repo that turned strict mode on itself
+keeps it, as it keeps more approvals or a stricter scanning threshold.
 
 **Dependabot template:** one group per ecosystem for `minor` + `patch` version updates, majors ungrouped
 so each gets its own PR. For GitHub Actions the group holds only actions owned by `actions/`, `github/`

@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, posix, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
 import { languagesFor, trackedFiles } from "./codeql-languages.mjs";
@@ -1150,25 +1150,100 @@ export const USAGE = [
   "Settings commands read GITHUB_TOKEN (locally: GITHUB_TOKEN=$(gh auth token)).",
 ].join("\n");
 
-// The template over what the repo has: a rule type the template does not
-// know stays, and the repo's own required checks stay beside ward / gate
-// (workbench's test jobs, varde's api-tests). The template is never mutated.
-export function mergeRuleset(template, existing, { bypassAdmin = false, noCodeql = false } = {}) {
+// Code scanning's thresholds, loosest first: the later one blocks more merges.
+const THRESHOLDS = {
+  security_alerts_threshold: ["none", "critical", "high_or_higher", "medium_or_higher", "all"],
+  alerts_threshold: ["none", "errors", "errors_and_warnings", "all"],
+};
+
+// The lists in the template's rules, and the key that names one entry.
+const LIST_KEYS = { required_status_checks: "context", code_scanning_tools: "tool" };
+
+// The stricter of the template's value and the repo's. True and the higher
+// number are the stricter ones in every parameter the template names.
+function stricter(key, mine, theirs) {
+  if (theirs == null) return mine;
+  if (typeof mine === "boolean") return mine || theirs;
+  if (typeof mine === "number") return Math.max(mine, theirs);
+  const order = THRESHOLDS[key];
+  if (order) return order.indexOf(theirs) > order.indexOf(mine) ? theirs : mine;
+  return LIST_KEYS[key] ? mergeList(LIST_KEYS[key], mine, theirs) : mine;
+}
+
+// The template's entries first, each joined with the repo's entries of that
+// name, then the entries only the repo has.
+function mergeList(name, mine, theirs) {
+  const joined = mine.flatMap((entry) => {
+    const same = theirs.filter((their) => their[name] === entry[name]);
+    return same.length ? same.map((their) => mergeParameters(entry, their)) : [entry];
+  });
+  const named = new Set(mine.map((entry) => entry[name]));
+  return [...joined, ...theirs.filter((their) => !named.has(their[name]))];
+}
+
+// A parameter the template does not name stays as the repo has it.
+function mergeParameters(mine, theirs) {
+  const merged = { ...theirs };
+  for (const [key, value] of Object.entries(mine)) merged[key] = stricter(key, value, theirs[key]);
+  return merged;
+}
+
+// The branches both guard. The repo's excludes stay, so ~ALL does not start
+// guarding the branches Dependabot pushes to; one that hits the default branch
+// goes, because that branch would be left without the gate.
+function mergeRefs(mine, theirs, branch) {
+  const hitsDefault = (pattern) =>
+    ["~DEFAULT_BRANCH", "~ALL"].includes(pattern) ||
+    !branch ||
+    posix.matchesGlob(`refs/heads/${branch}`, pattern);
+  return {
+    include: [...new Set([...mine.include, ...(theirs?.include ?? [])])],
+    exclude: (theirs?.exclude ?? []).filter((pattern) => !hitsDefault(pattern)),
+  };
+}
+
+// The template joined with what the repo has, never looser than either: a rule
+// type the template does not know stays, a rule both have keeps the stricter
+// value of each parameter, and the repo's own required checks stay beside
+// ward / gate (workbench's test jobs, varde's api-tests). Bypass actors come
+// from the template alone: one that goes makes the ruleset stricter. The
+// template is never mutated.
+export function mergeRuleset(
+  template,
+  existing,
+  { bypassAdmin = false, noCodeql = false, branch = "" } = {},
+) {
   const body = structuredClone(template);
-  const have = new Set(body.rules.map((rule) => rule.type));
-  for (const rule of existing?.rules ?? []) if (!have.has(rule.type)) body.rules.push(rule);
-  const mine = body.rules.find((rule) => rule.type === "required_status_checks");
-  const theirs = existing?.rules?.find((rule) => rule.type === "required_status_checks");
-  for (const check of theirs?.parameters?.required_status_checks ?? []) {
-    if (!mine.parameters.required_status_checks.some((c) => c.context === check.context)) {
-      mine.parameters.required_status_checks.push(check);
-    }
-  }
+  const rules = existing?.rules ?? [];
   if (noCodeql) body.rules = body.rules.filter((rule) => rule.type !== "code_scanning");
+  for (const rule of body.rules) {
+    const own = rules.find((r) => r.type === rule.type)?.parameters;
+    if (rule.parameters && own) rule.parameters = mergeParameters(rule.parameters, own);
+  }
+  const have = new Set(body.rules.map((rule) => rule.type));
+  for (const rule of rules) {
+    if (have.has(rule.type)) continue;
+    const kept = noCodeql ? withoutCodeql(rule) : rule;
+    if (kept) body.rules.push(kept);
+  }
+  body.conditions.ref_name = mergeRefs(
+    body.conditions.ref_name,
+    existing?.conditions?.ref_name,
+    branch,
+  );
   if (bypassAdmin) {
     body.bypass_actors = [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }];
   }
   return body;
+}
+
+// A code-scanning rule without CodeQL, or null when no other tool is left.
+function withoutCodeql(rule) {
+  if (rule.type !== "code_scanning") return rule;
+  const tools = (rule.parameters?.code_scanning_tools ?? []).filter((t) => t.tool !== "CodeQL");
+  return tools.length
+    ? { ...rule, parameters: { ...rule.parameters, code_scanning_tools: tools } }
+    : null;
 }
 
 // want is contained in have: every key I would send is there with my value;
@@ -1197,6 +1272,35 @@ function contains(want, have) {
 export function sameRuleset(existing, body) {
   const { enforcement, conditions, bypass_actors, rules } = body;
   return contains({ enforcement, conditions, bypass_actors, rules }, existing);
+}
+
+// One line per difference the update makes, with the old and the new value.
+export function rulesetChanges(existing, body) {
+  const changes = [];
+  const shown = (value) => (value === undefined ? "not set" : JSON.stringify(value));
+  const compare = (name, old, now) => {
+    if (!contains(now, old)) changes.push(`${name}: ${shown(old)} -> ${shown(now)}`);
+  };
+  for (const key of ["name", "enforcement", "bypass_actors"]) {
+    compare(key, existing[key], body[key]);
+  }
+  for (const [key, now] of Object.entries(body.conditions.ref_name)) {
+    compare(`branches ${key}`, existing.conditions?.ref_name?.[key], now);
+  }
+  const rules = existing.rules ?? [];
+  for (const rule of body.rules) {
+    const own = rules.find((r) => r.type === rule.type);
+    if (!own) changes.push(`rule ${rule.type}: added`);
+    else {
+      for (const [key, now] of Object.entries(rule.parameters ?? {})) {
+        compare(`${rule.type}.${key}`, own.parameters?.[key], now);
+      }
+    }
+  }
+  for (const { type } of rules) {
+    if (!body.rules.some((rule) => rule.type === type)) changes.push(`rule ${type}: removed`);
+  }
+  return changes;
 }
 
 export function planRuleset(state, template, { bypassAdmin = false, noCodeql = false } = {}) {
@@ -1233,7 +1337,11 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
       : `CodeQL has not analyzed ${state.branch} yet, and a code-scanning rule before that blocks every merge; rerun in a few minutes (up to an hour on a first run).`;
     return { stops, wait, action: "", body: null };
   }
-  const body = mergeRuleset(template, state.existing, { bypassAdmin, noCodeql });
+  const body = mergeRuleset(template, state.existing, {
+    bypassAdmin,
+    noCodeql,
+    branch: state.branch,
+  });
   const action = !state.existing ? "create" : sameRuleset(state.existing, body) ? "keep" : "update";
   return { stops, wait: "", action, body };
 }
@@ -1248,6 +1356,11 @@ async function rulesetCommand(state, argv, token, template) {
   const bypass = plan.body.bypass_actors.length ? " (repository admin bypass)" : "";
   const what = `ruleset "${plan.body.name}" with ${plan.body.rules.map((r) => r.type).join(", ")}${bypass}`;
   const lines = [say(plan.action, what)];
+  if (plan.action === "update") {
+    for (const change of rulesetChanges(state.existing, plan.body)) {
+      lines.push(say("change", change));
+    }
+  }
   if (plan.action !== "keep" && argv.includes("--apply")) {
     const create = plan.action === "create";
     const path = create
