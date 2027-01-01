@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { NODE_DEFAULT } from "./repo-audit.mjs";
@@ -490,4 +501,98 @@ test("only the stage job of publish-a11y.yml can ask for an identity, and it run
   assert.match(pack, /npm ci --ignore-scripts\n/);
   assert.match(pack, /npm pack --ignore-scripts /);
   assert.doesNotMatch(pack, /node-contract|npm (test|exec)|npx/);
+});
+
+// Git for Windows ships the bash to use there; the one on PATH may be WSL's.
+const BASH =
+  process.platform === "win32"
+    ? join(
+        spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(),
+        "../../../bin/bash.exe",
+      )
+    : "bash";
+
+// Runs a named step of publish-a11y.yml the way Actions runs `shell: bash`.
+function runStep(name, cwd, env = {}, before = "") {
+  const text = readWorkflow(join(".github/workflows", "publish-a11y.yml"));
+  const step = text.split(/^ {6}- /m).find((part) => part.startsWith(`name: ${name}\n`));
+  assert.ok(step, `no step named "${name}"`);
+  assert.match(step, /^ {8}shell: bash$/m, "a failing command in a pipe must fail the step");
+  const script = step.match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m)[1].replace(/^ {10}/gm, "");
+  return spawnSync(BASH, ["--noprofile", "--norc", "-eo", "pipefail", "-c", before + script], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
+}
+
+const tarballDir = (t, files) => {
+  const dir = mkdtempSync(join(tmpdir(), "ward-publish-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "tarball"));
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(dir, "tarball", name), content);
+  }
+  return dir;
+};
+
+// npm's own form of a sha512, for the text "packed".
+const PACKED = `sha512-${createHash("sha512").update("packed").digest("base64")}`;
+const VERIFY = "The tarball is the one the pack job made";
+
+test("the stage job takes the tarball the pack job made", (t) => {
+  const dir = tarballDir(t, { "ward-a11y.tgz": "packed" });
+  const run = runStep(VERIFY, dir, { INTEGRITY: PACKED });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("the stage job stops on another tarball, a second file, none, or no checksum", (t) => {
+  const cases = [
+    [{ "ward-a11y.tgz": "swapped" }, PACKED],
+    [{ "ward-a11y.tgz": "packed", "z.tgz": "packed" }, PACKED],
+    [{}, PACKED],
+    [{ "ward-a11y.tgz": "packed" }, ""],
+  ];
+  for (const [files, integrity] of cases) {
+    const run = runStep(VERIFY, tarballDir(t, files), { INTEGRITY: integrity });
+    assert.notEqual(run.status, 0, JSON.stringify([files, integrity]));
+  }
+});
+
+test("the stage job compares before it stages, with the pack job's own output", () => {
+  const publish = join(".github/workflows", "publish-a11y.yml");
+  const stage = jobsOf(publish).find((job) => job.name === "stage").body;
+  assert.match(stage, /^ {10}INTEGRITY: \$\{\{ needs\.pack\.outputs\.integrity \}\}$/m);
+  const order = ["actions/download-artifact@", `name: ${VERIFY}`, "npm stage publish"];
+  const at = order.map((step) => stage.indexOf(step));
+  assert.ok(!at.includes(-1), "a step is missing");
+  assert.deepEqual(
+    at,
+    at.toSorted((a, b) => a - b),
+  );
+  const pack = jobsOf(publish).find((job) => job.name === "pack").body;
+  assert.match(pack, /^ {6}integrity: \$\{\{ steps\.pack\.outputs\.integrity \}\}$/m);
+  assert.match(pack, /^ {8}id: pack$/m);
+});
+
+test("the pack job hands over one tarball's checksum, and stops on two", (t) => {
+  const name = "Pack, and print the checksums to compare on npmjs.com";
+  const pack = (files) => {
+    const dir = mkdtempSync(join(tmpdir(), "ward-pack-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const env = {
+      RUNNER_TEMP: dir.replaceAll("\\", "/"),
+      GITHUB_OUTPUT: join(dir, "output").replaceAll("\\", "/"),
+      GITHUB_STEP_SUMMARY: join(dir, "summary").replaceAll("\\", "/"),
+    };
+    const npm = files.map((file) => `printf packed > "$RUNNER_TEMP/tarball/${file}"`).join("; ");
+    const run = runStep(name, dir, env, `npm() { ${npm}; }\n`);
+    return { run, read: (file) => readFileSync(join(dir, file), "utf8") };
+  };
+  const one = pack(["a.tgz"]);
+  assert.equal(one.run.status, 0, one.run.stderr);
+  assert.equal(one.read("output"), `integrity=${PACKED}\n`);
+  assert.ok(one.read("summary").includes(`- integrity: \`${PACKED}\`\n`));
+  assert.match(one.read("summary"), /- shasum: `[0-9a-f]{40}`\n/);
+  assert.notEqual(pack(["a.tgz", "b.tgz"]).run.status, 0);
 });

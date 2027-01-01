@@ -904,9 +904,11 @@ only, and the docs say so.
   tarball is made:
   - `contract` has no `id-token`. It installs and runs the same checks as `ward-a11y / gate`.
   - `pack` has no `id-token` either. It installs without install scripts, builds, runs `npm pack`,
-    prints the tarball's SHASUM and uploads the `.tgz`. TypeScript is the only dependency it runs.
+    prints the tarball's SHASUM, hands its sha512 on as a job output and uploads the `.tgz`.
+    TypeScript is the only dependency it runs.
   - `stage` has `id-token: write` and nothing else to run: no checkout and no install. It
-    downloads the `.tgz` and calls `npm stage publish` on it with `--ignore-scripts`. It runs in
+    downloads the `.tgz`, stops unless its sha512 is the one from `pack`, and calls
+    `npm stage publish` on it with `--ignore-scripts`. It runs in
     the GitHub environment `npm-stage`, which only `main` may deploy to. npm's trusted publisher
     does not check the branch and `workflow_dispatch` runs the file from any branch, so the
     environment is what holds "on `main` only". The job fails when npm is older than 11.15.0, the
