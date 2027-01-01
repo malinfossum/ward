@@ -13,6 +13,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "./json.mjs";
+import { escapeData, escapeMarkdown, oneLine } from "./log.mjs";
 
 const API = "https://api.github.com";
 
@@ -289,7 +290,10 @@ function contextOf(md, index) {
   return md.slice(Math.max(0, index - 80), index + 40);
 }
 
-export async function checkLinks(md, exists, fetchImpl = fetch) {
+// A host that never answers would otherwise hold the job until its own limit.
+const LINK_TIMEOUT_MS = 10_000;
+
+export async function checkLinks(md, exists, fetchImpl = fetch, timeoutMs = LINK_TIMEOUT_MS) {
   const findings = [];
   for (const path of extractLocalRefs(md)) {
     if (!exists(path)) findings.push(["links", `Dead relative link: ${path}`]);
@@ -298,11 +302,17 @@ export async function checkLinks(md, exists, fetchImpl = fetch) {
   const results = await Promise.all(
     urls.map(async (url) => {
       try {
-        const res = await fetchImpl(url, { method: "GET", redirect: "follow" });
+        const res = await fetchImpl(url, {
+          method: "GET",
+          redirect: "follow",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
         // 403 and 429 are the host throttling a bot, not a broken link.
         return res.ok || res.status === 403 || res.status === 429 ? null : `${url} → ${res.status}`;
-      } catch {
-        return `${url} → unreachable`;
+      } catch (error) {
+        return error.name === "TimeoutError"
+          ? `${url} → no answer in ${timeoutMs / 1000} seconds`
+          : `${url} → unreachable`;
       }
     }),
   );
@@ -404,7 +414,7 @@ async function auditRepo(meta, files, token, { links = true } = {}) {
 }
 
 // level: "error" fails the job (strict), "warning" does not, "" prints plainly (archived).
-function report(name, findings, level) {
+export function report(name, findings, level) {
   if (!findings.length) {
     console.log(`OK   ${name}`);
     return "";
@@ -412,9 +422,11 @@ function report(name, findings, level) {
   console.log(`DRIFT ${name}: ${findings.length} finding(s)`);
   const lines = [`### ${name}`, ""];
   for (const [kind, message] of findings) {
-    const first = message.split("\n")[0];
-    console.log(level ? `::${level}::${name} [${kind}] ${first}` : `  [${kind}] ${first}`);
-    lines.push(`- **${kind}**: ${first}`);
+    const first = oneLine(message.split("\n")[0]);
+    console.log(
+      level ? `::${level}::${escapeData(`${name} [${kind}] ${first}`)}` : `  [${kind}] ${first}`,
+    );
+    lines.push(`- **${kind}**: ${escapeMarkdown(first)}`);
   }
   lines.push("");
   return lines.join("\n");
@@ -480,7 +492,7 @@ async function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((error) => {
-    console.log(`::error::${error.message}`);
+    console.log(`::error::${escapeData(error.message)}`);
     process.exitCode = 1;
   });
 }

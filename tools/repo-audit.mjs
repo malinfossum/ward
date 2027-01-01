@@ -7,7 +7,7 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
-import { escapeData } from "./log.mjs";
+import { escapeData, escapeMarkdown, oneLine } from "./log.mjs";
 import { fetchFile, listRepos, retrying } from "./repo-hygiene.mjs";
 import { detectStacks, ignored, loadStacks } from "./stacks.mjs";
 
@@ -724,7 +724,9 @@ export async function fetchRepoData(meta, { admin, read, stacks = loadStacks(), 
     throw new Error(`GitHub API ${tree.status} on the tree of ${repo}${why}`);
   }
   if (tree.body?.truncated) {
-    console.log(`::warning::${repo}: the tree is truncated, stack detection may miss files`);
+    console.log(
+      `::warning::${escapeData(`${repo}: the tree is truncated, stack detection may miss files`)}`,
+    );
   }
   const paths = empty ? [] : tree.body.tree.filter((e) => e.type === "blob").map((e) => e.path);
   const caller = empty ? null : await fetchFile(repo, ".github/workflows/ward.yml", read);
@@ -794,8 +796,11 @@ export function canaryFindings(status, body, now) {
 // public too, so an email address in it never reaches the summary.
 export const redactEmails = (text) => text.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[redacted]");
 
+// A plain web address stays a link; every other cell is text from a repo.
+const cell = (text) => (/^https:\/\/[\w./-]+$/.test(text) ? text : escapeMarkdown(oneLine(text)));
+
 export const suppressionRow = (s) =>
-  `| ${s.repo} | ${s.file} | ${s.advisory} | ${redactEmails(s.reason || "(none)")} |\n`;
+  `| ${s.repo} | ${cell(s.file)} | ${cell(s.advisory)} | ${cell(redactEmails(s.reason || "(none)"))} |\n`;
 
 // level: "error" fails the job (strict), "warning" never does, "" prints
 // plainly (archived repos). warnKinds stay warnings in every mode.
@@ -808,11 +813,11 @@ export function report(name, findings, level, warnKinds = WARN_KINDS) {
   const lines = [`### ${name}`, ""];
   for (const [kind, message] of findings) {
     const shown = level && warnKinds.has(kind) ? "warning" : level;
-    const flat = message.replace(/\r?\n|\r/g, " ");
+    const flat = oneLine(message);
     console.log(
       shown ? `::${shown}::${escapeData(`${name} [${kind}] ${message}`)}` : `  [${kind}] ${flat}`,
     );
-    lines.push(`- **${kind}**: ${flat}`);
+    lines.push(`- **${kind}**: ${escapeMarkdown(flat)}`);
   }
   lines.push("");
   return lines.join("\n");
@@ -942,7 +947,7 @@ async function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((error) => {
-    console.log(`::error::${error.message}`);
+    console.log(`::error::${escapeData(error.message)}`);
     process.exitCode = 1;
   });
 }

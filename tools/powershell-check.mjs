@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { escapeData } from "./log.mjs";
 
 // Installed only on a runner that has no Pester 5 of its own.
 export const PESTER_VERSION = "5.9.1";
@@ -51,7 +52,7 @@ function readCounts(file) {
 function main() {
   const path = process.argv[2] ?? ".";
   if (!existsSync(path)) {
-    console.log(`::error::${path} does not exist.`);
+    console.log(`::error::${escapeData(`${path} does not exist.`)}`);
     process.exitCode = 1;
     return;
   }

@@ -719,8 +719,22 @@ test("the suppression table redacts email addresses from the public reason", () 
     reason: "2026-09-30 mail private@example.com",
   });
   assert.ok(!row.includes("@"));
-  assert.ok(row.includes("[redacted]"));
-  assert.ok(suppressionRow({ repo: "r", file: "f", advisory: "a", reason: "" }).includes("(none)"));
+  assert.ok(row.includes("\\[redacted\\]"));
+  const bare = suppressionRow({ repo: "r", file: "f", advisory: "a", reason: "" });
+  assert.equal(bare, "| r | f | a | \\(none\\) |\n");
+});
+
+test("suppressionRow keeps a reason in its own cell and the advisory a link", () => {
+  const row = suppressionRow({
+    repo: "malinfossum/x",
+    file: "a|b.props",
+    advisory: "https://github.com/advisories/GHSA-1",
+    reason: "x | <img src=y>\n| forged",
+  });
+  assert.equal(
+    row,
+    "| malinfossum/x | a\\|b\\.props | https://github.com/advisories/GHSA-1 | x \\| \\<img src\\=y\\> \\| forged |\n",
+  );
 });
 
 // A stand-in for fetch: the first route whose pattern matches the API path
@@ -1104,7 +1118,9 @@ test("an annotation escapes newlines, so a message cannot start a workflow comma
     "::error::malinfossum/x [baseline] line one%0A::stop-commands::token%0D%0A100%25 sure",
   );
   assert.ok(lines.every((line) => !/[\r\n]/.test(line)));
-  assert.ok(result.includes("- **baseline**: line one ::stop-commands::token 100% sure\n"));
+  assert.ok(
+    result.includes("- **baseline**: line one \\:\\:stop\\-commands\\:\\:token 100\\% sure\n"),
+  );
 });
 
 test("a failed repo list or canary read is an error finding, and the summary still comes back", async () => {
@@ -1119,7 +1135,7 @@ test("a failed repo list or canary read is an error finding, and the summary sti
     );
     assert.match(
       result.summary,
-      /### rookdex\n\n- \*\*error\*\*: rookdex: could not list repos \(HTTP 502\)\n/,
+      /### rookdex\n\n- \*\*error\*\*: rookdex\\: could not list repos \\\(HTTP 502\\\)\n/,
     );
     assert.match(
       result.summary,
@@ -1222,7 +1238,7 @@ test("an org without its own token: one token finding naming the secret, and the
     );
     const tokenLines = result.summary.split("\n").filter((line) => line.startsWith("- **token**"));
     assert.deepEqual(tokenLines, [
-      "- **token**: AUDIT_TOKEN_ROOKDEX is not set, so the settings of rookdex/x were not read.",
+      "- **token**: AUDIT\\_TOKEN\\_ROOKDEX is not set\\, so the settings of rookdex\\/x were not read\\.",
     ]);
     assert.ok(stub.calls.every((call) => call.auth === "Bearer read"));
     assert.ok(!stub.calls.some((call) => SETTINGS.test(call.path)));

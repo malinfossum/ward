@@ -200,9 +200,9 @@ function main() {
     }
     if (status === 0 && !halved) continue;
     if (step.soft) {
-      console.log(`::warning::${step.name} failed (a11y is in warn mode)`);
+      console.log(`::warning::${escapeData(`${step.name} failed (a11y is in warn mode)`)}`);
     } else {
-      console.log(`::error::${step.name} failed`);
+      console.log(`::error::${escapeData(`${step.name} failed`)}`);
       failed++;
     }
   }

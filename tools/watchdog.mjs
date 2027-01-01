@@ -5,6 +5,7 @@
 // briefing checks both from outside GitHub. Liveness only: a red run has
 // already failed and emailed on its own.
 import { pathToFileURL } from "node:url";
+import { escapeData } from "./log.mjs";
 import { lastRunProblem, request, WARD } from "./repo-audit.mjs";
 
 // The problem with the latest completed run of `workflow`, or null.
@@ -23,7 +24,7 @@ async function main(argv) {
   if (!workflow) throw new Error("usage: node tools/watchdog.mjs <workflow file>");
   const problem = await watch(workflow, process.env.GITHUB_TOKEN || "");
   if (problem) {
-    console.log(`::error::${problem}`);
+    console.log(`::error::${escapeData(problem)}`);
     process.exitCode = 1;
     return;
   }
@@ -32,7 +33,7 @@ async function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((error) => {
-    console.log(`::error::${error.message}`);
+    console.log(`::error::${escapeData(error.message)}`);
     process.exitCode = 1;
   });
 }

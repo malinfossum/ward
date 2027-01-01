@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { escapeData, escapeProperty, oneLine } from "./log.mjs";
+import { escapeData, escapeMarkdown, escapeProperty, oneLine } from "./log.mjs";
 
 test("escapeData keeps a commit's text from starting a workflow command", () => {
   assert.equal(escapeData("Fix\r::warning::forged 100%\n"), "Fix%0D::warning::forged 100%25%0A");
@@ -17,4 +18,23 @@ test("oneLine joins lines and drops control characters", () => {
 test("oneLine breaks up both spellings of a workflow command", () => {
   assert.equal(oneLine("see ##[error]forged"), "see # #[error]forged");
   assert.equal(oneLine("\n ::error::forged"), ": :error::forged");
+});
+
+test("escapeMarkdown leaves no markup, link or table cell in a step summary", () => {
+  assert.equal(
+    escapeMarkdown("a | [b](https://c.test) <img> `d`"),
+    "a \\| \\[b\\]\\(https\\:\\/\\/c\\.test\\) \\<img\\> \\`d\\`",
+  );
+});
+
+test("every workflow command a tool prints escapes the text it is given", () => {
+  const raw = /`::(?:error|warning|notice|\$\{\w+\})::\$\{(?!escapeData\()/;
+  for (const file of readdirSync("tools").filter((name) => /(?<!\.test)\.mjs$/.test(name))) {
+    const lines = readFileSync(`tools/${file}`, "utf8").split("\n");
+    assert.deepEqual(
+      lines.filter((line) => raw.test(line)),
+      [],
+      file,
+    );
+  }
 });

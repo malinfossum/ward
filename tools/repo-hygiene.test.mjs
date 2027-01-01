@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { BOM } from "./json.mjs";
 import {
@@ -17,6 +18,7 @@ import {
   overlap,
   readmeIntro,
   readmeTitle,
+  report,
   tokenize,
 } from "./repo-hygiene.mjs";
 
@@ -272,4 +274,37 @@ test("api never retries a 404: that is an answer", async () => {
   } finally {
     stub.restore();
   }
+});
+
+test("checkLinks gives up on a host that never answers", { timeout: 5000 }, async (t) => {
+  const server = createServer(() => {});
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const findings = await checkLinks(`[x](${url})`, () => true, fetch, 50);
+  assert.deepEqual(findings, [["links", `Broken link: ${url} → no answer in 0.05 seconds`]]);
+});
+
+test("checkLinks calls a refused connection unreachable, not slow", async () => {
+  const refused = async () => {
+    throw new TypeError("fetch failed");
+  };
+  const findings = await checkLinks("[x](https://gone.test)", () => true, refused);
+  assert.deepEqual(findings, [["links", "Broken link: https://gone.test → unreachable"]]);
+});
+
+test("README text in a finding starts no workflow command and no markup in the summary", (t) => {
+  const printed = [];
+  t.mock.method(console, "log", (line) => printed.push(line));
+  const message = "Dead relative link: a\r::error::forged ##[error]100% <img src=x> [b](c)";
+  const summary = report("o/r", [["links", message]], "warning");
+  report("o/old (archived)", [["links", message]], "");
+  t.mock.restoreAll();
+  const text = "Dead relative link: a ::error::forged # #[error]100";
+  assert.equal(printed[1], `::warning::o/r [links] ${text}%25 <img src=x> [b](c)`);
+  assert.equal(printed[3], `  [links] ${text}% <img src=x> [b](c)`);
+  assert.match(summary, /^- \*\*links\*\*: Dead relative link\\: a .*\\<img src\\=x\\> \\\[b\\\]/m);
 });

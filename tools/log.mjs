@@ -22,3 +22,8 @@ export function oneLine(text) {
     .replaceAll("##[", "# #[");
   return flat.startsWith("::") ? `: :${flat.slice(2)}` : flat;
 }
+
+// For a step summary, where README text could otherwise add a link, an image or
+// a table cell of its own. Every ASCII punctuation mark may take a backslash,
+// and the page shows the text as it was.
+export const escapeMarkdown = (text) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
