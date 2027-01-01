@@ -63,9 +63,18 @@ test("a .NET container image without a registry prefix also waits for me", () =>
   }
 });
 
-test("an unrelated container image merges", () => {
-  for (const name of ["node", "library/nginx"]) {
-    assert.equal(decide({ ...ok, dependencies: ["vitest", name] }).merge, true, name);
+test("an ecosystem no Ward module tests waits for me", () => {
+  const bumps = { docker: "library/nginx", docker_compose: "node", pip: "requests", uv: "ruff" };
+  for (const [ecosystem, name] of Object.entries(bumps)) {
+    const result = decide({ ...ok, ecosystem, dependencies: [name] });
+    assert.equal(result.merge, false, ecosystem);
+    assert.match(result.reason, new RegExp(`no Ward module tests the ${ecosystem} ecosystem`));
+  }
+});
+
+test("the ecosystems Ward tests merge, however Dependabot spells them", () => {
+  for (const ecosystem of ["npm_and_yarn", "npm-and-yarn", "nuget"]) {
+    assert.equal(decide({ ...ok, ecosystem }).merge, true, ecosystem);
   }
 });
 

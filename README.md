@@ -38,7 +38,7 @@ What each module runs and when it fails: [docs/modules.md](docs/modules.md)
 
 ## What else is in the standard
 
-- **Updates:** Dependabot, with auto-merge for patch and minor updates, majors of development dependencies and Ward's own releases. Third-party actions and runtime-bound .NET packages wait for review.
+- **Updates:** Dependabot, with auto-merge for patch and minor updates, majors of development dependencies and Ward's own releases, in npm, NuGet and GitHub Actions. Other ecosystems, such as pip and Docker, wait for review, and so do third-party actions and runtime-bound .NET packages.
 - **Security:** secret scanning with push protection, private vulnerability reporting, and CodeQL on every pull request, forks included.
 - **Settings:** a ruleset on `main`, and merged branches deleted on their own.
 - **Public face:** a reusable workflow that checks a repo's public face against its README ([docs/repo-hygiene.md](docs/repo-hygiene.md)).

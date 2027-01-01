@@ -1,8 +1,9 @@
 // Decides whether a Dependabot PR may auto-merge: only Dependabot's own
-// commits, patch or minor (or a major of a development dependency), nothing
-// bound to the .NET runtime, no third-party action, Ward itself only at a
-// release tag, and only where the base branch requires Ward's gate. Without a
-// required check, auto-merge would merge instantly.
+// commits, patch or minor (or a major of a development dependency), only in an
+// ecosystem a green gate covers, nothing bound to the .NET runtime, no
+// third-party action, Ward itself only at a release tag, and only where the
+// base branch requires Ward's gate. Without a required check, auto-merge would
+// merge instantly.
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DEPENDABOT } from "./identity.mjs";
@@ -47,6 +48,11 @@ export const FIRST_PARTY_ACTIONS = /^(actions|github|dependabot)\//i;
 
 // Refused by ecosystem, whatever the dependency is called.
 const RUNTIME_ECOSYSTEMS = new Set(["dotnet_sdk"]);
+
+// The ecosystems a green gate says something about: the node and dotnet
+// modules run what these packages do, and a workflow bump runs in its own PR.
+// No module installs a Python package or runs a container image, so those wait.
+const TESTED_ECOSYSTEMS = new Set(["npm_and_yarn", "nuget", "github_actions"]);
 
 const SAFE = new Set(["version-update:semver-patch", "version-update:semver-minor"]);
 
@@ -115,6 +121,9 @@ export function decide({
   const kind = ecosystem.replaceAll("-", "_");
   if (RUNTIME_ECOSYSTEMS.has(kind)) {
     return { merge: false, reason: `runtime-bound: the ${ecosystem} ecosystem` };
+  }
+  if (!TESTED_ECOSYSTEMS.has(kind)) {
+    return { merge: false, reason: `no Ward module tests the ${ecosystem} ecosystem` };
   }
   const lookAlikes = dependencies.filter((name) => LOOK_ALIKE.test(name) && !WARD.test(name));
   if (lookAlikes.length) {

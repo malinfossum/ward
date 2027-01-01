@@ -237,6 +237,9 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
   the most production-like type among the PR's dependencies, so that means every one is a development
   dependency; the gate still has to pass. Production and indirect majors wait for me (decided
   2026-11-12);
+- the PR's package ecosystem is npm, NuGet or GitHub Actions, the three a green gate says something
+  about. No module installs a Python package or runs a container image, so a `pip` or `docker` bump
+  waits for my review, as does any ecosystem Ward doesn't know;
 - no dependency in the PR matches the runtime-bound list: `Microsoft.AspNetCore.*`,
   `Microsoft.EntityFrameworkCore*`, `dotnet-ef` (the EF Core tool, versioned with EF Core),
   `Microsoft.Extensions.*`, `Microsoft.NET.*`, `Microsoft.NETCore.*`, `System.*`; and the
@@ -257,8 +260,9 @@ only when the author is `dependabot[bot]`. It uses `dependabot/fetch-metadata` a
   workflow reads the rules of the PR's base branch through the API and refuses if `ward / gate` is
   missing.
 
-The merge itself waits for `ward / gate` and CodeQL. Majors, runtime-bound packages, third-party actions
-and Ward's own bumps stay as open PRs for me. Squash is the method because a Dependabot PR is one commit.
+The merge itself waits for `ward / gate` and CodeQL. Majors, runtime-bound packages, ecosystems no
+module tests, third-party actions and Ward's own bumps stay as open PRs for me. Squash is the method
+because a Dependabot PR is one commit.
 
 **Each squash merge names me as a co-author.** The squash commit is Dependabot's, so without a trailer no
 auto-merge counts on my contributions graph. The workflow passes `--body` with GitHub's default squash body
