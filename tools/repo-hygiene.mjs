@@ -295,6 +295,11 @@ function contextOf(md, index) {
 // gets a longer second one.
 const LINK_TIMEOUTS_MS = [10_000, 30_000];
 
+// Node also gives up on connecting after about 10 seconds, whatever the signal
+// says, and wraps that in a TypeError.
+const timedOut = (error) =>
+  error.name === "TimeoutError" || error.cause?.code === "UND_ERR_CONNECT_TIMEOUT";
+
 export async function checkLinks(md, exists, fetchImpl = fetch, timeouts = LINK_TIMEOUTS_MS) {
   const findings = [];
   for (const path of extractLocalRefs(md)) {
@@ -314,10 +319,10 @@ export async function checkLinks(md, exists, fetchImpl = fetch, timeouts = LINK_
           const fine = res.ok || res.status === 403 || res.status === 429;
           return fine ? null : `${url} → ${res.status}`;
         } catch (error) {
-          if (error.name !== "TimeoutError") return `${url} → unreachable`;
+          if (!timedOut(error)) return `${url} → unreachable`;
         }
       }
-      return `${url} → no answer in ${timeouts.at(-1) / 1000} seconds`;
+      return `${url} → no answer in ${timeouts.length} tries`;
     }),
   );
   for (const bad of results.filter(Boolean)) findings.push(["links", `Broken link: ${bad}`]);

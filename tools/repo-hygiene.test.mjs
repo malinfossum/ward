@@ -285,19 +285,31 @@ test("checkLinks gives up on a host that never answers", { timeout: 5000 }, asyn
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}/`;
   const findings = await checkLinks(`[x](${url})`, () => true, fetch, [20, 50]);
-  assert.deepEqual(findings, [["links", `Broken link: ${url} → no answer in 0.05 seconds`]]);
+  assert.deepEqual(findings, [["links", `Broken link: ${url} → no answer in 2 tries`]]);
 });
 
 // A demo on a free tier sleeps, and the first request is what wakes it.
-test("checkLinks gives a slow host a second, longer try", async () => {
+test("checkLinks gives a slow host a second, longer try", async (t) => {
   const limits = [];
-  const waking = async (_url, { signal }) => {
-    limits.push(signal);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    limits.push(ms);
+    return new AbortController().signal;
+  });
+  const waking = async () => {
     if (limits.length === 1) throw new DOMException("timed out", "TimeoutError");
     return { ok: true, status: 200 };
   };
   assert.deepEqual(await checkLinks("[x](https://slow.test)", () => true, waking), []);
-  assert.equal(limits.length, 2);
+  assert.deepEqual(limits, [10_000, 30_000]);
+});
+
+// Node gives up on connecting after about 10 seconds, whatever the signal says.
+test("checkLinks calls a host that is slow to connect slow, not unreachable", async () => {
+  const connecting = async () => {
+    throw new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+  };
+  const findings = await checkLinks("[x](https://slow.test)", () => true, connecting);
+  assert.deepEqual(findings, [["links", "Broken link: https://slow.test → no answer in 2 tries"]]);
 });
 
 test("checkLinks calls a refused connection unreachable, not slow", async () => {

@@ -27,14 +27,23 @@ test("escapeMarkdown leaves no markup, link or table cell in a step summary", ()
   );
 });
 
+// An expression printed as it is, in the properties or in the message.
+const COMMAND = "`::(?:error|warning|notice|\\$\\{[^}]*\\})";
+const PROPERTIES = " (?:(?!::)[^`])*";
+const RAW = [
+  new RegExp(`${COMMAND}${PROPERTIES}\\$\\{(?!escapeProperty\\()`),
+  new RegExp(`${COMMAND}(?:${PROPERTIES})?::[^\`]*\\$\\{(?!escapeData\\()`),
+];
+const isRaw = (line) => RAW.some((pattern) => pattern.test(line));
+
 test("every workflow command a tool prints escapes the text it is given", () => {
-  const raw = /`::(?:error|warning|notice|\$\{\w+\})(?: [^`]*)?::[^`]*\$\{(?!escapeData\()/;
+  /* biome-ignore-start lint/suspicious/noTemplateCurlyInString: lines of source code */
+  assert.ok(isRaw("`::error file=${path}::${escapeData(text)}`"));
+  assert.ok(isRaw('`::${soft ? "warning" : "error"}::${text}`'));
+  assert.ok(!isRaw("`::error file=${escapeProperty(path)}::${escapeData(text)}`"));
+  /* biome-ignore-end lint/suspicious/noTemplateCurlyInString: lines of source code */
   for (const file of readdirSync("tools").filter((name) => /(?<!\.test)\.mjs$/.test(name))) {
     const lines = readFileSync(`tools/${file}`, "utf8").split("\n");
-    assert.deepEqual(
-      lines.filter((line) => raw.test(line)),
-      [],
-      file,
-    );
+    assert.deepEqual(lines.filter(isRaw), [], file);
   }
 });
