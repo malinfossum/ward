@@ -271,6 +271,28 @@ test("renderDependabot repeats the npm block for a second directory", () => {
   );
 });
 
+// A name may hold anything but a slash on Linux, and $& means something to replace().
+const ODD_NAMES = ['say "hi"', "back\\slash", "my app", "a #b", "a: b", "$&$1"];
+
+test("renderCaller writes any folder name as YAML that reads back the same", () => {
+  for (const name of ODD_NAMES) {
+    const text = renderCaller(callerTemplate, { node: name, "dotnet-os": "ubuntu-latest" });
+    assert.ok(text.includes(`      node: ${JSON.stringify(name)} `), name);
+    assert.equal(parseCaller(text).inputs.node, name);
+  }
+});
+
+test("renderDependabot quotes a folder name YAML would read as something else", () => {
+  for (const name of ODD_NAMES) {
+    const text = renderDependabot(dependabotTemplate, [
+      { ecosystem: "github-actions", directory: "/" },
+      { ecosystem: "npm", directory: `/${name}` },
+    ]);
+    const written = [...text.matchAll(/^ {4}directory: (.+)$/gm)].map((m) => m[1]);
+    assert.deepEqual(written, ["/", JSON.stringify(`/${name}`)]);
+  }
+});
+
 const templates = readTemplates();
 const PKG = JSON.stringify(
   { name: "x", scripts: { lint: "biome ci .", test: "node --test" } },
@@ -2426,4 +2448,19 @@ test("releaseCommit is HEAD and its newest vX.Y.Z only where one points at it", 
   );
   assert.equal(cloned.status, 0, cloned.stderr);
   assert.deepEqual(releaseCommit(clone), { sha: head, tag: "v1.10.0" }, "a shallow clone at v1");
+});
+
+test("a rerun keeps the caller and the Dependabot config it wrote for an odd folder name", () => {
+  for (const name of ODD_NAMES) {
+    // Windows allows neither " nor \\ nor : in a name.
+    if (process.platform === "win32" && /["\\:]/.test(name)) continue;
+    const dir = repo({ [`${name}/package.json`]: PKG });
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    for (const { path, content } of planFiles(dir, { templates }).files) {
+      if (path === CALLER || path === DEPENDABOT) writeFileSync(join(dir, path), content);
+    }
+    const again = planFiles(dir, { templates });
+    assert.equal(file(again, CALLER).action, "keep", name);
+    assert.equal(file(again, DEPENDABOT).action, "keep", name);
+  }
 });

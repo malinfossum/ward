@@ -47,11 +47,22 @@ export function exceptionsFor(repo, stacks) {
 }
 
 export const indentOf = (line) => line.match(/^\s*/)[0].length;
-const unquote = (value) =>
-  value
-    .replace(/\s+#.*$/, "")
-    .trim()
-    .replace(/^(["'])(.*)\1$/, "$2");
+// The value of a YAML scalar on one line, its quotes, escapes and comment gone.
+// JSON's escapes are the ones I write; any other stays as it is.
+export function unquote(value) {
+  const text = value.trim();
+  const double = text.match(/^"((?:[^"\\]|\\.)*)"(?:\s+#.*)?$/);
+  if (double) {
+    try {
+      return JSON.parse(`"${double[1]}"`);
+    } catch {
+      return double[1];
+    }
+  }
+  const single = text.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/);
+  if (single) return single[1].replaceAll("''", "'");
+  return text.replace(/\s+#.*$/, "");
+}
 
 // Reads the job that calls ci.yml out of a caller workflow: the ref it uses,
 // its `with:` inputs, and the refs of the auto-merge and codeql jobs when there

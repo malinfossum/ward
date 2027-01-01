@@ -33,6 +33,7 @@ import {
   readDependabot,
   request,
   SELF_CODEQL,
+  unquote,
   WARD,
 } from "./repo-audit.mjs";
 import { detectStacks, ignored, loadStacks } from "./stacks.mjs";
@@ -165,6 +166,10 @@ export function planInputs(paths, csproj, stacks) {
   return { inputs, ecosystems, uncovered, stops };
 }
 
+// A name as YAML reads it back: as it is when nothing in it means something to
+// YAML, else double-quoted, where JSON's escapes are YAML's too.
+const yamlText = (text) => (/^[\w./-]+$/.test(text) ? text : JSON.stringify(text));
+
 // Fills the template's input lines. A quoted template value stays quoted, a
 // bare one stays bare, and the comment keeps its column when the value fits.
 export function renderCaller(template, inputs) {
@@ -174,7 +179,7 @@ export function renderCaller(template, inputs) {
       const m = line.match(/^(\s+)([\w-]+):\s*("[^"]*"|[^\s#]*)\s*(#.*)?$/);
       if (!m || !Object.hasOwn(inputs, m[2])) return line;
       const quoted = m[3].startsWith('"');
-      const value = quoted ? `"${inputs[m[2]]}"` : inputs[m[2]] || '""';
+      const value = quoted ? JSON.stringify(inputs[m[2]]) : yamlText(inputs[m[2]]);
       const head = `${m[1]}${m[2]}: ${value}`;
       if (!m[4]) return head;
       return head.padEnd(Math.max(line.indexOf("#"), head.length + 1)) + m[4];
@@ -207,7 +212,9 @@ export function renderDependabot(template, ecosystems) {
   const chosen = ecosystems.flatMap(({ ecosystem, directory }) => {
     const block = blocks.find((b) => b.ecosystem === ecosystem);
     if (!block) return [];
-    const lines = block.lines.map((l) => l.replace(/^( {4}directory: ).*$/, `$1${directory}`));
+    const lines = block.lines.map((l) =>
+      l.replace(/^( {4}directory: ).*$/, (_, key) => key + yamlText(directory)),
+    );
     return [lines.join("\n")];
   });
   const intro = header.replace(
@@ -625,9 +632,9 @@ function planDependabot(text, ecosystems, template) {
   const have = [];
   for (const line of lf(text).split("\n")) {
     const eco = line.match(/^\s*-\s*package-ecosystem:\s*"?([\w-]+)/);
-    const dir = line.match(/^\s*directory:\s*"?([^"\s#]+)/);
+    const dir = line.match(/^\s*directory:\s*([^\s#].*)/);
     if (eco) have.push({ ecosystem: eco[1], directory: "/" });
-    else if (dir && have.length) have[have.length - 1].directory = dir[1];
+    else if (dir && have.length) have[have.length - 1].directory = unquote(dir[1]);
   }
   const missing = ecosystems.filter(
     (e) => !have.some((h) => h.ecosystem === e.ecosystem && sameDir(h.directory, e.directory)),
