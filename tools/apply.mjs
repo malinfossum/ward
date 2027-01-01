@@ -1197,14 +1197,18 @@ function mergeParameters(mine, theirs) {
 
 // The branches both guard. The repo's excludes stay, so ~ALL does not start
 // guarding the branches Dependabot pushes to; one that hits the default branch
-// goes, because that branch would be left without the gate.
+// goes, because that branch would be left without the gate. The default branch
+// is added unless the repo names it or ~ALL: adding it then changes nothing and
+// would read as an update. Another pattern is not trusted to match it.
 function mergeRefs(mine, theirs, branch) {
+  const own = theirs?.include ?? [];
+  const named = ["~DEFAULT_BRANCH", "~ALL", `refs/heads/${branch}`].some((r) => own.includes(r));
   const hitsDefault = (pattern) =>
     ["~DEFAULT_BRANCH", "~ALL"].includes(pattern) ||
     !branch ||
     posix.matchesGlob(`refs/heads/${branch}`, pattern);
   return {
-    include: [...new Set([...mine.include, ...(theirs?.include ?? [])])],
+    include: named ? own : [...new Set([...mine.include, ...own])],
     exclude: (theirs?.exclude ?? []).filter((pattern) => !hitsDefault(pattern)),
   };
 }
@@ -1334,6 +1338,12 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
   if (state.rulesets.length > 1) {
     const ids = state.rulesets.map((r) => r.id).join(", ");
     stops.push(`More than one branch ruleset (${ids}); keep one, delete the rest, rerun.`);
+  }
+  // Without its rules the plan would be a second ruleset beside it.
+  if (state.rulesets.length === 1 && !state.existing) {
+    stops.push(
+      `GitHub did not show ruleset ${state.rulesets[0].id}, so I can't tell what it holds; rerun, and check the token's access if it happens again.`,
+    );
   }
   // With no commits, the first push is itself a push to the default branch,
   // which the pull-request rule refuses, whatever the flags. An empty repo has

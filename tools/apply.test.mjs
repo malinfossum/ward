@@ -2071,18 +2071,24 @@ test("mergeRuleset keeps the stricter code scanning threshold and the repo's own
   );
 });
 
-test("mergeRuleset adds the default branch to the branches a repo guards", () => {
+test("mergeRuleset adds the default branch only where the repo's ruleset does not name it yet", () => {
   const ref = (include, exclude) => ({ conditions: { ref_name: { include, exclude } } });
   const merged = (include, exclude) =>
     mergeRuleset(RULESET, ownRuleset({}, ref(include, exclude)), { branch: "main" }).conditions
       .ref_name;
-  assert.deepEqual(merged(["refs/heads/release/*", "~DEFAULT_BRANCH"], []), {
+  assert.deepEqual(merged(["refs/heads/release/*"], []), {
     include: ["~DEFAULT_BRANCH", "refs/heads/release/*"],
     exclude: [],
   });
+  for (const named of ["~DEFAULT_BRANCH", "~ALL", "refs/heads/main"]) {
+    const include = ["refs/heads/release/*", named];
+    assert.deepEqual(merged(include, []).include, include, named);
+  }
+  // A pattern is not trusted to match: read wrong, it would leave main without the gate.
+  assert.ok(merged(["refs/heads/m*"], []).include.includes("~DEFAULT_BRANCH"));
   // ~ALL without its exclude would lock the branches Dependabot pushes to.
   assert.deepEqual(merged(["~ALL"], ["refs/heads/dependabot/**/*"]), {
-    include: ["~DEFAULT_BRANCH", "~ALL"],
+    include: ["~ALL"],
     exclude: ["refs/heads/dependabot/**/*"],
   });
   // An exclude that hits the default branch would leave it without the gate.
@@ -2191,12 +2197,14 @@ test("planRuleset: a ruleset that also covers other branches is never updated", 
   // This exclude hits main, so it would go, and maintenance would be locked with it.
   assert.equal(plan(["~ALL"], RULESET.rules, { exclude: ["refs/heads/m*"] }).stops.length, 1);
   // Nothing to change, or only ever on the default branch.
-  const whole = ["~DEFAULT_BRANCH", "~ALL"];
-  assert.equal(plan(whole, RULESET.rules).action, "keep");
-  assert.equal(
-    plan(whole, RULESET.rules, { exclude: ["refs/heads/dependabot/**"] }).action,
-    "keep",
-  );
+  for (const include of [
+    ["~ALL"],
+    ["~DEFAULT_BRANCH", "~ALL"],
+    ["refs/heads/main", "refs/heads/dev"],
+  ]) {
+    const kept = plan(include, RULESET.rules, { exclude: ["refs/heads/dependabot/**"] });
+    assert.deepEqual([kept.action, kept.stops], ["keep", []], include.join());
+  }
   assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).action, "update");
 });
 
@@ -2209,6 +2217,12 @@ test("planRuleset: two rules of one type the template has stop, so neither one's
   const plan = planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
   assert.match(plan.stops[0], /two required_status_checks rules/);
   assert.equal(plan.body, null);
+});
+
+test("planRuleset: a ruleset GitHub lists but does not show is a stop, never a second ruleset", () => {
+  const plan = planRuleset(state({ rulesets: [{ id: 42 }] }), RULESET);
+  assert.match(plan.stops[0], /did not show ruleset 42/);
+  assert.deepEqual([plan.action, plan.body], ["", null]);
 });
 
 test("planRuleset: create when none, keep when equal, update when it differs", () => {
@@ -2298,6 +2312,22 @@ test("ruleset command: a refused write is an error line, and an unreadable prote
     assert.equal(result.lines.at(-1), "error   ruleset created 403");
   } finally {
     refused.restore();
+  }
+  // One ruleset in the list, and a 403 on its details, which must not pass for "no ruleset".
+  const hidden = stubFetch(
+    bareRoutes([
+      [/\/code-scanning\/analyses/, 200, [{ id: 1 }], "GET"],
+      [/\/rulesets$/, 200, [{ id: 42, target: "branch" }], "GET"],
+      [/\/rulesets\/42$/, 403, { message: "no" }, "GET"],
+    ]),
+  );
+  try {
+    const result = await runApply(["ruleset", "malinfossum/x", "--apply"], ENV);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.lines[0], /^stop {4}GitHub did not show ruleset 42/);
+    assert.deepEqual(hidden.writes(), []);
+  } finally {
+    hidden.restore();
   }
   // Classic protection reads 403 without admin, which must not pass for "no protection".
   const blind = stubFetch(
