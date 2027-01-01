@@ -4,9 +4,11 @@ import {
   decide,
   isReleaseTag,
   mergeArgs,
+  readText,
   requiredChecksFrom,
   rulesOrNone,
   squashBody,
+  wardPinsOf,
   wardTargets,
 } from "./automerge.mjs";
 import { commitProblems, DEPENDABOT, GITHUB_WEB } from "./identity.mjs";
@@ -164,6 +166,41 @@ test("wardTargets reads the Ward SHAs a diff adds, not the ones it removes", () 
     `+      - uses: "${WARD_CODEQL}@${RELEASE}"`,
   ].join("\n");
   assert.deepEqual(wardTargets(diff), [MAIN_ONLY, RELEASE]);
+});
+
+// GitHub's compare answer carries every commit and file since the release, so
+// it grows with main. It was 1.5 MB for v1.12.0.
+test("wardPinsOf reads only the status of a compare, however much main has moved", () => {
+  const sha = "1f34f3f7681c391c46298a5c519d0e972fea5fd3";
+  const comparison = { status: "ahead", files: [{ patch: "x".repeat(1_500_000) }] };
+  let compareBytes = 0;
+  const ghText = (...args) => {
+    const call = args.join(" ");
+    if (call.startsWith("pr diff")) {
+      return `+    uses: malinfossum/ward/.github/workflows/dependabot-automerge.yml@${sha} # v1.12.0\n`;
+    }
+    if (call.includes("/tags")) return JSON.stringify([[{ name: "v1.12.0", commit: { sha } }]]);
+    assert.ok(call.includes(`/compare/${sha}...main`), call);
+    const text = call.endsWith("--jq .status")
+      ? `${comparison.status}\n`
+      : JSON.stringify(comparison);
+    compareBytes = text.length;
+    return text;
+  };
+  const gh = (...args) => JSON.parse(ghText(...args));
+  assert.deepEqual(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText), [
+    { sha, release: "v1.12.0", onMain: true },
+  ]);
+  assert.ok(compareBytes < 100, `read ${compareBytes} characters of the compare answer`);
+
+  comparison.status = "diverged";
+  assert.equal(wardPinsOf("https://github.com/o/r/pull/1", gh, ghText)[0].onMain, false);
+});
+
+test("readText takes an answer larger than Node's 1 MiB default", () => {
+  const size = 2 * 1024 * 1024;
+  const print = `process.stdout.write("x".repeat(${size}))`;
+  assert.equal(readText(process.execPath, ["-e", print]).length, size);
 });
 
 test("a look-alike of Ward never auto-merges", () => {
