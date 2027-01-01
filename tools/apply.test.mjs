@@ -2173,43 +2173,32 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   assert.ok(!types(skipped.body).includes("code_scanning"));
 });
 
-test("planRuleset: a ruleset that also covers other branches only ever gets the default branch added", () => {
-  const plan = (include, rules, { exclude = [], ...over } = {}) => {
-    const conditions = { ref_name: { include, exclude } };
-    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions, rules, ...over };
-    return planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
+test("planRuleset: a ruleset that covers any branch but the default one stops, whatever its rules", () => {
+  const plan = (include, over = {}) => {
+    const conditions = { ref_name: { include, exclude: [] } };
+    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions };
+    return planRuleset(state({ rulesets: [{ id: 42 }], existing, ...over }), RULESET);
   };
-  const loose = [{ type: "deletion" }, { type: "non_fast_forward" }];
-  const { stops, body } = plan(["~ALL", "refs/heads/gh-pages"], loose);
-  assert.match(stops[0], /also covers ~ALL, refs\/heads\/gh-pages.*limit it to main/);
-  assert.equal(body, null);
-  // Both rule types are there, but ward / gate would be a new check on every branch.
-  const build = structuredClone(RULESET.rules);
-  build.find((rule) => rule.type === "required_status_checks").parameters.required_status_checks = [
-    { context: "build" },
-  ];
-  assert.equal(plan(["~ALL"], build).stops.length, 1);
-  assert.equal(plan(["~ALL"], RULESET.rules, { enforcement: "disabled" }).stops.length, 1);
-  // This exclude hits main, so it would go, and maintenance would be locked with it.
-  assert.equal(plan(["~ALL"], RULESET.rules, { exclude: ["refs/heads/m*"] }).stops.length, 1);
-  // Nothing to change, or only ever on the default branch.
-  // The other branches would lose the bypass their direct pushes may depend on.
-  assert.equal(plan(["~ALL"], RULESET.rules, { bypass_actors: ADMIN }).stops.length, 1);
-  const exclude = ["refs/heads/dependabot/**"];
   for (const include of [
     ["~ALL"],
+    ["~DEFAULT_BRANCH", "~ALL"],
     ["refs/heads/main", "refs/heads/dev"],
     ["refs/heads/**/*"],
+    // Its rules were written for release branches, so main must not get them.
     ["refs/heads/release/*"],
   ]) {
-    const added = plan(include, RULESET.rules, { exclude });
-    assert.deepEqual([added.action, added.stops], ["update", []], include.join());
-    const ref = { include: ["~DEFAULT_BRANCH", ...include], exclude };
-    assert.deepEqual(added.body.conditions.ref_name, ref);
-    assert.deepEqual(added.body.rules, RULESET.rules);
-    assert.equal(plan(ref.include, RULESET.rules, { exclude }).action, "keep", include.join());
+    const { stops, action, body } = plan(include);
+    assert.equal(stops.length, 1, include.join());
+    assert.deepEqual([action, body], ["", null], include.join());
   }
-  assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).action, "update");
+  const { stops } = plan(["~DEFAULT_BRANCH", "refs/heads/dev", "refs/heads/release/*"]);
+  assert.match(stops[0], /covers refs\/heads\/dev, refs\/heads\/release\/\*, .*limit it to main/);
+  // Waiting for CodeQL first would only put the stop off.
+  const early = plan(["~ALL"], { analyzed: false });
+  assert.deepEqual([early.stops.length, early.wait], [1, ""]);
+  assert.equal(plan(["~DEFAULT_BRANCH"]).action, "keep");
+  assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"]).action, "keep");
+  assert.equal(plan(["refs/heads/main"]).action, "update");
 });
 
 test("planRuleset: two rules of one type the template has stop, so neither one's values are lost", () => {

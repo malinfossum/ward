@@ -1287,14 +1287,6 @@ export function sameRuleset(existing, body) {
   return contains({ enforcement, conditions, bypass_actors, rules }, existing);
 }
 
-// The default branch is new in the list of guarded branches, and nothing else
-// that the ruleset does differs.
-function onlyAddsBranch(existing, body) {
-  const { include } = body.conditions.ref_name;
-  const ref_name = { ...existing.conditions.ref_name, include };
-  return sameRuleset({ ...existing, conditions: { ref_name } }, body);
-}
-
 // One line per difference the update makes, with the old and the new value.
 export function rulesetChanges(existing, body) {
   const changes = [];
@@ -1367,6 +1359,15 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
       `The ruleset "${state.existing.name}" has two ${double.type} rules; join them by hand, then rerun.`,
     );
   }
+  // One ruleset has the same rules on every branch it covers: the template's
+  // could refuse every direct push to the others, and rules written for the
+  // others could block every merge to the default branch.
+  const others = otherBranches(state.existing, state.branch);
+  if (others.length) {
+    stops.push(
+      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward's ruleset is for the default branch alone; limit it to ${state.branch} by hand, then rerun. The other branches lose its rules, and a second branch ruleset for them is a stop as well.`,
+    );
+  }
   if (stops.length) return { stops, wait: "", action: "", body: null };
   if (!noCodeql && !state.analyzed) {
     // A repo CodeQL has no language for never gets an analysis; waiting would never end.
@@ -1382,14 +1383,6 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
     branch: state.branch,
   });
   const action = !state.existing ? "create" : sameRuleset(state.existing, body) ? "keep" : "update";
-  // An update would change the rules on the other branches too, and a new rule
-  // there can refuse every direct push, Dependabot's included. Adding the
-  // default branch to the list changes nothing for them.
-  const others = otherBranches(state.existing, state.branch);
-  if (action === "update" && others.length && !onlyAddsBranch(state.existing, body)) {
-    const stop = `The ruleset "${state.existing.name}" also covers ${others.join(", ")}, and an update would change the rules there too; limit it to ${state.branch} by hand, then rerun. The other branches lose its rules, and a second branch ruleset for them is a stop as well.`;
-    return { stops: [stop], wait: "", action: "", body: null };
-  }
   return { stops, wait: "", action, body };
 }
 
