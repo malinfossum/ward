@@ -177,11 +177,12 @@ export function mergeArgs(prUrl, commits, coAuthor) {
 // Each Ward SHA the PR moves to, with the release tag that names it and
 // whether Ward's main contains it. GitHub's tag list gives each tag's commit,
 // annotated tags already peeled.
-function wardPinsOf(prUrl, gh, ghText) {
+export function wardPinsOf(prUrl, ghText) {
   const shas = wardTargets(ghText("pr", "diff", prUrl));
   if (shas.length === 0) return [];
   const releases = new Map();
-  const pages = gh("api", "--paginate", "--slurp", `repos/${WARD_REPO}/tags?per_page=100`);
+  const tags = `repos/${WARD_REPO}/tags?per_page=100`;
+  const pages = JSON.parse(ghText("api", "--paginate", "--slurp", tags));
   for (const tag of pages.flat()) {
     if (isReleaseTag(tag.name) && !releases.has(tag.commit.sha)) {
       releases.set(tag.commit.sha, tag.name);
@@ -190,14 +191,21 @@ function wardPinsOf(prUrl, gh, ghText) {
   return shas.map((sha) => {
     const release = releases.get(sha) ?? null;
     if (!release) return { sha, release, onMain: false };
-    const { status } = gh("api", `repos/${WARD_REPO}/compare/${sha}...main`);
+    // The status alone: the full answer carries commits and file patches, and
+    // can pass 1 MiB.
+    const compare = `repos/${WARD_REPO}/compare/${sha}...main`;
+    const status = ghText("api", compare, "--jq", ".status").trim();
     return { sha, release, onMain: status === "ahead" || status === "identical" };
   });
 }
 
+// Past the buffer a read throws ENOBUFS, and Node's default is 1 MiB.
+export const readText = (command, args) =>
+  execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+
 function main() {
   const env = process.env;
-  const ghText = (...args) => execFileSync("gh", args, { encoding: "utf8" });
+  const ghText = (...args) => readText("gh", args);
   const gh = (...args) => JSON.parse(ghText(...args));
 
   // Fetched first, outside the try/catch below, so that a failure further
@@ -232,7 +240,7 @@ function main() {
       .map((d) => d.trim())
       .filter(Boolean);
     const wardPins = dependencies.some((name) => WARD.test(name))
-      ? wardPinsOf(env.PR_URL, gh, ghText)
+      ? wardPinsOf(env.PR_URL, ghText)
       : [];
     const result = decide({
       authors: commits.flatMap((commit) => commit.authors.map((author) => author.email ?? "")),
