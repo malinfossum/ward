@@ -1195,16 +1195,17 @@ function mergeParameters(mine, theirs) {
   return merged;
 }
 
-// The branches both guard. The repo's excludes stay, so ~ALL does not start
-// guarding the branches Dependabot pushes to; one that hits the default branch
-// goes, because that branch would be left without the gate.
+// The default branch alone, by the name that follows a rename: planRuleset stops
+// on a ruleset that covers any other. The repo's excludes stay, but one that
+// hits the default branch goes, because it would leave that branch without the
+// gate.
 function mergeRefs(mine, theirs, branch) {
   const hitsDefault = (pattern) =>
     ["~DEFAULT_BRANCH", "~ALL"].includes(pattern) ||
     !branch ||
     posix.matchesGlob(`refs/heads/${branch}`, pattern);
   return {
-    include: [...new Set([...mine.include, ...(theirs?.include ?? [])])],
+    include: mine.include,
     exclude: (theirs?.exclude ?? []).filter((pattern) => !hitsDefault(pattern)),
   };
 }
@@ -1365,7 +1366,7 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
   const others = otherBranches(state.existing, state.branch);
   if (others.length) {
     stops.push(
-      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward's ruleset is for the default branch alone; limit it to ${state.branch} by hand, then rerun. The other branches lose its rules, and a second branch ruleset for them is a stop as well.`,
+      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward's ruleset is for the default branch alone, so I leave it as it is. To use Ward's, delete it, or limit it to ${state.branch} only if all its rules fit there, then rerun. Either way the other branches lose any rules it enforces, and a second branch ruleset for them is a stop as well.`,
     );
   }
   if (stops.length) return { stops, wait: "", action: "", body: null };

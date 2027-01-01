@@ -2071,25 +2071,19 @@ test("mergeRuleset keeps the stricter code scanning threshold and the repo's own
   );
 });
 
-test("mergeRuleset adds the default branch to the branches a repo guards", () => {
-  const ref = (include, exclude) => ({ conditions: { ref_name: { include, exclude } } });
+test("mergeRuleset guards the default branch alone, whatever it is called", () => {
   const merged = (include, exclude) =>
-    mergeRuleset(RULESET, ownRuleset({}, ref(include, exclude)), { branch: "main" }).conditions
-      .ref_name;
-  assert.deepEqual(merged(["refs/heads/release/*"], []), {
-    include: ["~DEFAULT_BRANCH", "refs/heads/release/*"],
-    exclude: [],
-  });
+    mergeRuleset(RULESET, ownRuleset({}, { conditions: { ref_name: { include, exclude } } }), {
+      branch: "main",
+    }).conditions.ref_name;
   // A branch guarded by name stays behind when the default branch changes.
-  assert.deepEqual(merged(["refs/heads/main"], []).include, ["~DEFAULT_BRANCH", "refs/heads/main"]);
-  // ~ALL without its exclude would lock the branches Dependabot pushes to.
-  assert.deepEqual(merged(["~ALL"], ["refs/heads/dependabot/**/*"]), {
-    include: ["~DEFAULT_BRANCH", "~ALL"],
-    exclude: ["refs/heads/dependabot/**/*"],
-  });
+  for (const include of [["refs/heads/main"], ["~DEFAULT_BRANCH", "refs/heads/main"]]) {
+    assert.deepEqual(merged(include, []).include, ["~DEFAULT_BRANCH"], include.join());
+  }
   // An exclude that hits the default branch would leave it without the gate.
+  const other = "refs/heads/dependabot/**/*";
   for (const hit of ["~DEFAULT_BRANCH", "~ALL", "refs/heads/main", "refs/heads/ma*"]) {
-    assert.deepEqual(merged(["~ALL"], [hit]).exclude, [], hit);
+    assert.deepEqual(merged(["~DEFAULT_BRANCH"], [hit, other]).exclude, [other], hit);
   }
 });
 
@@ -2173,31 +2167,40 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   assert.ok(!types(skipped.body).includes("code_scanning"));
 });
 
-test("planRuleset: a ruleset that covers any branch but the default one stops, whatever its rules", () => {
-  const plan = (include, over = {}) => {
+test("planRuleset: a ruleset that covers any branch but the default one stops, whatever it holds", () => {
+  const plan = (include, { own, ...over } = {}) => {
     const conditions = { ref_name: { include, exclude: [] } };
-    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions };
+    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions, ...own };
     return planRuleset(state({ rulesets: [{ id: 42 }], existing, ...over }), RULESET);
   };
+  const holds = [
+    {},
+    { rules: [{ type: "deletion" }] },
+    { enforcement: "disabled" },
+    { bypass_actors: ADMIN },
+  ];
   for (const include of [
     ["~ALL"],
     ["~DEFAULT_BRANCH", "~ALL"],
     ["refs/heads/main", "refs/heads/dev"],
     ["refs/heads/**/*"],
-    // Its rules were written for release branches, so main must not get them.
     ["refs/heads/release/*"],
   ]) {
-    const { stops, action, body } = plan(include);
-    assert.equal(stops.length, 1, include.join());
-    assert.deepEqual([action, body], ["", null], include.join());
+    for (const own of holds) {
+      const { stops, action, body } = plan(include, { own });
+      const label = `${include.join()} ${JSON.stringify(own)}`;
+      assert.deepEqual([stops.length, action, body], [1, "", null], label);
+    }
   }
   const { stops } = plan(["~DEFAULT_BRANCH", "refs/heads/dev", "refs/heads/release/*"]);
-  assert.match(stops[0], /covers refs\/heads\/dev, refs\/heads\/release\/\*, .*limit it to main/);
+  assert.match(stops[0], /covers refs\/heads\/dev, refs\/heads\/release\/\*, /);
+  // Rules written for release branches could block every merge to main.
+  const [release] = plan(["refs/heads/release/*"]).stops;
+  assert.match(release, /delete it, or limit it to main only if all its rules fit there/);
   // Waiting for CodeQL first would only put the stop off.
   const early = plan(["~ALL"], { analyzed: false });
   assert.deepEqual([early.stops.length, early.wait], [1, ""]);
   assert.equal(plan(["~DEFAULT_BRANCH"]).action, "keep");
-  assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"]).action, "keep");
   assert.equal(plan(["refs/heads/main"]).action, "update");
 });
 
