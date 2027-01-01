@@ -7,6 +7,7 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
+import { escapeData } from "./log.mjs";
 import { fetchFile, listRepos, retrying } from "./repo-hygiene.mjs";
 import { detectStacks, ignored, loadStacks } from "./stacks.mjs";
 
@@ -795,12 +796,6 @@ export const redactEmails = (text) => text.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g
 
 export const suppressionRow = (s) =>
   `| ${s.repo} | ${s.file} | ${s.advisory} | ${redactEmails(s.reason || "(none)")} |\n`;
-
-// GitHub's escaping for workflow command data. A message carries text from API
-// errors and repo files, and a raw newline in it would start a new command
-// (::stop-commands:: and the like) on the next line.
-const escapeData = (text) =>
-  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
 // level: "error" fails the job (strict), "warning" never does, "" prints
 // plainly (archived repos). warnKinds stay warnings in every mode.

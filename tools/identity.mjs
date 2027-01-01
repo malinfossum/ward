@@ -4,6 +4,7 @@
 // allowed-emails. The identity job in ci.yml runs this.
 import { pathToFileURL } from "node:url";
 import { git } from "./git.mjs";
+import { escapeData } from "./log.mjs";
 
 export const DEPENDABOT = "49699333+dependabot[bot]@users.noreply.github.com";
 export const DEPENDABOT_LOGIN = "dependabot[bot]";
@@ -29,11 +30,6 @@ export function redact(address) {
 }
 
 const redactLine = (line) => line.replace(ADDRESS, redact);
-
-// The runner reads a lone \r as a line end, so text from a commit could
-// otherwise start a workflow command of its own.
-export const escapeData = (text) =>
-  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
 export function parseAllowed(value) {
   return value
