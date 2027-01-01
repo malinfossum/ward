@@ -2171,23 +2171,44 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   assert.ok(!types(skipped.body).includes("code_scanning"));
 });
 
-test("planRuleset: a ruleset on other branches stops when the gate's rules would be new there", () => {
-  const plan = (include, rules, over = {}) => {
-    const conditions = { ref_name: { include, exclude: [] } };
-    const existing = { ...ownRuleset({}, { conditions }), rules, ...over };
+test("planRuleset: a ruleset that also covers other branches is never updated", () => {
+  const plan = (include, rules, { exclude = [], ...over } = {}) => {
+    const conditions = { ref_name: { include, exclude } };
+    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions, rules, ...over };
     return planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
   };
   const loose = [{ type: "deletion" }, { type: "non_fast_forward" }];
   const { stops, body } = plan(["~ALL", "refs/heads/gh-pages"], loose);
   assert.match(stops[0], /also covers ~ALL, refs\/heads\/gh-pages.*limit it to main/);
   assert.equal(body, null);
-  // One of the two rules is not enough, and a ruleset that is off locks nothing yet.
-  const noChecks = RULESET.rules.filter((rule) => rule.type !== "required_status_checks");
-  assert.equal(plan(["~ALL"], noChecks).stops.length, 1);
+  // Both rule types are there, but ward / gate would be a new check on every branch.
+  const build = structuredClone(RULESET.rules);
+  build.find((rule) => rule.type === "required_status_checks").parameters.required_status_checks = [
+    { context: "build" },
+  ];
+  assert.equal(plan(["~ALL"], build).stops.length, 1);
   assert.equal(plan(["~ALL"], RULESET.rules, { enforcement: "disabled" }).stops.length, 1);
-  // Already locked there, or only ever on the default branch: nothing new to lock.
-  assert.deepEqual(plan(["~ALL"], RULESET.rules).stops, []);
-  assert.deepEqual(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).stops, []);
+  // This exclude hits main, so it would go, and maintenance would be locked with it.
+  assert.equal(plan(["~ALL"], RULESET.rules, { exclude: ["refs/heads/m*"] }).stops.length, 1);
+  // Nothing to change, or only ever on the default branch.
+  const whole = ["~DEFAULT_BRANCH", "~ALL"];
+  assert.equal(plan(whole, RULESET.rules).action, "keep");
+  assert.equal(
+    plan(whole, RULESET.rules, { exclude: ["refs/heads/dependabot/**"] }).action,
+    "keep",
+  );
+  assert.equal(plan(["~DEFAULT_BRANCH", "refs/heads/main"], loose).action, "update");
+});
+
+test("planRuleset: two rules of one type the template has stop, so neither one's values are lost", () => {
+  const existing = asExisting(mergeRuleset(RULESET, null));
+  existing.rules.push({
+    type: "required_status_checks",
+    parameters: { required_status_checks: [{ context: "build" }] },
+  });
+  const plan = planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
+  assert.match(plan.stops[0], /two required_status_checks rules/);
+  assert.equal(plan.body, null);
 });
 
 test("planRuleset: create when none, keep when equal, update when it differs", () => {
@@ -2318,6 +2339,14 @@ test("planAutomerge stops on a pull-request rule that does not allow a squash", 
   // Two rulesets can each hold the rule, and GitHub applies both.
   assert.equal(stopsFor(rule(["squash"]), rule(["merge"])).length, 1);
   assert.deepEqual(stopsFor(rule(["merge", "squash"]), { type: "pull_request" }), []);
+});
+
+test("planAutomerge stops when the repo's own settings have squash merging off", () => {
+  const plan = (allow) =>
+    planAutomerge(state({ baseline: { rules: [GATE] }, meta: { allow_squash_merge: allow } }));
+  assert.match(plan(false).stops[0], /Squash merging is off/);
+  // Without admin, GitHub leaves the setting out of its answer.
+  assert.deepEqual([plan(true).stops, plan(undefined).stops], [[], []]);
 });
 
 test("automerge command: PATCH allow_auto_merge and one rebase comment per Dependabot PR, only with --apply", async () => {
