@@ -41,7 +41,7 @@ GitHub Actions reusable workflows. Node 26 scripts with no runtime dependencies,
 
 ## Decisions worth explaining
 
-**Fix only the safe classes on their own.** Dependency bumps, formatting and CodeQL suggestions are safe to automate. A bot that edits code until CI is green is not, because it can pass by weakening a test. So Ward merges a narrow set of Dependabot updates and nothing else. I left out bots that push fixes and AI reviewers on every pull request: both commit or comment as a bot identity, and the reviewer duplicates the review I already run locally.
+**Fix only the safe classes on their own.** Dependency bumps, formatting and CodeQL suggestions are safe to automate. A bot that edits code until CI is green is not, because it can pass by weakening a test. So Ward merges a narrow set of Dependabot updates, only in ecosystems its checks cover, and nothing else. I left out bots that push fixes and AI reviewers on every pull request: both commit or comment as a bot identity, and the reviewer duplicates the review I already run locally.
 
 **One required check, whatever the stack.** A repo with Node and C# still has one required check. Without that, every new stack would mean a ruleset change in every repo, and a missing required check fails silently: the merge just goes through.
 

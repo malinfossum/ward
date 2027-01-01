@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { git } from "./git.mjs";
 import { parseJson } from "./json.mjs";
+import { escapeData } from "./log.mjs";
 
 const MODES = new Set(["off", "warn", "strict"]);
 
@@ -131,11 +132,6 @@ const SHOWN = 10;
 const FIX_ADVICE =
   'A lint that fixes what it finds lets CI pass with fixable errors still in the committed code: make lint check-only and move the fixing command to a script lint does not run, such as "fix". A cache or generated file that lint rewrites belongs in .gitignore, untracked.';
 
-// Workflow commands end at a line break and decode %, so a path or a git
-// message that holds one is escaped to stay in its own annotation.
-const escapeData = (text) =>
-  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-
 // A lint must report, never change the code it checks. Whatever runner or
 // flag does it, a fix shows up as a changed tracked file, staged or not, or as
 // a new commit; caches and other untracked files are fine. A fix that writes
@@ -179,7 +175,9 @@ function main() {
 
   let failed = 0;
   for (const script of missing) {
-    console.log(`::error::package.json has no "${script}" script, which this repo needs`);
+    console.log(
+      `::error::${escapeData(`package.json has no "${script}" script, which this repo needs`)}`,
+    );
     failed++;
   }
   for (const step of steps) {
@@ -204,9 +202,9 @@ function main() {
     }
     if (status === 0 && !halved) continue;
     if (step.soft) {
-      console.log(`::warning::${step.name} failed (a11y is in warn mode)`);
+      console.log(`::warning::${escapeData(`${step.name} failed (a11y is in warn mode)`)}`);
     } else {
-      console.log(`::error::${step.name} failed`);
+      console.log(`::error::${escapeData(`${step.name} failed`)}`);
       failed++;
     }
   }

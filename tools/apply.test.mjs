@@ -22,6 +22,7 @@ import {
   releaseCommit,
   renderCaller,
   renderDependabot,
+  rulesetChanges,
   runApply,
   sameRuleset,
   statusLine,
@@ -268,6 +269,28 @@ test("renderDependabot repeats the npm block for a second directory", () => {
     [...text.matchAll(/^ {4}directory: (\S+)/gm)].map((m) => m[1]),
     ["/", "/", "/e2e"],
   );
+});
+
+// A name may hold anything but a slash on Linux, and $& means something to replace().
+const ODD_NAMES = ['say "hi"', "back\\slash", "my app", "a #b", "a: b", "$&$1"];
+
+test("renderCaller writes any folder name as YAML that reads back the same", () => {
+  for (const name of ODD_NAMES) {
+    const text = renderCaller(callerTemplate, { node: name, "dotnet-os": "ubuntu-latest" });
+    assert.ok(text.includes(`      node: ${JSON.stringify(name)} `), name);
+    assert.equal(parseCaller(text).inputs.node, name);
+  }
+});
+
+test("renderDependabot quotes a folder name YAML would read as something else", () => {
+  for (const name of ODD_NAMES) {
+    const text = renderDependabot(dependabotTemplate, [
+      { ecosystem: "github-actions", directory: "/" },
+      { ecosystem: "npm", directory: `/${name}` },
+    ]);
+    const written = [...text.matchAll(/^ {4}directory: (.+)$/gm)].map((m) => m[1]);
+    assert.deepEqual(written, ["/", JSON.stringify(`/${name}`)]);
+  }
 });
 
 const templates = readTemplates();
@@ -1976,7 +1999,8 @@ test("mergeRuleset keeps a repo's own required checks and foreign rule types bes
   assert.equal(
     body.rules.find((r) => r.type === "required_status_checks").parameters
       .strict_required_status_checks_policy,
-    false,
+    true,
+    "the repo's own strict policy was switched off",
   );
   assert.deepEqual(body.bypass_actors, []);
   assert.deepEqual(
@@ -1985,6 +2009,94 @@ test("mergeRuleset keeps a repo's own required checks and foreign rule types bes
   );
   assert.deepEqual(mergeRuleset(RULESET, null, { bypassAdmin: true }).bypass_actors, ADMIN);
   assert.deepEqual(RULESET.bypass_actors, [], "the template was mutated");
+});
+
+const params = (body, type) => body.rules.find((rule) => rule.type === type).parameters;
+// A ruleset as the API returns it, with these parameters over the template's.
+const ownRuleset = (over = {}, rest = {}) => ({
+  ...asExisting(RULESET),
+  rules: RULESET.rules.map((rule) =>
+    over[rule.type] ? { ...rule, parameters: { ...rule.parameters, ...over[rule.type] } } : rule,
+  ),
+  ...rest,
+});
+
+test("mergeRuleset keeps the stricter value of each pull request parameter", () => {
+  const own = ownRuleset({
+    pull_request: {
+      required_approving_review_count: 2,
+      require_code_owner_review: true,
+      allowed_merge_methods: ["squash"],
+    },
+  });
+  assert.deepEqual(params(mergeRuleset(RULESET, own), "pull_request"), {
+    ...params(RULESET, "pull_request"),
+    required_approving_review_count: 2,
+    require_code_owner_review: true,
+    allowed_merge_methods: ["squash"],
+  });
+  const strict = structuredClone(RULESET);
+  Object.assign(params(strict, "pull_request"), {
+    required_approving_review_count: 1,
+    require_last_push_approval: true,
+  });
+  const merged = params(mergeRuleset(strict, ownRuleset()), "pull_request");
+  assert.equal(merged.required_approving_review_count, 1);
+  assert.equal(merged.require_last_push_approval, true);
+});
+
+test("mergeRuleset keeps the app a repo ties ward / gate to", () => {
+  const own = ownRuleset({
+    required_status_checks: {
+      required_status_checks: [{ context: "ward / gate", integration_id: 15368 }],
+    },
+  });
+  assert.deepEqual(checks(mergeRuleset(RULESET, own)), [
+    { context: "ward / gate", integration_id: 15368 },
+  ]);
+});
+
+test("mergeRuleset keeps the stricter code scanning threshold and the repo's own tools", () => {
+  const codeql = { tool: "CodeQL", security_alerts_threshold: "all", alerts_threshold: "none" };
+  const zizmor = { tool: "zizmor", security_alerts_threshold: "critical", alerts_threshold: "all" };
+  const own = ownRuleset({ code_scanning: { code_scanning_tools: [zizmor, codeql] } });
+  assert.deepEqual(params(mergeRuleset(RULESET, own), "code_scanning").code_scanning_tools, [
+    { tool: "CodeQL", security_alerts_threshold: "all", alerts_threshold: "errors" },
+    zizmor,
+  ]);
+  assert.deepEqual(
+    params(mergeRuleset(RULESET, own, { noCodeql: true }), "code_scanning").code_scanning_tools,
+    [zizmor],
+    "--no-codeql is about CodeQL, not about another tool",
+  );
+});
+
+test("rulesetChanges names each difference with its old and new value, and nothing else", () => {
+  const own = ownRuleset(
+    { required_status_checks: { required_status_checks: [{ context: "api-tests" }] } },
+    { name: "protect", enforcement: "evaluate", bypass_actors: ADMIN },
+  );
+  own.rules = own.rules.filter((rule) => rule.type !== "deletion");
+  assert.deepEqual(rulesetChanges(own, mergeRuleset(RULESET, own, { noCodeql: true })), [
+    'name: "protect" -> "main"',
+    'enforcement: "evaluate" -> "active"',
+    `bypass_actors: ${JSON.stringify(ADMIN)} -> []`,
+    "rule deletion: added",
+    'required_status_checks.required_status_checks: [{"context":"api-tests"}] -> [{"context":"ward / gate"},{"context":"api-tests"}]',
+    "rule code_scanning: removed",
+  ]);
+  const body = mergeRuleset(RULESET, null);
+  assert.deepEqual(rulesetChanges(asExisting(body), mergeRuleset(RULESET, asExisting(body))), []);
+});
+
+test("rulesetChanges stays quiet about a kept rule that shares its type with another", () => {
+  const named = (pattern) => ({
+    type: "commit_message_pattern",
+    parameters: { operator: "regex", pattern },
+  });
+  const own = ownRuleset({}, { name: "protect" });
+  own.rules.push(named("A"), named("B"));
+  assert.deepEqual(rulesetChanges(own, mergeRuleset(RULESET, own)), ['name: "protect" -> "main"']);
 });
 
 test("sameRuleset ignores what the API adds and notices what I would change", () => {
@@ -2039,6 +2151,89 @@ test("planRuleset: classic protection or two rulesets stop; no CodeQL analysis w
   assert.ok(!types(skipped.body).includes("code_scanning"));
 });
 
+test("planRuleset: a ruleset that covers any branch but the default one stops, whatever it holds", () => {
+  const plan = (include, { own, ...over } = {}) => {
+    const conditions = { ref_name: { include, exclude: [] } };
+    const existing = { ...asExisting(mergeRuleset(RULESET, null)), conditions, ...own };
+    return planRuleset(state({ rulesets: [{ id: 42 }], existing, ...over }), RULESET);
+  };
+  const holds = [
+    {},
+    { rules: [{ type: "deletion" }] },
+    { enforcement: "disabled" },
+    { bypass_actors: ADMIN },
+  ];
+  for (const include of [
+    ["~ALL"],
+    ["~DEFAULT_BRANCH", "~ALL"],
+    ["refs/heads/main", "refs/heads/dev"],
+    ["refs/heads/**/*"],
+    ["refs/heads/release/*"],
+  ]) {
+    for (const own of holds) {
+      const { stops, action, body } = plan(include, { own });
+      const label = `${include.join()} ${JSON.stringify(own)}`;
+      assert.deepEqual([stops.length, action, body], [1, "", null], label);
+    }
+  }
+  const { stops } = plan(["~DEFAULT_BRANCH", "refs/heads/dev", "refs/heads/release/*"]);
+  assert.match(stops[0], /covers refs\/heads\/dev, refs\/heads\/release\/\*, /);
+  // No one piece of advice fits: deleting loses main's own stricter rules, and
+  // limiting moves rules written for other branches onto main.
+  assert.match(
+    stops[0],
+    /for main alone, so I change nothing\..*docs\/apply\.md has both cases\.$/,
+  );
+  assert.doesNotMatch(stops[0], /delete|limit/);
+  // Waiting for CodeQL first would only put the stop off.
+  const early = plan(["~ALL"], { analyzed: false });
+  assert.deepEqual([early.stops.length, early.wait], [1, ""]);
+  assert.equal(plan(["~DEFAULT_BRANCH"]).action, "keep");
+  assert.equal(plan(["refs/heads/main"]).action, "update");
+  assert.equal(plan(["refs/heads/trunk"], { branch: "trunk" }).action, "update");
+  assert.match(
+    plan(["refs/heads/main"], { branch: "trunk" }).stops[0],
+    /covers refs\/heads\/main,/,
+  );
+});
+
+test("planRuleset: the branch list is the template's, whatever the repo's own says", () => {
+  const ref = { include: ["~DEFAULT_BRANCH"], exclude: [] };
+  // A branch named in either list stays there when the default branch changes:
+  // the gate would stay behind, or be off on the new default branch.
+  for (const ref_name of [
+    { include: ["refs/heads/trunk"], exclude: [] },
+    { include: ["~DEFAULT_BRANCH", "refs/heads/trunk"], exclude: [] },
+    { include: ["~DEFAULT_BRANCH"], exclude: ["refs/heads/dev"] },
+  ]) {
+    const existing = ownRuleset({}, { conditions: { ref_name } });
+    const own = state({ branch: "trunk", rulesets: [{ id: 42 }], existing });
+    const { action, body } = planRuleset(own, RULESET);
+    assert.deepEqual(
+      [action, body?.conditions.ref_name],
+      ["update", ref],
+      JSON.stringify(ref_name),
+    );
+  }
+});
+
+test("planRuleset: two rules of one type the template has stop, so neither one's values are lost", () => {
+  const existing = asExisting(mergeRuleset(RULESET, null));
+  existing.rules.push({
+    type: "required_status_checks",
+    parameters: { required_status_checks: [{ context: "build" }] },
+  });
+  const plan = planRuleset(state({ rulesets: [{ id: 42 }], existing }), RULESET);
+  assert.match(plan.stops[0], /two required_status_checks rules/);
+  assert.equal(plan.body, null);
+});
+
+test("planRuleset: a ruleset GitHub lists but does not show is a stop, never a second ruleset", () => {
+  const plan = planRuleset(state({ rulesets: [{ id: 42 }] }), RULESET);
+  assert.match(plan.stops[0], /did not show ruleset 42/);
+  assert.deepEqual([plan.action, plan.body], ["", null]);
+});
+
 test("planRuleset: create when none, keep when equal, update when it differs", () => {
   assert.equal(planRuleset(state(), RULESET).action, "create");
   const body = mergeRuleset(RULESET, null);
@@ -2083,16 +2278,25 @@ test("ruleset command: POST when none, PUT by id when one, nothing without --app
         ],
         "GET",
       ],
-      [/\/rulesets\/42$/, 200, asExisting(body), "GET"],
+      [/\/rulesets\/42$/, 200, { ...asExisting(body), name: "protect" }, "GET"],
       [/\/rulesets\/42$/, 200, { id: 42 }, "PUT"],
     ]),
   );
   try {
     const kept = await runApply(["ruleset", "malinfossum/x", "--apply"], ENV);
-    assert.ok(kept.lines[0].startsWith("keep    ruleset"));
+    assert.ok(kept.lines[0].startsWith('keep    ruleset "protect"'));
     assert.deepEqual(one.writes(), []);
-    await runApply(["ruleset", "malinfossum/x", "--apply", "--no-codeql"], ENV);
+    assert.equal(kept.lines.length, 1);
+    const shown = await runApply(["ruleset", "malinfossum/x", "--no-codeql"], ENV);
+    assert.ok(shown.lines[0].startsWith("update  ruleset"));
+    assert.deepEqual(shown.lines.slice(1), [
+      'change  name: "protect" -> "main"',
+      "change  rule code_scanning: removed",
+    ]);
+    assert.deepEqual(one.writes(), []);
+    const updated = await runApply(["ruleset", "malinfossum/x", "--apply", "--no-codeql"], ENV);
     assert.deepEqual(one.writes(), [["PUT", "/repos/malinfossum/x/rulesets/42"]]);
+    assert.deepEqual(updated.lines, [...shown.lines, "done    ruleset updated"]);
   } finally {
     one.restore();
   }
@@ -2121,6 +2325,22 @@ test("ruleset command: a refused write is an error line, and an unreadable prote
   } finally {
     refused.restore();
   }
+  // One ruleset in the list, and a 403 on its details, which must not pass for "no ruleset".
+  const hidden = stubFetch(
+    bareRoutes([
+      [/\/code-scanning\/analyses/, 200, [{ id: 1 }], "GET"],
+      [/\/rulesets$/, 200, [{ id: 42, target: "branch" }], "GET"],
+      [/\/rulesets\/42$/, 403, { message: "no" }, "GET"],
+    ]),
+  );
+  try {
+    const result = await runApply(["ruleset", "malinfossum/x", "--apply"], ENV);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.lines[0], /^stop {4}GitHub did not show ruleset 42/);
+    assert.deepEqual(hidden.writes(), []);
+  } finally {
+    hidden.restore();
+  }
   // Classic protection reads 403 without admin, which must not pass for "no protection".
   const blind = stubFetch(
     bareRoutes([
@@ -2148,6 +2368,27 @@ test("planAutomerge refuses until main requires ward / gate, then enables and re
     state({ baseline: { rules: [GATE] }, meta: { allow_auto_merge: true }, dependabotPulls: [3] }),
   );
   assert.deepEqual(on, { stops: [], enable: false, rebase: [] });
+});
+
+test("planAutomerge stops on a pull-request rule that does not allow a squash", () => {
+  const rule = (methods) => ({
+    type: "pull_request",
+    parameters: { allowed_merge_methods: methods },
+  });
+  const stopsFor = (...rules) =>
+    planAutomerge(state({ baseline: { rules: [GATE, ...rules] } })).stops;
+  assert.match(stopsFor(rule(["merge", "rebase"]))[0], /only merge, rebase.*squash/);
+  // Two rulesets can each hold the rule, and GitHub applies both.
+  assert.equal(stopsFor(rule(["squash"]), rule(["merge"])).length, 1);
+  assert.deepEqual(stopsFor(rule(["merge", "squash"]), { type: "pull_request" }), []);
+});
+
+test("planAutomerge stops when the repo's own settings have squash merging off", () => {
+  const plan = (allow) =>
+    planAutomerge(state({ baseline: { rules: [GATE] }, meta: { allow_squash_merge: allow } }));
+  assert.match(plan(false).stops[0], /Squash merging is off/);
+  // Without admin, GitHub leaves the setting out of its answer.
+  assert.deepEqual([plan(true).stops, plan(undefined).stops], [[], []]);
 });
 
 test("automerge command: PATCH allow_auto_merge and one rebase comment per Dependabot PR, only with --apply", async () => {
@@ -2320,4 +2561,19 @@ test("releaseCommit is HEAD and its newest vX.Y.Z only where one points at it", 
   );
   assert.equal(cloned.status, 0, cloned.stderr);
   assert.deepEqual(releaseCommit(clone), { sha: head, tag: "v1.10.0" }, "a shallow clone at v1");
+});
+
+test("a rerun keeps the caller and the Dependabot config it wrote for an odd folder name", () => {
+  for (const name of ODD_NAMES) {
+    // Windows allows neither " nor \\ nor : in a name.
+    if (process.platform === "win32" && /["\\:]/.test(name)) continue;
+    const dir = repo({ [`${name}/package.json`]: PKG });
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    for (const { path, content } of planFiles(dir, { templates }).files) {
+      if (path === CALLER || path === DEPENDABOT) writeFileSync(join(dir, path), content);
+    }
+    const again = planFiles(dir, { templates });
+    assert.equal(file(again, CALLER).action, "keep", name);
+    assert.equal(file(again, DEPENDABOT).action, "keep", name);
+  }
 });

@@ -1,11 +1,13 @@
 // Decides whether a Dependabot PR may auto-merge: only Dependabot's own
-// commits, patch or minor (or a major of a development dependency), nothing
-// bound to the .NET runtime, no third-party action, Ward itself only at a
-// release tag, and only where the base branch requires Ward's gate. Without a
-// required check, auto-merge would merge instantly.
+// commits, patch or minor (or a major of a development dependency), only in an
+// ecosystem a green gate covers, nothing bound to the .NET runtime, no
+// third-party action, Ward itself only at a release tag, and only where the
+// base branch requires Ward's gate. Without a required check, auto-merge would
+// merge instantly.
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DEPENDABOT } from "./identity.mjs";
+import { escapeData, oneLine } from "./log.mjs";
 
 export const RUNTIME_BOUND = [
   /^Microsoft\.AspNetCore\./i,
@@ -47,6 +49,11 @@ export const FIRST_PARTY_ACTIONS = /^(actions|github|dependabot)\//i;
 
 // Refused by ecosystem, whatever the dependency is called.
 const RUNTIME_ECOSYSTEMS = new Set(["dotnet_sdk"]);
+
+// The ecosystems a green gate says something about: the node and dotnet
+// modules run what these packages do, and a workflow bump runs in its own PR.
+// No module installs a Python package or runs a container image, so those wait.
+const TESTED_ECOSYSTEMS = new Set(["npm_and_yarn", "nuget", "github_actions"]);
 
 const SAFE = new Set(["version-update:semver-patch", "version-update:semver-minor"]);
 
@@ -116,6 +123,9 @@ export function decide({
   if (RUNTIME_ECOSYSTEMS.has(kind)) {
     return { merge: false, reason: `runtime-bound: the ${ecosystem} ecosystem` };
   }
+  if (!TESTED_ECOSYSTEMS.has(kind)) {
+    return { merge: false, reason: `no Ward module tests the ${ecosystem} ecosystem` };
+  }
   const lookAlikes = dependencies.filter((name) => LOOK_ALIKE.test(name) && !WARD.test(name));
   if (lookAlikes.length) {
     return { merge: false, reason: `a look-alike of Ward: ${lookAlikes.join(", ")}` };
@@ -164,9 +174,10 @@ export function squashBody(commits, coAuthor) {
   return `${body}${last.every((line) => TRAILER.test(line)) ? "\n" : "\n\n"}${trailer}`;
 }
 
-// Without a co-author, GitHub writes its default squash body.
-export function mergeArgs(prUrl, commits, coAuthor) {
-  const args = ["pr", "merge", "--auto", "--squash"];
+// Without a co-author, GitHub writes its default squash body. GitHub refuses
+// the call when the PR's head is no longer the commit that was judged.
+export function mergeArgs(prUrl, commits, coAuthor, head) {
+  const args = ["pr", "merge", "--auto", "--squash", "--match-head-commit", head];
   if (coAuthor) {
     if (!CO_AUTHOR.test(coAuthor)) throw new Error("co-author must read Name <address>");
     args.push("--body", squashBody(commits, coAuthor));
@@ -203,44 +214,51 @@ export function wardPinsOf(prUrl, ghText) {
 export const readText = (command, args) =>
   execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-function main() {
-  const env = process.env;
-  const ghText = (...args) => readText("gh", args);
-  const gh = (...args) => JSON.parse(ghText(...args));
+// gh.read returns what a call prints and throws when it fails; gh.run says
+// whether the call worked. The answer is false when auto-merge should be off
+// and could not be turned off.
+//
+// A push while this runs starts a run of its own, and that run decides about
+// the new commit, so finding one is not a failure. Auto-merge still goes off
+// first: GitHub doesn't promise the order of queued runs, so this one can have
+// canceled the newer run, and nothing would be left to refuse the new commit.
+// When the newer run has finished, nothing turns it on again, hence the warning.
+export function autoMerge(env, gh, log = console.log) {
+  const json = (...args) => JSON.parse(gh.read(...args));
+  const view = (fields) => json("pr", "view", env.PR_URL, "--json", fields);
 
-  // Fetched first, outside the try/catch below, so that a failure further
-  // down still knows whether auto-merge is currently on.
-  const { commits, autoMergeRequest } = gh(
-    "pr",
-    "view",
-    env.PR_URL,
-    "--json",
-    "commits,autoMergeRequest",
-  );
-
-  // Every refusal, and every failure below, turns off auto-merge that an
-  // earlier run enabled, for example before I pushed a commit of my own
-  // onto the PR. Skipped when auto-merge was never on, so a fresh PR's first
-  // (failing) run does not shell out for nothing.
+  // Every refusal, failure and moved PR below turns off auto-merge that an
+  // earlier run enabled, for example before I pushed a commit of my own onto
+  // the PR. It counts as on until GitHub has said it is off.
+  let autoMergeOn = true;
   const disableAutoMerge = () => {
-    if (autoMergeRequest == null) return;
-    const result = spawnSync("gh", ["pr", "merge", "--disable-auto", env.PR_URL], {
-      stdio: "inherit",
-    });
-    if (result.status !== 0) {
-      console.log(`::error::Failed to disable auto-merge on ${env.PR_URL}`);
-      process.exitCode = 1;
-    }
+    if (!autoMergeOn) return true;
+    if (gh.run("pr", "merge", "--disable-auto", env.PR_URL)) return true;
+    log(`::error::${escapeData(`Failed to disable auto-merge on ${env.PR_URL}`)}`);
+    return false;
+  };
+  const leaveToNewerRun = (head) => {
+    if (!disableAutoMerge()) return false;
+    const next = `The PR has moved on to ${head.slice(0, 7)}, and its newer run decides. If that run has finished or was canceled, re-run it.`;
+    log(
+      autoMergeOn
+        ? `::warning::${escapeData(`Auto-merge is off. ${next}`)}`
+        : `::notice::${escapeData(next)}`,
+    );
+    return true;
   };
 
   try {
-    const rules = rulesOrNone(() => gh("api", `repos/${env.REPO}/rules/branches/${env.BRANCH}`));
+    const { headRefOid, commits, autoMergeRequest } = view("headRefOid,commits,autoMergeRequest");
+    autoMergeOn = autoMergeRequest != null;
+    if (headRefOid !== env.HEAD_SHA) return leaveToNewerRun(headRefOid);
+    const rules = rulesOrNone(() => json("api", `repos/${env.REPO}/rules/branches/${env.BRANCH}`));
     const dependencies = (env.DEPENDENCIES ?? "")
       .split(",")
       .map((d) => d.trim())
       .filter(Boolean);
     const wardPins = dependencies.some((name) => WARD.test(name))
-      ? wardPinsOf(env.PR_URL, ghText)
+      ? wardPinsOf(env.PR_URL, gh.read)
       : [];
     const result = decide({
       authors: commits.flatMap((commit) => commit.authors.map((author) => author.email ?? "")),
@@ -253,17 +271,31 @@ function main() {
       requiredCheck: env.REQUIRED_CHECK,
     });
     if (!result.merge) {
-      disableAutoMerge();
-      console.log(`::notice::Leaving this PR for review: ${result.reason}`);
-      return;
+      const off = disableAutoMerge();
+      log(`::notice::${escapeData(`Leaving this PR for review: ${result.reason}`)}`);
+      return off;
     }
-    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim());
-    execFileSync("gh", args, { stdio: "inherit" });
-    console.log(`Auto-merge enabled: ${result.reason}`);
+    const coAuthor = (env.CO_AUTHOR ?? "").trim();
+    if (!gh.run(...mergeArgs(env.PR_URL, commits, coAuthor, env.HEAD_SHA))) {
+      // GitHub can have taken the call although its answer was lost.
+      autoMergeOn = true;
+      const now = view("headRefOid,autoMergeRequest");
+      autoMergeOn = now.autoMergeRequest != null;
+      if (now.headRefOid !== env.HEAD_SHA) return leaveToNewerRun(now.headRefOid);
+      throw new Error("gh pr merge failed");
+    }
+    log(oneLine(`Auto-merge enabled: ${result.reason}`));
+    return true;
   } catch (error) {
     disableAutoMerge();
     throw error;
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const gh = {
+    read: (...args) => readText("gh", args),
+    run: (...args) => spawnSync("gh", args, { stdio: "inherit" }).status === 0,
+  };
+  if (!autoMerge(process.env, gh)) process.exitCode = 1;
+}

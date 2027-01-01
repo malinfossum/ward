@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { requiredChecksFrom } from "./automerge.mjs";
 import { languagesFor, trackedFiles } from "./codeql-languages.mjs";
@@ -33,6 +33,7 @@ import {
   readDependabot,
   request,
   SELF_CODEQL,
+  unquote,
   WARD,
 } from "./repo-audit.mjs";
 import { detectStacks, ignored, loadStacks } from "./stacks.mjs";
@@ -165,6 +166,10 @@ export function planInputs(paths, csproj, stacks) {
   return { inputs, ecosystems, uncovered, stops };
 }
 
+// A name as YAML reads it back: as it is when nothing in it means something to
+// YAML, else double-quoted, where JSON's escapes are YAML's too.
+const yamlText = (text) => (/^[\w./-]+$/.test(text) ? text : JSON.stringify(text));
+
 // Fills the template's input lines. A quoted template value stays quoted, a
 // bare one stays bare, and the comment keeps its column when the value fits.
 export function renderCaller(template, inputs) {
@@ -174,7 +179,7 @@ export function renderCaller(template, inputs) {
       const m = line.match(/^(\s+)([\w-]+):\s*("[^"]*"|[^\s#]*)\s*(#.*)?$/);
       if (!m || !Object.hasOwn(inputs, m[2])) return line;
       const quoted = m[3].startsWith('"');
-      const value = quoted ? `"${inputs[m[2]]}"` : inputs[m[2]] || '""';
+      const value = quoted ? JSON.stringify(inputs[m[2]]) : yamlText(inputs[m[2]]);
       const head = `${m[1]}${m[2]}: ${value}`;
       if (!m[4]) return head;
       return head.padEnd(Math.max(line.indexOf("#"), head.length + 1)) + m[4];
@@ -207,7 +212,9 @@ export function renderDependabot(template, ecosystems) {
   const chosen = ecosystems.flatMap(({ ecosystem, directory }) => {
     const block = blocks.find((b) => b.ecosystem === ecosystem);
     if (!block) return [];
-    const lines = block.lines.map((l) => l.replace(/^( {4}directory: ).*$/, `$1${directory}`));
+    const lines = block.lines.map((l) =>
+      l.replace(/^( {4}directory: ).*$/, (_, key) => key + yamlText(directory)),
+    );
     return [lines.join("\n")];
   });
   const intro = header.replace(
@@ -286,13 +293,14 @@ function gitFiles(dir) {
   });
 }
 
-// Every file under dir as a repo-relative path with forward slashes, minus
+// Every file under dir as a repo-relative path with forward slashes (on Linux a
+// backslash is part of a name, so only the platform's separator turns), minus
 // the prefixes stack detection ignores (node_modules, bin, obj, .git).
 export function listTree(dir, stacks) {
   const walked = () =>
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
-      .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+      .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll(sep, "/"));
   return (gitFiles(dir) ?? walked()).filter((path) => !ignored(path, stacks.ignore)).sort();
 }
 
@@ -625,9 +633,9 @@ function planDependabot(text, ecosystems, template) {
   const have = [];
   for (const line of lf(text).split("\n")) {
     const eco = line.match(/^\s*-\s*package-ecosystem:\s*"?([\w-]+)/);
-    const dir = line.match(/^\s*directory:\s*"?([^"\s#]+)/);
+    const dir = line.match(/^\s*directory:\s*([^\s#].*)/);
     if (eco) have.push({ ecosystem: eco[1], directory: "/" });
-    else if (dir && have.length) have[have.length - 1].directory = dir[1];
+    else if (dir && have.length) have[have.length - 1].directory = unquote(dir[1]);
   }
   const missing = ecosystems.filter(
     (e) => !have.some((h) => h.ecosystem === e.ecosystem && sameDir(h.directory, e.directory)),
@@ -1150,25 +1158,84 @@ export const USAGE = [
   "Settings commands read GITHUB_TOKEN (locally: GITHUB_TOKEN=$(gh auth token)).",
 ].join("\n");
 
-// The template over what the repo has: a rule type the template does not
-// know stays, and the repo's own required checks stay beside ward / gate
-// (workbench's test jobs, varde's api-tests). The template is never mutated.
+// Code scanning's thresholds, loosest first: the later one blocks more merges.
+const THRESHOLDS = {
+  security_alerts_threshold: ["none", "critical", "high_or_higher", "medium_or_higher", "all"],
+  alerts_threshold: ["none", "errors", "errors_and_warnings", "all"],
+};
+
+// The lists in the template's rules, and the key that names one entry.
+const LIST_KEYS = { required_status_checks: "context", code_scanning_tools: "tool" };
+
+// The stricter of the template's value and the repo's. True and the higher
+// number are the stricter ones in every parameter the template names.
+function stricter(key, mine, theirs) {
+  if (theirs == null) return mine;
+  if (typeof mine === "boolean") return mine || theirs;
+  if (typeof mine === "number") return Math.max(mine, theirs);
+  const order = THRESHOLDS[key];
+  if (order) return order.indexOf(theirs) > order.indexOf(mine) ? theirs : mine;
+  return LIST_KEYS[key] ? mergeList(LIST_KEYS[key], mine, theirs) : mine;
+}
+
+// The template's entries first, each joined with the repo's entries of that
+// name, then the entries only the repo has.
+function mergeList(name, mine, theirs) {
+  const joined = mine.flatMap((entry) => {
+    const same = theirs.filter((their) => their[name] === entry[name]);
+    return same.length ? same.map((their) => mergeParameters(entry, their)) : [entry];
+  });
+  const named = new Set(mine.map((entry) => entry[name]));
+  return [...joined, ...theirs.filter((their) => !named.has(their[name]))];
+}
+
+// A parameter the template does not name stays as the repo has it.
+function mergeParameters(mine, theirs) {
+  const merged = { ...theirs };
+  for (const [key, value] of Object.entries(mine)) merged[key] = stricter(key, value, theirs[key]);
+  return merged;
+}
+
+// What a ruleset guards beside the default branch.
+function otherBranches(existing, branch) {
+  const own = ["~DEFAULT_BRANCH", `refs/heads/${branch}`];
+  return (existing?.conditions?.ref_name?.include ?? []).filter((ref) => !own.includes(ref));
+}
+
+// The template joined with what the repo has, never looser than either: a rule
+// type the template does not know stays, a rule both have keeps the stricter
+// value of each parameter, and the repo's own required checks stay beside
+// ward / gate (workbench's test jobs, varde's api-tests). Bypass actors come
+// from the template alone: one that goes makes the ruleset stricter. The
+// branch list is the template's too, a name that follows a rename: planRuleset
+// stops on a ruleset that covers any other branch. The template is never mutated.
 export function mergeRuleset(template, existing, { bypassAdmin = false, noCodeql = false } = {}) {
   const body = structuredClone(template);
-  const have = new Set(body.rules.map((rule) => rule.type));
-  for (const rule of existing?.rules ?? []) if (!have.has(rule.type)) body.rules.push(rule);
-  const mine = body.rules.find((rule) => rule.type === "required_status_checks");
-  const theirs = existing?.rules?.find((rule) => rule.type === "required_status_checks");
-  for (const check of theirs?.parameters?.required_status_checks ?? []) {
-    if (!mine.parameters.required_status_checks.some((c) => c.context === check.context)) {
-      mine.parameters.required_status_checks.push(check);
-    }
-  }
+  const rules = existing?.rules ?? [];
   if (noCodeql) body.rules = body.rules.filter((rule) => rule.type !== "code_scanning");
+  for (const rule of body.rules) {
+    const own = rules.find((r) => r.type === rule.type)?.parameters;
+    if (rule.parameters && own) rule.parameters = mergeParameters(rule.parameters, own);
+  }
+  const have = new Set(body.rules.map((rule) => rule.type));
+  for (const rule of rules) {
+    if (have.has(rule.type)) continue;
+    const kept = noCodeql ? withoutCodeql(rule) : rule;
+    if (kept) body.rules.push(kept);
+  }
   if (bypassAdmin) {
     body.bypass_actors = [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }];
   }
   return body;
+}
+
+// A code-scanning rule without CodeQL, or null when no other tool is left.
+function withoutCodeql(rule) {
+  if (rule.type !== "code_scanning") return rule;
+  const tools = (rule.parameters?.code_scanning_tools ?? []).filter((t) => t.tool !== "CodeQL");
+  return tools.length
+    ? { ...rule, parameters: { ...rule.parameters, code_scanning_tools: tools } }
+    : null;
 }
 
 // want is contained in have: every key I would send is there with my value;
@@ -1199,6 +1266,37 @@ export function sameRuleset(existing, body) {
   return contains({ enforcement, conditions, bypass_actors, rules }, existing);
 }
 
+// One line per difference the update makes, with the old and the new value.
+export function rulesetChanges(existing, body) {
+  const changes = [];
+  const shown = (value) => (value === undefined ? "not set" : JSON.stringify(value));
+  const compare = (name, old, now) => {
+    if (!contains(now, old)) changes.push(`${name}: ${shown(old)} -> ${shown(now)}`);
+  };
+  for (const key of ["name", "enforcement", "bypass_actors"]) {
+    compare(key, existing[key], body[key]);
+  }
+  for (const [key, now] of Object.entries(body.conditions.ref_name)) {
+    compare(`branches ${key}`, existing.conditions?.ref_name?.[key], now);
+  }
+  const rules = existing.rules ?? [];
+  for (const rule of body.rules) {
+    // A rule kept as it is: a ruleset can hold two of one type.
+    if (rules.some((r) => contains(rule, r))) continue;
+    const own = rules.find((r) => r.type === rule.type);
+    if (!own) changes.push(`rule ${rule.type}: added`);
+    else {
+      for (const [key, now] of Object.entries(rule.parameters ?? {})) {
+        compare(`${rule.type}.${key}`, own.parameters?.[key], now);
+      }
+    }
+  }
+  for (const { type } of rules) {
+    if (!body.rules.some((rule) => rule.type === type)) changes.push(`rule ${type}: removed`);
+  }
+  return changes;
+}
+
 export function planRuleset(state, template, { bypassAdmin = false, noCodeql = false } = {}) {
   const stops = [];
   if (state.needsPro) {
@@ -1216,12 +1314,37 @@ export function planRuleset(state, template, { bypassAdmin = false, noCodeql = f
     const ids = state.rulesets.map((r) => r.id).join(", ");
     stops.push(`More than one branch ruleset (${ids}); keep one, delete the rest, rerun.`);
   }
+  // Without its rules the plan would be a second ruleset beside it.
+  if (state.rulesets.length === 1 && !state.existing) {
+    stops.push(
+      `GitHub did not show ruleset ${state.rulesets[0].id}, so I can't tell what it holds; rerun, and check the token's access if it happens again.`,
+    );
+  }
   // With no commits, the first push is itself a push to the default branch,
   // which the pull-request rule refuses, whatever the flags. An empty repo has
   // no language for CodeQL either, only because it has no code yet.
   if (state.empty) {
     stops.push(
       `${state.repo} has no commits yet, and the ruleset's pull-request rule would refuse the first push to ${state.branch}; push it first, then rerun.`,
+    );
+  }
+  // The merge joins one rule of a type, so a second one's values would be lost.
+  const existingTypes = (state.existing?.rules ?? []).map((rule) => rule.type);
+  const double = template.rules.find(
+    ({ type }) => existingTypes.indexOf(type) !== existingTypes.lastIndexOf(type),
+  );
+  if (double) {
+    stops.push(
+      `The ruleset "${state.existing.name}" has two ${double.type} rules; join them by hand, then rerun.`,
+    );
+  }
+  // One ruleset has the same rules on every branch it covers: the template's
+  // could refuse every direct push to the others, and rules written for the
+  // others could block every merge to the default branch.
+  const others = otherBranches(state.existing, state.branch);
+  if (others.length) {
+    stops.push(
+      `The ruleset "${state.existing.name}" covers ${others.join(", ")}, and Ward works only with one branch ruleset, for ${state.branch} alone, so I change nothing. What becomes of its rules is a choice to make by hand; docs/apply.md has both cases.`,
     );
   }
   if (stops.length) return { stops, wait: "", action: "", body: null };
@@ -1246,8 +1369,14 @@ async function rulesetCommand(state, argv, token, template) {
   if (plan.stops.length) return { lines: plan.stops.map((s) => say("stop", s)), exitCode: 1 };
   if (plan.wait) return { lines: [say("wait", plan.wait)], exitCode: 1 };
   const bypass = plan.body.bypass_actors.length ? " (repository admin bypass)" : "";
-  const what = `ruleset "${plan.body.name}" with ${plan.body.rules.map((r) => r.type).join(", ")}${bypass}`;
+  const { name } = plan.action === "keep" ? state.existing : plan.body;
+  const what = `ruleset "${name}" with ${plan.body.rules.map((r) => r.type).join(", ")}${bypass}`;
   const lines = [say(plan.action, what)];
+  if (plan.action === "update") {
+    for (const change of rulesetChanges(state.existing, plan.body)) {
+      lines.push(say("change", change));
+    }
+  }
   if (plan.action !== "keep" && argv.includes("--apply")) {
     const create = plan.action === "create";
     const path = create
@@ -1264,6 +1393,20 @@ async function rulesetCommand(state, argv, token, template) {
 export function planAutomerge(state) {
   if (!requiredChecksFrom(state.baseline.rules ?? []).includes(REQUIRED_CHECK)) {
     const stop = `${state.branch} does not require "${REQUIRED_CHECK}", so auto-merge now would merge every Dependabot PR at once; run ruleset first.`;
+    return { stops: [stop], enable: false, rebase: [] };
+  }
+  // Ward merges with a squash, and GitHub refuses a method the repo's settings
+  // or its rules leave out.
+  if (state.meta.allow_squash_merge === false) {
+    const stop = `Squash merging is off in ${state.repo}'s settings, and auto-merge uses squash; turn it on there first, then rerun.`;
+    return { stops: [stop], enable: false, rebase: [] };
+  }
+  const methods = (state.baseline.rules ?? [])
+    .filter((rule) => rule.type === "pull_request")
+    .map((rule) => rule.parameters?.allowed_merge_methods)
+    .find((allowed) => allowed && !allowed.includes("squash"));
+  if (methods) {
+    const stop = `The ruleset on ${state.branch} allows only ${methods.join(", ")}, and auto-merge uses squash; allow squash there first, then rerun.`;
     return { stops: [stop], enable: false, rebase: [] };
   }
   // The rebase nudge is for PRs that stalled before auto-merge existed; once it

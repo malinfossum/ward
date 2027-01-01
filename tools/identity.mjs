@@ -3,7 +3,8 @@
 // noreply address is allowed too, since an outside contributor cannot be in
 // allowed-emails. The identity job in ci.yml runs this.
 import { pathToFileURL } from "node:url";
-import { git } from "./git.mjs";
+import { git, gitText } from "./git.mjs";
+import { escapeData } from "./log.mjs";
 
 export const DEPENDABOT = "49699333+dependabot[bot]@users.noreply.github.com";
 export const DEPENDABOT_LOGIN = "dependabot[bot]";
@@ -29,11 +30,6 @@ export function redact(address) {
 }
 
 const redactLine = (line) => line.replace(ADDRESS, redact);
-
-// The runner reads a lone \r as a line end, so text from a commit could
-// otherwise start a workflow command of its own.
-export const escapeData = (text) =>
-  text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
 export function parseAllowed(value) {
   return value
@@ -167,13 +163,7 @@ function main() {
   };
   const head = env.HEAD || "HEAD";
   const range = /^0*$/.test(env.BASE ?? "") ? ["-1", head] : [`${env.BASE}..${head}`];
-  const read = (args) => {
-    const result = git(process.cwd(), args);
-    if (result.status !== 0) {
-      throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr}`);
-    }
-    return result.stdout;
-  };
+  const read = (args) => gitText(process.cwd(), args);
   const pullRequest = Boolean(env.PR_AUTHOR);
   const defaultBranch = env.DEFAULT_BRANCH ?? "";
   // A pull request into a branch behind the default one (a stacked PR) would

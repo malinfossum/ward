@@ -1,8 +1,9 @@
 # Auto-merges Dependabot patch and minor updates, majors of development
 # dependencies and Ward bumps to a release tag once every required check passes.
-# Other majors, runtime-bound .NET packages, third-party actions, untagged Ward
-# commits, PRs with anyone else's commits and repos without the required check
-# are left for me, and a refusal turns off auto-merge that an earlier run enabled.
+# Other majors, ecosystems no Ward module tests (pip, docker), runtime-bound
+# .NET packages, third-party actions, untagged Ward commits, PRs with anyone
+# else's commits and repos without the required check are left for me, and a
+# refusal turns off auto-merge that an earlier run enabled.
 # Each merge names me as a co-author, so it counts on my contributions graph.
 name: Ward auto-merge
 
@@ -72,4 +73,5 @@ jobs:
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.base.ref }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node "$RUNNER_TEMP/ward/tools/automerge.mjs"

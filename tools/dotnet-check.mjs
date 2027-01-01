@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { escapeData } from "./log.mjs";
 
 // A directory runs in place. A solution or project file runs in its folder and
 // is named on every command, for folders where MSBuild would find more than one.
@@ -103,7 +104,7 @@ function main() {
     const { status } = spawnSync("dotnet", step.args, { cwd, stdio: "inherit" });
     console.log("::endgroup::");
     if (status !== 0) {
-      console.log(`::error::${step.name} failed`);
+      console.log(`::error::${escapeData(`${step.name} failed`)}`);
       process.exitCode = 1;
       return;
     }

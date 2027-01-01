@@ -23,6 +23,28 @@ For the whole standard, [`tools/apply.mjs`](tools/apply.mjs) detects the stacks,
 
 ---
 
+## Calling Ward from your own account
+
+The defaults are mine, so two inputs need your own address. Without them the identity check rejects your commits, and every Dependabot bump that merges on its own credits me as a co-author.
+
+```yaml
+jobs:
+  ward:
+    uses: malinfossum/ward/.github/workflows/ci.yml@v1
+    with:
+      allowed-emails: you@example.com
+
+  automerge:
+    # keep the if, permissions and uses lines from the template
+    with:
+      co-author: Your Name <you@example.com>   # or "" for no co-author
+```
+
+- **My releases reach you without a review.** `@v1` moves with every release, and the `automerge` job merges bumps of Ward's pinned workflows by itself when they point at a release tag. To review them first, pin `ci.yml` to a commit SHA and leave the `automerge` job out.
+- **github.com only.** The tools call `api.github.com`, so Ward does not run on GitHub Enterprise Server.
+
+---
+
 ## Modules
 
 | Module | What it checks | Input |
@@ -38,7 +60,7 @@ What each module runs and when it fails: [docs/modules.md](docs/modules.md)
 
 ## What else is in the standard
 
-- **Updates:** Dependabot, with auto-merge for patch and minor updates, majors of development dependencies and Ward's own releases. Third-party actions and runtime-bound .NET packages wait for review.
+- **Updates:** Dependabot, with auto-merge for patch and minor updates, majors of development dependencies and Ward's own releases, in npm, NuGet and GitHub Actions. Other ecosystems, such as pip and Docker, wait for review, and so do third-party actions and runtime-bound .NET packages.
 - **Security:** secret scanning with push protection, private vulnerability reporting, and CodeQL on every pull request, forks included.
 - **Settings:** a ruleset on `main`, and merged branches deleted on their own.
 - **Public face:** a reusable workflow that checks a repo's public face against its README ([docs/repo-hygiene.md](docs/repo-hygiene.md)).

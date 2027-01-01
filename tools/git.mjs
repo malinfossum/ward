@@ -41,3 +41,12 @@ export function git(dir, args, options = {}) {
     env,
   });
 }
+
+// What git prints, or an error, for a read whose failure must not look empty.
+export function gitText(dir, args) {
+  const result = git(dir, args);
+  if (result.status !== 0) {
+    throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr}`);
+  }
+  return result.stdout;
+}

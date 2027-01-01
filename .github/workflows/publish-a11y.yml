@@ -42,6 +42,8 @@ jobs:
     needs: contract
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      integrity: ${{ steps.pack.outputs.integrity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,19 +57,27 @@ jobs:
       - run: npm run build
         working-directory: packages/a11y
       - name: Pack, and print the checksums to compare on npmjs.com
+        id: pack
         working-directory: packages/a11y
+        shell: bash
         run: |
           mkdir "$RUNNER_TEMP/tarball"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/tarball"
           cd "$RUNNER_TEMP/tarball"
+          files=(*.tgz)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error::npm pack made ${#files[@]} tarballs, not one."
+            exit 1
+          fi
+          shasum="$(sha1sum "${files[0]}" | cut -d ' ' -f 1)"
+          integrity="sha512-$(openssl dgst -sha512 -binary "${files[0]}" | base64 -w 0)"
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
           {
             echo "### Compare before approving"
             echo
-            for file in *.tgz; do
-              echo "- file: \`$file\`"
-              echo "- shasum: \`$(sha1sum "$file" | cut -d ' ' -f 1)\`"
-              echo "- integrity: \`sha512-$(openssl dgst -sha512 -binary "$file" | base64 -w 0)\`"
-            done
+            echo "- file: \`${files[0]}\`"
+            echo "- shasum: \`$shasum\`"
+            echo "- integrity: \`$integrity\`"
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -104,4 +114,21 @@ jobs:
         with:
           name: tarball
           path: tarball
+      # An artifact can be replaced by any job of this run, a job output only by
+      # the pack job.
+      - name: The tarball is the one the pack job made
+        shell: bash
+        env:
+          INTEGRITY: ${{ needs.pack.outputs.integrity }}
+        run: |
+          files=(tarball/*)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error::The artifact holds ${#files[@]} files, not one tarball."
+            exit 1
+          fi
+          integrity="sha512-$(openssl dgst -sha512 -binary "${files[0]}" | base64 -w 0)"
+          if [ "$integrity" != "$INTEGRITY" ]; then
+            echo "::error::The artifact is not the tarball the pack job made."
+            exit 1
+          fi
       - run: npm stage publish ./tarball/*.tgz --access public --ignore-scripts
