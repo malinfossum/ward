@@ -402,7 +402,8 @@ test("an empty commit body leaves only the trailer", () => {
 
 test("no co-author leaves GitHub's default squash body", () => {
   const args = mergeArgs(URL, [{ messageBody: dependabotBody }], "", HEAD);
-  assert.ok(!args.includes("--body"));
+  const flags = ["--auto", "--squash", "--match-head-commit", HEAD];
+  assert.deepEqual(args, ["pr", "merge", ...flags, URL]);
 });
 
 test("a co-author that is not Name <address> is refused", () => {

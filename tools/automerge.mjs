@@ -164,8 +164,8 @@ export function squashBody(commits, coAuthor) {
   return `${body}${last.every((line) => TRAILER.test(line)) ? "\n" : "\n\n"}${trailer}`;
 }
 
-// Tied to the commit that was judged, so a push in between is refused instead
-// of armed. Without a co-author, GitHub writes its default squash body.
+// Tied to the commit the run started for, so a push in between is refused
+// instead of armed. Without a co-author, GitHub writes its default squash body.
 export function mergeArgs(prUrl, commits, coAuthor, head) {
   if (!head) throw new Error("no head commit to tie the merge to");
   const args = ["pr", "merge", "--auto", "--squash", "--match-head-commit", head];
@@ -212,12 +212,12 @@ function main() {
 
   // Fetched first, outside the try/catch below, so that a failure further
   // down still knows whether auto-merge is currently on.
-  const { commits, autoMergeRequest, headRefOid } = gh(
+  const { commits, autoMergeRequest } = gh(
     "pr",
     "view",
     env.PR_URL,
     "--json",
-    "commits,autoMergeRequest,headRefOid",
+    "commits,autoMergeRequest",
   );
 
   // Every refusal, and every failure below, turns off auto-merge that an
@@ -259,7 +259,7 @@ function main() {
       console.log(`::notice::Leaving this PR for review: ${result.reason}`);
       return;
     }
-    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim(), headRefOid);
+    const args = mergeArgs(env.PR_URL, commits, (env.CO_AUTHOR ?? "").trim(), env.HEAD_SHA);
     execFileSync("gh", args, { stdio: "inherit" });
     console.log(`Auto-merge enabled: ${result.reason}`);
   } catch (error) {
